@@ -4,7 +4,6 @@ from pathlib import Path
 
 import yaml
 
-
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ghcr-publish.yml"
 
 
@@ -78,3 +77,45 @@ def test_ghcr_publish_generates_and_verifies_signed_digest_provenance():
     assert '--source-ref "$GITHUB_REF"' in command
     assert '--source-digest "$GITHUB_SHA"' in command
     assert "--deny-self-hosted-runners" in command
+
+
+def test_release_image_transports_exact_workspace_archive():
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"]["publish"]["steps"]
+    download = [
+        i
+        for i, step in enumerate(steps)
+        if step.get("uses", "").startswith("actions/download-artifact@")
+        and step.get("with", {}).get("name") == "workspace-build-for-release"
+    ]
+    assert len(download) == 1
+    embed = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("name")
+        == "Embed the exact reviewed Workspace archive in the release image"
+    )
+    build = next(i for i, step in enumerate(steps) if step.get("id") == "build")
+    bind = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("name") == "Bind the Workspace artifact to the image identity"
+    )
+    attest = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("name") == "Attest Workspace and shared release identity"
+    )
+    assert download[0] < embed < build < bind < attest
+    assert (
+        'install -m 0644 "$workspace" release-bundle/commandcore-workspace.zip'
+        in steps[embed]["run"]
+    )
+    assert 'test "$embedded" = "$expected"' in steps[bind]["run"]
+    assert "workspace_sha256=%s" in steps[bind]["run"]
+    assert (
+        "/usr/local/share/commandcore/release/commandcore-workspace.zip"
+        in steps[bind]["run"]
+    )
+    dockerfile = (WORKFLOW.parents[2] / "Dockerfile").read_text()
+    assert "COPY release-bundle/ /usr/local/share/commandcore/release/" in dockerfile

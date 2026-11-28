@@ -449,3 +449,45 @@ async def test_relay_cli_sigterm_cleans_only_owned_sockets(tmp_path):
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
+
+
+@pytest.mark.asyncio
+async def test_relay_cli_handles_sigterm_during_socket_startup(tmp_path):
+    import sys
+
+    root = _directory(tmp_path, ID_A)
+    code = """
+import asyncio, os, signal
+from commandcore_server.browser_worker_uds_relay import WorkerUnixRelay, main
+
+original = WorkerUnixRelay.start
+async def start_and_signal(self):
+    await original(self)
+    os.kill(os.getpid(), signal.SIGTERM)
+    await asyncio.sleep(0.05)
+WorkerUnixRelay.start = start_and_signal
+main()
+"""
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        code,
+        "--worker-id",
+        ID_A,
+        "--socket-dir",
+        str(root),
+        "--api-uid",
+        str(os.getuid()),
+        "--api-gid",
+        str(os.getgid()),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        assert await asyncio.wait_for(proc.wait(), timeout=5) == 0
+        assert not (root / "steel.sock").exists()
+        assert not (root / "policy.sock").exists()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
