@@ -319,3 +319,46 @@ def test_create_relay_uses_only_pinned_worker_network_and_image(
     assert "--no-healthcheck" in args
     assert "/data:ro,nosuid,nodev,noexec,size=1m" in args
     assert f.calls[1:] == [("start", cid), ("verify",)]
+
+
+def test_steel_http_readiness_retries_only_read_only_probe(
+    relay_lifecycle, monkeypatch
+):
+    from types import SimpleNamespace
+
+    f = relay_lifecycle
+    probes = []
+    results = iter([1, 1, 0])
+
+    def probe(args, **kwargs):
+        probes.append((args, kwargs))
+        return SimpleNamespace(returncode=next(results))
+
+    monkeypatch.setattr(f.module.subprocess, "run", probe)
+    monkeypatch.setattr(f.module.time, "sleep", lambda _: None)
+    f.module._wait_for_steel_http(f.physical)
+    assert len(probes) == 3
+    for args, kwargs in probes:
+        assert args[:4] == [
+            "docker",
+            "exec",
+            f.physical.boundary_container_id,
+            "python",
+        ]
+        assert args[-1] == "ccctl-" + f.physical.worker_id
+        assert "GET" in args[-2] and "/v1/sessions" in args[-2]
+        assert kwargs["timeout"] == 4
+
+
+def test_steel_http_readiness_deadline_denies_publication(relay_lifecycle, monkeypatch):
+    from types import SimpleNamespace
+
+    f = relay_lifecycle
+    clock = iter([0.0, 1.0, 21.0])
+    monkeypatch.setattr(f.module.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(f.module.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        f.module.subprocess, "run", lambda *_a, **_kw: SimpleNamespace(returncode=1)
+    )
+    with pytest.raises(WorkerQuarantined, match="HTTP service did not become ready"):
+        f.module._wait_for_steel_http(f.physical)

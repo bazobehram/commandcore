@@ -238,8 +238,50 @@ def _relay_identity(physical: PhysicalWorker, record: dict, docker: DockerCli):
     return inspected
 
 
+# A Docker Running state and a listening TCP relay do not prove that Steel's
+# HTTP server is ready. This bounded, read-only probe runs inside the exact
+# verified boundary; the public API never receives Docker access.
+_STEEL_HTTP_PROBE = (
+    "import http.client,sys; "
+    "c=http.client.HTTPConnection(sys.argv[1],3000,timeout=2); "
+    "c.request('GET','/v1/sessions'); r=c.getresponse(); "
+    "status=r.status; c.close(); "
+    "sys.exit(0 if status in (200,404,405) else 1)"
+)
+
+
+def _wait_for_steel_http(physical: PhysicalWorker) -> None:
+    if not re.fullmatch(r"w-[0-9a-f]{18}", physical.worker_id) or not re.fullmatch(
+        r"[0-9a-f]{64}", physical.boundary_container_id
+    ):
+        raise WorkerQuarantined("unsafe Browser readiness identity")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        try:
+            result = subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    physical.boundary_container_id,
+                    "python",
+                    "-c",
+                    _STEEL_HTTP_PROBE,
+                    "ccctl-" + physical.worker_id,
+                ],
+                capture_output=True,
+                timeout=4,
+                check=False,
+            )
+            if result.returncode == 0 and time.monotonic() < deadline:
+                return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(0.25)
+    raise WorkerQuarantined("Steel HTTP service did not become ready")
+
+
 def _relay_ready(physical: PhysicalWorker, record: dict, docker: DockerCli):
-    """Wait only for socket publication; full physical proof is mandatory."""
+    """Require socket identity and an actual Steel HTTP response before publication."""
     directory = Path(record["socket_root"]) / physical.worker_id
     deadline = time.monotonic() + 5
     while not all(
@@ -250,6 +292,9 @@ def _relay_ready(physical: PhysicalWorker, record: dict, docker: DockerCli):
         time.sleep(0.05)
     args = dict(record)
     args["socket_root"] = Path(args["socket_root"])
+    verify_physical_relay(physical, docker, **args)
+    _wait_for_steel_http(physical)
+    verify_physical_worker(physical, docker)
     return verify_physical_relay(physical, docker, **args)
 
 
