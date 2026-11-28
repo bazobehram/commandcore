@@ -313,14 +313,14 @@ def main() -> None:
             api_uid=args.api_uid,
             api_gid=args.api_gid,
         )
-        await relay.start()
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
-        # An operator-managed Docker sidecar receives SIGTERM on orderly stop.
-        # Gracefully remove only our exact pinned socket inodes.
+        # Install handlers before publishing any socket. SIGTERM may arrive
+        # during startup as soon as the operator observes a socket.
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, stop.set)
         try:
+            await relay.start()
             await stop.wait()
         finally:
             await relay.close()
