@@ -74,6 +74,19 @@ jobs:
         run: |
           git archive --format=zip HEAD > "$RUNNER_TEMP/release-source.zip"
           python scripts/release_check.py "$RUNNER_TEMP/release-source.zip"
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: workspace-build-for-release
+          path: ${{ runner.temp }}/workspace-release
+      - name: Embed the exact reviewed Workspace archive in the release image
+        shell: bash
+        run: |
+          set -euo pipefail
+          workspace="$RUNNER_TEMP/workspace-release/commandcore-workspace.zip"
+          test -s "$workspace"
+          python -c 'import json, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); m = json.loads(z.read("WORKSPACE_RELEASE.json")); assert m["source_commit"] == sys.argv[2] and z.testzip() is None' "$workspace" "$GITHUB_SHA"
+          test ! -e release-bundle/commandcore-workspace.zip
+          install -m 0644 "$workspace" release-bundle/commandcore-workspace.zip
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
@@ -136,10 +149,6 @@ jobs:
             --container "$candidate" --source-root . \
             --expected-image-id "$image_id" > "$RUNNER_TEMP/runtime-release-parity.json"
           cat "$RUNNER_TEMP/runtime-release-parity.json"
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: workspace-build-for-release
-          path: ${{ runner.temp }}/workspace-release
       - name: Bind the Workspace artifact to the image identity
         shell: bash
         run: |
@@ -147,7 +156,10 @@ jobs:
           workspace="$RUNNER_TEMP/workspace-release/commandcore-workspace.zip"
           test -s "$workspace"
           python -c 'import json, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); m = json.loads(z.read("WORKSPACE_RELEASE.json")); assert m["source_commit"] == sys.argv[2] and z.testzip() is None' "$workspace" "$GITHUB_SHA"
-          printf 'workspace_sha256=%s\n' "$(sha256sum "$workspace" | cut -d' ' -f1)" >> "$RUNNER_TEMP/commandcore-image.txt"
+          expected="$(sha256sum "$workspace" | cut -d' ' -f1)"
+          embedded="$(docker run --rm --network none --read-only --no-healthcheck --cap-drop ALL --security-opt no-new-privileges --tmpfs /data:ro,nosuid,nodev,noexec,size=1m --entrypoint python "ghcr.io/${GITHUB_REPOSITORY,,}@${{ steps.build.outputs.digest }}" -c 'import hashlib, pathlib; print(hashlib.sha256(pathlib.Path("/usr/local/share/commandcore/release/commandcore-workspace.zip").read_bytes()).hexdigest())')"
+          test "$embedded" = "$expected"
+          printf 'workspace_sha256=%s\n' "$expected" >> "$RUNNER_TEMP/commandcore-image.txt"
       - name: Attest Workspace and shared release identity
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:

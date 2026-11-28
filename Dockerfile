@@ -8,6 +8,7 @@ COPY apps ./apps
 COPY pyproject.toml VERSION ./
 RUN pip install --no-cache-dir --no-deps .
 RUN mkdir -p /data && chown -R commandcore:commandcore /data /app
+COPY release-bundle/ /usr/local/share/commandcore/release/
 USER commandcore
 EXPOSE 8787
 VOLUME ["/data"]
