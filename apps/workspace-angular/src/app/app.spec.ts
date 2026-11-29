@@ -58,6 +58,33 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+  it('does not treat first-party OAuth scopes as device permission tiers', async () => {
+    stubApi({
+      ...loggedInApi,
+      'GET /api/session': { body: {
+        subject: 'device-manager', auth_kind: 'oauth2-panel', scopes: ['commandcore:read'],
+      } },
+    });
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    expect(component.oauthProfile()).toBe('NOT_APPLICABLE');
+    expect(component.oauthFullReady()).toBe(true);
+    component.devices.set([{
+      id: 'synthetic-device',
+      managed_by_me: true,
+      permission_profile: 'FULL_CONTROL',
+      connected: true,
+      access_max_permission_profile: 'FULL_CONTROL',
+      capabilities: { local_max_permission_profile: 'FULL_CONTROL', privileged_helper: true },
+    }]);
+    component.selected.set(0);
+    expect(component.permissionLayers().map(layer => layer.name)).toEqual([
+      'Server policy', 'Account grant', 'Local ceiling',
+    ]);
+    expect(component.effectivePermission()).toBe('FULL_CONTROL');
+    fixture.destroy();
+  });
+
   it('shows the authorized workspace and opens the account menu', async () => {
     stubApi(loggedInApi);
     const fixture = await mountWorkspace();

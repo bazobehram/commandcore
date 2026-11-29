@@ -61,6 +61,24 @@ service. The proxy must route /identity/ and the exact RFC 8414 metadata path
 Retain CommandCore's existing protected-resource metadata, /auth/callback,
 MCP, Agent, Workspace and distribution routes. Do not change any other service.
 
+## Identity, OAuth clients and device permissions
+
+Google or email sign-in proves only the account's identity. It does not
+classify the account as READ_ONLY, STANDARD or FULL_CONTROL: those profiles
+apply to what an agent may do on a particular enrolled device.
+
+For the trusted first-party CommandCore web panel, effective device
+permissions intersect the device's server policy, the user's explicit
+per-device grant and the agent's locally approved ceiling/helper readiness.
+The panel is not a global permission level. Third-party apps such as ChatGPT
+retain their own OAuth client scopes as an additional API boundary, but
+OAuth permission alone can never create a device grant or raise local limits.
+
+The existing same-origin panel OAuth registration can skip consent only after
+an operator verifies its name, exact callback, client type and allowed scopes.
+Run the read-only validation in trust-first-party-panel.py, then apply with
+a fresh root-only SQLite backup. Other external/CIMD clients remain unchanged.
+
 ## Evidence and remaining acceptance
 
 The isolated provider lab passed authorization-code, PKCE, RS256 resource-token,

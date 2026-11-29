@@ -1,4 +1,5 @@
 """Session logout contract: Better Auth needs explicit IdP revocation."""
+
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]

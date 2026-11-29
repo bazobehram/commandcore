@@ -83,7 +83,10 @@ export class App implements OnInit, OnDestroy {
  selectedInfo=computed(()=>this.inspect()?.system_info||null);
  oauthProfile=computed(()=>{
    const session=this.session();
-   if(['panel-cookie','bootstrap-bearer'].includes(session?.auth_kind))return 'NOT_APPLICABLE';
+   // The first-party Workspace is an authenticated device manager.
+   // API OAuth scopes are not device permission tiers; the device grant,
+   // server policy and local Agent ceiling remain authoritative.
+   if(['oauth2-panel','panel-cookie','bootstrap-bearer'].includes(session?.auth_kind))return 'NOT_APPLICABLE';
    const scopes=Array.isArray(session?.scopes)?session.scopes:[];
    return scopes.includes('commandcore:full')?'FULL_CONTROL':scopes.includes('commandcore:standard')?'STANDARD':scopes.includes('commandcore:read')?'READ_ONLY':'NO_ACCESS';
  });
@@ -104,7 +107,9 @@ export class App implements OnInit, OnDestroy {
  permissionLayers=computed(()=>{
    const d=this.selectedDevice();if(!d)return [];
    return [
-     {name:'OAuth scope',value:this.oauthProfile(),help:this.oauthProfile()==='NOT_APPLICABLE'?'Recovery session; OAuth scope does not apply.':'The active web session limits actions; reconnect with Full Control scope if necessary.'},
+     // External API clients may retain scoped OAuth permission ceilings,
+     // but a signed-in first-party Workspace has no account-wide device tier.
+     ...(this.oauthProfile()==='NOT_APPLICABLE'?[]:[{name:'API client scope',value:this.oauthProfile(),help:'An external OAuth client may have its own access restriction.'}]),
      {name:'Server policy',value:d.permission_profile||'UNKNOWN',help:'Configured permission profile for this device; may also restrict other accounts.'},
      {name:'Account grant',value:this.ownGrant()||'NOT_GRANTED',help:d.is_owner?'Owner permission.':'The current account’s explicit device grant.'},
      {name:'Local ceiling',value:this.localCeiling(),help:this.helperReady()?'Helper available; local ceiling is still authoritative.':'Full Control requires a locally approved, healthy privileged helper.'}
@@ -350,7 +355,7 @@ export class App implements OnInit, OnDestroy {
  async copy(value:string){try{await navigator.clipboard.writeText(value);this.message('Copied to clipboard');}catch{this.message('Copy unavailable. Select the command and copy manually.');}}
  async decide(enrollment:Pending,approve:boolean){
   if(!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(this.typedCode.trim().toUpperCase())){this.message('Enter the 9-character verification code displayed by your device.');return;}
-  if(approve&&this.initialPermission==='FULL_CONTROL'&&!this.oauthFullReady()){this.message('Full Control enrollment requires Full Control OAuth. Reconnect with Full Control or select Standard.');return;}
+  if(approve&&this.initialPermission==='FULL_CONTROL'&&!this.oauthFullReady()){this.message('An external API client cannot request Full Control with its current OAuth scope.');return;}
   try{await request('/api/enrollment/pending/'+encodeURIComponent(enrollment.id)+'/decision','POST',{code:this.typedCode.trim().toUpperCase(),approve,grant_to_me:this.grantMyself,initial_permission:approve?this.initialPermission:'STANDARD'});
   this.typedCode='';this.message(approve?'Enrollment approved; wait for the device to connect.':'Enrollment rejected.');this.overlay.set('none');await this.refresh();
   }catch(e){this.message(this.err(e));}
