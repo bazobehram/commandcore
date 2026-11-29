@@ -55,6 +55,12 @@ def _reject_number(value):
     raise ValueError("unsupported numeric representation")
 
 
+def _parse_integer(value: str) -> int:
+    if value == "-0":
+        raise ValueError("unsupported numeric representation")
+    return int(value)
+
+
 def _decode(value: str, maximum: int) -> bytes:
     if not isinstance(value, str) or len(value) > ((maximum + 2) // 3) * 4:
         raise ValueError("invalid job envelope")
@@ -113,6 +119,7 @@ def verify_job(
         job = json.loads(
             payload.decode("utf-8", errors="strict"),
             object_pairs_hook=_unique,
+            parse_int=_parse_integer,
             parse_float=_reject_number,
             parse_constant=_reject_number,
         )
