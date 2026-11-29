@@ -1,0 +1,85 @@
+# Self-hosted identity service candidate
+
+**Experimental; not a production deployment or supported release.** CommandCore
+continues to be an OAuth resource server. This optional standalone identity
+service uses Better Auth, its OAuth provider and CIMD plugin. It is not bundled
+into the existing CommandCore container.
+
+The candidate targets Node.js 24, with a locked dependency tree and a separate
+private SQLite database. Existing providers and installations are unchanged.
+It does not assign device permissions, grant server-admin scope or issue
+client-credentials access tokens.
+
+## Installation boundary
+
+Run the service as an unprivileged dedicated identity, with a private persistent
+state directory (0700) and immutable, operator-owned application files. Install
+the locked dependencies with `npm ci --legacy-peer-deps --ignore-scripts`.
+The listener is loopback-only. An independently configured trusted HTTPS reverse
+proxy must set the canonical Host and overwrite forwarding/IP headers, and
+must not expose the listener directly.
+
+Required environment:
+
+- `COMMANDCORE_IDENTITY_ORIGIN`: canonical HTTPS origin, with no path.
+- `COMMANDCORE_IDENTITY_STATE`: absolute dedicated state directory.
+- `COMMANDCORE_IDENTITY_PORT`: loopback listener, defaults to 43117.
+- `COMMANDCORE_IDENTITY_CIMD_CLIENTS`: exact reviewed CIMD client URL allowlist.
+- Optional Google client ID and secret file path:
+  `COMMANDCORE_IDENTITY_GOOGLE_CLIENT_ID` and
+  `COMMANDCORE_IDENTITY_GOOGLE_CLIENT_SECRET_FILE`. Neither is supplied here.
+
+The current candidate disables public email signup. Email account provisioning
+and panel registration are local operator modes; do not expose these modes as
+network endpoints. Google signup requires a separately configured Google OAuth
+client and actual acceptance. No provider secrets, account databases, signing
+keys or reviewer credentials belong in this repository.
+
+## Integration contract (example only)
+
+With an example HTTPS origin, the CommandCore backend needs:
+
+```dotenv
+COMMANDCORE_OAUTH_ENABLED=true
+COMMANDCORE_OAUTH_ISSUER=https://commandcore.example.com/identity/api
+COMMANDCORE_OAUTH_AUDIENCE=https://commandcore.example.com/mcp
+COMMANDCORE_OAUTH_JWKS_URL=https://commandcore.example.com/identity/api/jwks
+COMMANDCORE_OAUTH_AUTHORIZATION_SERVERS=https://commandcore.example.com/identity/api
+COMMANDCORE_PANEL_OAUTH_AUTHORIZATION_URL=https://commandcore.example.com/identity/api/oauth2/authorize
+COMMANDCORE_PANEL_OAUTH_TOKEN_URL=https://commandcore.example.com/identity/api/oauth2/token
+COMMANDCORE_PANEL_OAUTH_TARGET_PARAMETER=resource
+COMMANDCORE_OAUTH_DISCOVERY_SCOPES=commandcore:read,commandcore:standard,commandcore:full
+COMMANDCORE_PUBLIC_BOOTSTRAP_ENABLED=false
+COMMANDCORE_RECOVERY_ENABLED=false
+```
+
+The panel OAuth client ID must come from actual registration in the identity
+service. The proxy must route /identity/ and the exact RFC 8414 metadata path
+/.well-known/oauth-authorization-server/identity/api to the identity service.
+Retain CommandCore's existing protected-resource metadata, /auth/callback,
+MCP, Agent, Workspace and distribution routes. Do not change any other service.
+
+## Evidence and remaining acceptance
+
+The isolated provider lab passed authorization-code, PKCE, RS256 resource-token,
+refresh-rotation, two-subject and admin-scope denial checks. The existing Python
+OAuth verifier accepted the provider's signed fixture tokens. A separate
+persistent HTTP fixture passed account sign-in and restart checks. The actual
+public ChatGPT CIMD document was accepted by an isolated provider fixture.
+
+This exact service source passed syntax and anonymous loopback HTTP checks:
+health, expected issuer, CIMD advertisement, PKCE advertisement, absence of
+machine/admin grants, invalid Host rejection, and login-page rendering. These
+are not end-to-end authentication or production acceptance.
+
+Before enabling any public route, require full acceptance of this exact
+candidate: operator provisioning and persistent panel registration, real
+browser login/consent/callback and logout, Google OAuth if offered, account
+recovery and rate-limit review, actual ChatGPT client token exchange and
+MCP calls for two isolated accounts, cross-account denial, operational device
+grants and local ceilings, security review, independent backup and rollback.
+Identity-provider replacement changes the issuer and subject namespace; never
+copy grants solely by email. Do not share a data directory with CommandCore
+or expose administrative APIs. Existing sessions, reviewer access and clients
+need an explicit migration/renewal plan. Live promotion must use the separately
+reviewed operator procedure; this candidate does not change that procedure.
