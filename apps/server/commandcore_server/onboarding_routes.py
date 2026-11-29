@@ -138,18 +138,25 @@ def install_routes(
         except ValueError:
             raise HTTPException(429, "rate_limited", headers={"Retry-After": "60"})
 
+    def panel_manager(principal) -> bool:
+        # The identity provider authenticates the user; CommandCore's own
+        # device_managers, device_grants and local Agent ceilings authorize
+        # actions. OAuth scopes limit *external API clients*, not panel rights.
+        return principal.auth_kind in {"oauth2-panel", "panel-cookie"}
+
+    def can_request_full(principal) -> bool:
+        return panel_manager(principal) or scope_allows(principal.scopes, FULL_SCOPE)
+
     def mutation(request, principal):
-        if principal.auth_kind in {"oauth2-panel", "panel-cookie"} and not same_origin(
-            request
-        ):
-            raise HTTPException(403, "cross-origin mutation denied")
-        if (
-            principal.auth_kind in {"oauth2-panel", "panel-cookie"}
-            and not request.headers.get("origin")
-            and request.headers.get("sec-fetch-site") != "same-origin"
-        ):
-            raise HTTPException(403, "same-origin cookie mutation required")
-        if principal.auth_kind != "bootstrap-bearer" and not scope_allows(
+        if panel_manager(principal):
+            if not same_origin(request):
+                raise HTTPException(403, "cross-origin mutation denied")
+            if (
+                not request.headers.get("origin")
+                and request.headers.get("sec-fetch-site") != "same-origin"
+            ):
+                raise HTTPException(403, "same-origin cookie mutation required")
+        elif principal.auth_kind != "bootstrap-bearer" and not scope_allows(
             principal.scopes, STANDARD_SCOPE
         ):
             raise HTTPException(403, "standard scope required")
@@ -199,7 +206,7 @@ def install_routes(
         if (
             body.approve
             and body.initial_permission == "FULL_CONTROL"
-            and not scope_allows(principal.scopes, FULL_SCOPE)
+            and not can_request_full(principal)
         ):
             raise HTTPException(403, "full scope required for initial Full Control")
         try:
@@ -230,7 +237,7 @@ def install_routes(
         if (
             body.approve
             and body.initial_permission == "FULL_CONTROL"
-            and not scope_allows(principal.scopes, FULL_SCOPE)
+            and not can_request_full(principal)
         ):
             raise HTTPException(403, "full scope required for initial Full Control")
         try:
@@ -313,9 +320,11 @@ def install_routes(
             (
                 "enroll"
                 if request.query_params.get("return_to") == "enroll"
-                else "browser"
-                if request.query_params.get("return_to") == "browser"
-                else "devices"
+                else (
+                    "browser"
+                    if request.query_params.get("return_to") == "browser"
+                    else "devices"
+                )
             ),
             httponly=True,
             secure=settings.panel_cookie_secure,
@@ -482,7 +491,7 @@ def install_routes(
         if not device or device["revoked_at"]:
             raise HTTPException(409, "device revoked")
         if body.profile == "FULL_CONTROL":
-            if not scope_allows(principal.scopes, FULL_SCOPE):
+            if not can_request_full(principal):
                 raise HTTPException(403, "full scope required")
             if device["id"] not in await agents.online_device_ids():
                 raise HTTPException(
@@ -527,7 +536,7 @@ def install_routes(
         if principal.subject == settings.bootstrap_subject:
             raise HTTPException(400, "registry owner cannot receive a delegated grant")
         if body.profile == "FULL_CONTROL":
-            if not scope_allows(principal.scopes, FULL_SCOPE):
+            if not can_request_full(principal):
                 raise HTTPException(403, "full scope required")
             if device_id not in await agents.online_device_ids():
                 raise HTTPException(
@@ -607,7 +616,7 @@ def install_routes(
         if rank[body.profile] > rank.get(local, 0):
             raise HTTPException(403, "grant exceeds local ceiling")
         if body.profile == "FULL_CONTROL":
-            if not scope_allows(principal.scopes, FULL_SCOPE):
+            if not can_request_full(principal):
                 raise HTTPException(403, "full scope required")
             if device["permission_profile"] != "FULL_CONTROL" or not device[
                 "capabilities"
