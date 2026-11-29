@@ -121,13 +121,18 @@ access tokens are not this server's validation path.
 | `COMMANDCORE_OAUTH_ALGORITHMS` | Matching supported asymmetric algorithm allowlist |
 | `COMMANDCORE_OAUTH_DISCOVERY_SCOPES` | Optional comma-separated provider-supported scopes; metadata only |
 
-**Current panel compatibility limit:** the browser login implementation builds
-`<issuer>/authorize` and `<issuer>/oauth/token` directly. It does not discover
-arbitrary authorization/token endpoint paths from OIDC metadata. The provider
-must support those paths and the panel's Code+PKCE/resource request, or the panel
-flow needs a separately reviewed implementation change. Do not assume every
-standards-compliant OIDC provider works with the panel merely because its JWTs
-can be validated by the MCP resource server.
+**Panel endpoint compatibility:** by default the browser login builds
+`<issuer>/authorize` and `<issuer>/oauth/token`. For providers using different
+paths, copy the verified authorization and token endpoints from the provider's
+discovery metadata into `COMMANDCORE_PANEL_OAUTH_AUTHORIZATION_URL` and
+`COMMANDCORE_PANEL_OAUTH_TOKEN_URL` together. Both must be HTTPS URLs on the
+configured issuer origin, without embedded credentials, query or fragment.
+For example, a provider mounted at `https://auth.example.com/api/auth` may use
+`https://auth.example.com/api/auth/oauth2/authorize` and
+`https://auth.example.com/api/auth/oauth2/token`. Set
+`COMMANDCORE_PANEL_OAUTH_TARGET_PARAMETER=resource` if required by RFC 8707.
+JWT verification, scope ceilings and device grants remain unchanged. Discovery
+is not fetched dynamically; the operator must verify the issuer and endpoints.
 
 Use [the client guides](README.md#client-integration) for the separate MCP client's
 registration requirements; the panel's callback is not that client's callback.

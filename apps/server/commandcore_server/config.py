@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 
 def _bool(name: str, default: bool = False) -> bool:
@@ -9,6 +10,44 @@ def _bool(name: str, default: bool = False) -> bool:
     if raw is None:
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def panel_oauth_endpoints(settings) -> tuple[str, str]:
+    """Explicit, operator-selected endpoints; legacy issuer paths are unchanged.
+
+    Overrides must be a complete HTTPS pair on the configured issuer origin.
+    Never let a callback, browser query or discovery redirect select the token
+    destination (which receives the authorization code and PKCE verifier).
+    """
+    authorize = getattr(settings, "panel_oauth_authorization_url", "")
+    token = getattr(settings, "panel_oauth_token_url", "")
+    if not authorize and not token:
+        issuer = settings.oauth_issuer.rstrip("/")
+        return issuer + "/authorize", issuer + "/oauth/token"
+    if not authorize or not token:
+        raise ValueError("configure both PANEL_OAUTH endpoint URLs or neither")
+
+    def origin(value: str) -> tuple[str, str, int]:
+        if any(c.isspace() or ord(c) < 32 or c == chr(92) for c in value):
+            raise ValueError("invalid PANEL_OAUTH endpoint URL")
+        url = urlsplit(value)
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or "?" in value
+            or "#" in value
+        ):
+            raise ValueError("PANEL_OAUTH endpoints require clean HTTPS URLs")
+        return url.scheme, url.hostname, url.port or 443
+
+    issuer_origin = origin(settings.oauth_issuer)
+    if any(origin(value) != issuer_origin for value in (authorize, token)):
+        raise ValueError("PANEL_OAUTH endpoints must share the issuer origin")
+    if authorize == token:
+        raise ValueError("PANEL_OAUTH endpoints must be distinct")
+    return authorize, token
 
 
 @dataclass(frozen=True)
@@ -79,6 +118,12 @@ class Settings:
         "COMMANDCORE_PANEL_OAUTH_CLIENT_ID", ""
     ).strip()
     oauth_issuer: str = os.getenv("COMMANDCORE_OAUTH_ISSUER", "").strip()
+    panel_oauth_authorization_url: str = os.getenv(
+        "COMMANDCORE_PANEL_OAUTH_AUTHORIZATION_URL", ""
+    ).strip()
+    panel_oauth_token_url: str = os.getenv(
+        "COMMANDCORE_PANEL_OAUTH_TOKEN_URL", ""
+    ).strip()
     oauth_audience: str = os.getenv("COMMANDCORE_OAUTH_AUDIENCE", "").strip()
     # Provider request syntax only; JWT audience verification is unchanged.
     panel_oauth_target_parameter: str = os.getenv(
@@ -185,6 +230,10 @@ class Settings:
     )
 
     def validate(self) -> None:
+        try:
+            panel_oauth_endpoints(self)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
         if self.panel_oauth_target_parameter not in {"audience", "resource"}:
             raise RuntimeError(
                 "COMMANDCORE_PANEL_OAUTH_TARGET_PARAMETER must be audience or resource"
