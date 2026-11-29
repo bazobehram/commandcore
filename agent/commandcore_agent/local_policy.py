@@ -26,8 +26,10 @@ def load_local_policy(path: str | None = None) -> dict[str, Any]:
         "update_public_key_b64": "",
         "update_manifest_origins": [],
     }
+    observed_policy = False
     try:
         initial = policy_path.lstat()
+        observed_policy = True
         if not stat.S_ISREG(initial.st_mode):
             raise ValueError("invalid_policy_file")
         # Read one protected descriptor: never follow a replaced policy symlink.
@@ -64,7 +66,9 @@ def load_local_policy(path: str | None = None) -> dict[str, Any]:
             raise PermissionError("root_trust_unavailable")
         policy.update(raw)
     except FileNotFoundError:
-        if os.path.lexists(policy_path):
+        # A policy that vanished after observation is not a never-configured
+        # device. Fail closed instead of falling back to STANDARD.
+        if observed_policy or os.path.lexists(policy_path):
             policy["policy_error"] = "invalid_or_unreadable_or_untrusted"
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         policy["policy_error"] = "invalid_or_unreadable_or_untrusted"
