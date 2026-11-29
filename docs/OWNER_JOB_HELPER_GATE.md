@@ -1,0 +1,39 @@
+# Optional local privileged-helper approval gate
+
+This source-level implementation adds an optional independent owner signature
+check to the Linux privileged helper. It is not enabled by default and is
+not yet a public product workflow. Python and Rust Agent transport can carry
+an `owner_job` envelope in a `job.request`; the helper independently verifies
+it before new FULL_CONTROL execution. The hosted controller does not yet
+provide the request/approval/relay workflow. The independent signing UI and
+signed install/update acceptance are still required.
+
+A local administrator, using independently controlled access (never the
+hosted remote control channel), provisions a dedicated root-owned mode 0700
+ledger directory, a non-replaceable root-owned policy, and a new mode 0600
+SQLite ledger using `commandcore_agent.owner_job_guard.initialize_ledger`
+with an absolute path. It refuses to overwrite an existing ledger. Keep the
+owner private key outside the controller and remote execution identity.
+The optional root policy key `owner_job_authorization` is an object with
+exactly four nonempty strings: `public_key_b64` (Ed25519 raw public key),
+`device_id`, `audience`, `ledger_path`. Malformed configuration or missing,
+untrusted, corrupt or inaccessible ledger fails closed. Never reset or restore
+an older spent ledger. No automatic creation or repair is allowed on dispatch.
+
+The authenticated helper checks the exact signed profile, execution ID, tool
+and arguments, recipient, freshness, and local FULL_CONTROL policy. It
+atomically consumes the approval in the protected ledger before dispatch and
+uses only the signed arguments. Reuse after restart is denied. The helper
+advertises `owner_job_authorization_required` in its capability probe.
+Existing deployments without the optional policy key retain their behavior.
+
+This is a new-job gate, not a sandbox: READ_ONLY and STANDARD operations
+outside the helper (including arbitrary ordinary-user commands), GUI session
+tools and cancellation are not covered by the signed root-helper gate.
+Authenticated cancellation remains possible as an availability tradeoff.
+Do not give the ordinary execution identity sudo, Docker, helper configuration
+write access or control of the independent signer. Deliberately approved
+unrestricted root commands can still change the local trust boundary. Root
+or signer compromise is outside this guarantee. Ledger capacity, trusted
+clock, revocation, independent approval UX, secure installer distribution,
+actual hostile-controller and multi-user acceptance remain release gates.

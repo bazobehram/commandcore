@@ -9,6 +9,7 @@ import os
 import pwd
 import secrets
 import socket
+import sqlite3
 import struct
 import sys
 import time
@@ -21,6 +22,7 @@ from .executor import Executor
 from .helper_client import DEFAULT_SECRET, DEFAULT_SOCKET, _canonical
 from .local_policy import load_local_policy, normalize_profile
 from .root_trust import check_root_directory, read_root_file
+from .owner_job_guard import authorize as authorize_owner_job
 
 MAX_FRAME = 32 * 1024 * 1024
 REPLAY_WINDOW_SECONDS = 60
@@ -261,6 +263,8 @@ class HelperServer:
                         if root_ready
                         else ("READ_ONLY" if configured == "READ_ONLY" else "STANDARD"),
                         "helper_version": __version__,
+                        "owner_job_authorization_required": "owner_job_authorization"
+                        in self.policy,
                     },
                 )
                 return
@@ -303,6 +307,17 @@ class HelperServer:
                     {"type": "error", "error": "helper_requires_full_control_profile"},
                 )
                 return
+
+            if "owner_job_authorization" in self.policy:
+                try:
+                    job = authorize_owner_job(self.policy, msg)
+                except (ValueError, OSError, TypeError, KeyError, sqlite3.Error):
+                    await self._write(
+                        writer,
+                        {"type": "error", "error": "owner_job_authorization_denied"},
+                    )
+                    return
+                arguments = job["arguments"]
 
             async def output(stream: str, data: str) -> None:
                 await self._write(

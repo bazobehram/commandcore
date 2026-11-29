@@ -132,6 +132,8 @@ class Executor:
         tool: str,
         args: dict[str, Any],
         output: OutputFn,
+        *,
+        owner_job: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         profile = normalize_profile(profile, "READ_ONLY")
         if self.enforce_local_ceiling:
@@ -161,6 +163,12 @@ class Executor:
             "clipboard.read",
             "clipboard.write",
         }
+        if owner_job is not None and (
+            profile != "FULL_CONTROL"
+            or not self.delegate_full_control
+            or tool in session_tools
+        ):
+            return {"status": "error", "error": "owner_job_requires_privileged_helper"}
         if (
             profile == "FULL_CONTROL"
             and self.delegate_full_control
@@ -175,6 +183,10 @@ class Executor:
                     "status": "error",
                     "error": "privileged_helper_unavailable_or_not_authorized",
                 }
+            if owner_job is not None:
+                return await self.helper_client.execute(
+                    execution_id, tool, args, output, owner_job=owner_job
+                )
             return await self.helper_client.execute(execution_id, tool, args, output)
         handler = getattr(self, "_" + tool.replace(".", "_"), None)
         if handler is None:

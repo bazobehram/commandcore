@@ -149,6 +149,19 @@ impl Executor {
         args: Value,
         output: OutputSink,
     ) -> Value {
+        self.execute_with_owner_job(execution_id, profile_raw, tool, args, output, None)
+            .await
+    }
+
+    pub async fn execute_with_owner_job(
+        &self,
+        execution_id: &str,
+        profile_raw: &str,
+        tool: &str,
+        args: Value,
+        output: OutputSink,
+        owner_job: Option<Value>,
+    ) -> Value {
         let requested = PermissionProfile::parse(profile_raw);
         let policy = load_local_policy();
         if !policy.remote_jobs_enabled {
@@ -156,6 +169,9 @@ impl Executor {
         }
         let configured = policy.configured_max;
         let profile = std::cmp::min(requested, configured);
+        if owner_job.is_some() && profile != PermissionProfile::FullControl {
+            return json!({"status":"error","error":"owner_job_requires_privileged_helper"});
+        }
         if !is_allowed(profile, tool) {
             if requested > configured {
                 return json!({"status":"error","error":format!("local_permission_ceiling:{}", configured.as_str())});
@@ -173,7 +189,7 @@ impl Executor {
             return self
                 .inner
                 .helper
-                .execute(execution_id, tool, args, &output)
+                .execute_with_owner_job(execution_id, tool, args, &output, owner_job)
                 .await
                 .unwrap_or_else(
                     |e| json!({"status":"error","error":format!("helper_error: {e}")}),

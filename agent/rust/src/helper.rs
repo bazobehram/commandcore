@@ -204,17 +204,29 @@ impl HelperClient {
         arguments: Value,
         output: &OutputSink,
     ) -> Result<Value> {
-        self.request(
-            json!({
-                "action":"execute",
-                "execution_id":execution_id,
-                "permission_profile":"FULL_CONTROL",
-                "tool":tool,
-                "arguments":arguments,
-            }),
-            Some(output),
-        )
-        .await
+        self.execute_with_owner_job(execution_id, tool, arguments, output, None)
+            .await
+    }
+
+    pub async fn execute_with_owner_job(
+        &self,
+        execution_id: &str,
+        tool: &str,
+        arguments: Value,
+        output: &OutputSink,
+        owner_job: Option<Value>,
+    ) -> Result<Value> {
+        let mut payload = json!({
+            "action":"execute",
+            "execution_id":execution_id,
+            "permission_profile":"FULL_CONTROL",
+            "tool":tool,
+            "arguments":arguments,
+        });
+        if let Some(envelope) = owner_job {
+            payload["owner_job"] = envelope;
+        }
+        self.request(payload, Some(output)).await
     }
 
     pub async fn cancel(&self, execution_id: &str) -> Result<Value> {
@@ -263,6 +275,7 @@ pub async fn runtime_capabilities(version: &str) -> Value {
         "services":helper_ok,"packages":helper_ok,"system_power":helper_ok,
         "browser":false,"desktop":false,"screen":false,"keyboard":false,"mouse":false,"clipboard":false,
         "privileged_helper":helper_ok,
+        "owner_job_authorization_required":probe.get("owner_job_authorization_required").and_then(Value::as_bool).unwrap_or(false),
         "agent_update":true,"agent_update_version":"1",
         "configured_max_permission_profile":policy.configured_max.as_str(),
         "policy_error":policy.policy_error,
