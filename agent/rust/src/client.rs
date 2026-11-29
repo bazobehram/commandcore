@@ -418,8 +418,10 @@ pub fn write_health(
 }
 
 pub fn new_signing_key() -> SigningKey {
-    use rand_core::OsRng;
-    SigningKey::generate(&mut OsRng)
+    use rand::RngCore;
+    let mut seed = [0_u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut seed);
+    SigningKey::from_bytes(&seed)
 }
 pub fn key_public_b64(key: &SigningKey) -> String {
     public_key_b64(key)
