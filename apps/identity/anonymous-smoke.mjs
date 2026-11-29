@@ -73,6 +73,15 @@ try {
   assert(login.headers['content-security-policy'].includes("frame-ancestors 'none'"));
   assert(login.body.includes('id="login"'));
   assert(!login.body.includes('id="google"'));
+  assert(login.body.includes('Welcome back.'));
+  assert(login.body.includes('id="email-choice"'));
+  assert(login.body.includes('/commandcore-icon.png'));
+  assert(login.headers['content-security-policy'].includes("img-src 'self'"));
+  for (const path of ['/identity/complete', '/identity/complete.js', '/identity/login.js',
+                      '/identity/consent', '/identity/consent.js', '/identity/style.css']) {
+    assert.equal((await http(path)).status, 200, 'identity UI missing: ' + path);
+  }
+  assert.equal((await http('/identity/private.js')).status, 404);
   assert.equal((await http('/identity/api/oauth2/register', 'POST')).status, 404);
   assert.equal((await http('/identity/api/admin/oauth2/create-client', 'POST')).status, 404);
   assert.equal((await http('/identity/api/sign-up/email', 'POST')).status, 404);

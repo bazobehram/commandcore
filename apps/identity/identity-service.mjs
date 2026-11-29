@@ -126,21 +126,27 @@ if (mode === 'provision-user') {
   }
   database.close();
 } else {
-  const loginHtml = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CommandCore sign in</title><link rel="stylesheet" href="/identity/style.css"><main><h1>CommandCore</h1><p>Sign in to your account.</p><form id="login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form>' +
-    (google ? '<button type="button" id="google">Continue with Google</button>' : '') +
-    '<p id="status" role="status"></p><a href="/auth/login">Restart sign-in</a></main><script src="/identity/login.js" defer></script></html>';
-  const consentHtml = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CommandCore authorization</title><link rel="stylesheet" href="/identity/style.css"><main><h1>Authorize access</h1><p>Client: <span id="client"></span></p><p>Requested access: <span id="scopes"></span></p><p>This permits the client to request operations on devices you authorize. Device grants and local permission limits still apply.</p><button id="allow">Authorize</button> <button id="deny">Deny</button><p id="status" role="status"></p></main><script src="/identity/consent.js" defer></script></html>';
-  const loginJs = `const status=document.querySelector('#status');
-function follow(data,social=false){const u=new URL(data.url,location.origin);if(u.protocol!=='https:'||u.username||u.password||(social&&u.hostname!=='accounts.google.com'))throw Error();location.assign(u.href)}
-async function post(path,body,social=false){try{const r=await fetch('/identity/api'+path,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({...body,oauth_query:location.search.slice(1)})});const j=await r.json();if(!r.ok||!j.url)throw Error();follow(j,social)}catch{status.textContent='Sign-in failed. Restart the authorization.'}}
-document.querySelector('#login').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.target);post('/sign-in/email',{email:f.get('email'),password:f.get('password')})});
-document.querySelector('#google')?.addEventListener('click',()=>post('/sign-in/social',{provider:'google',callbackURL:location.origin+'/auth/login'},true));`;
-  const consentJs = `const p=new URLSearchParams(location.search);document.querySelector('#client').textContent=p.get('client_id')||'';document.querySelector('#scopes').textContent=p.get('scope')||'';for(const [id,accept] of [['allow',true],['deny',false]])document.querySelector('#'+id).addEventListener('click',async()=>{try{const r=await fetch('/identity/api/oauth2/consent',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({accept,oauth_query:location.search.slice(1)})});const j=await r.json();if(!r.ok||!j.url)throw Error();const u=new URL(j.url,location.origin);if(u.protocol!=='https:'||u.username||u.password)throw Error();location.assign(u.href)}catch{document.querySelector('#status').textContent='Authorization failed. Start again.'}});`;
-  const css = 'body{font:16px system-ui;margin:0;background:#f4f5f6;color:#17212a}main{max-width:460px;margin:10vh auto;padding:2rem;background:white;border:1px solid #d5dadd;border-radius:14px}label{display:block;margin:1rem 0}input{display:block;width:100%;box-sizing:border-box;padding:.65rem;margin-top:.4rem}button{padding:.7rem 1.2rem;cursor:pointer}span{overflow-wrap:anywhere}';
+  // The public identity UI is a reviewed local asset bundle. Keep the
+  // rendered page free from credentials and runtime user data.
+  const googleButton = `<button type="button" id="google" class="primary-button">
+    <svg class="google-icon" viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.27 5.48-4.8 7.18l7.73 6c4.51-4.18 7.11-10.36 7.11-17.65z"/>
+      <path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1-.75-4.59c0-1.59.27-3.13.74-4.59l-7.98-6.2A23.9 23.9 0 0 0 0 24c0 3.87.93 7.54 2.56 10.78l7.97-6.19z"/>
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.17 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+    </svg><span>Continue with Google</span></button>`;
+  const loginHtml = readFileSync(new URL('./ui/login.html', import.meta.url), 'utf8')
+    .replace('<!-- GOOGLE_BUTTON -->', google ? googleButton : '');
+  const consentHtml = readFileSync(new URL('./ui/consent.html', import.meta.url), 'utf8');
+  const completeHtml = readFileSync(new URL('./ui/complete.html', import.meta.url), 'utf8');
+  const loginJs = readFileSync(new URL('./ui/login.js', import.meta.url), 'utf8');
+  const consentJs = readFileSync(new URL('./ui/consent.js', import.meta.url), 'utf8');
+  const completeJs = readFileSync(new URL('./ui/complete.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('./ui/style.css', import.meta.url), 'utf8');
   const handler = toNodeHandler(auth);
   function send(res, status, type, body) {
     res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
-      'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" });
+      'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" });
     res.end(body);
   }
   const as = oauthProviderAuthServerMetadata(auth), oidc = oauthProviderOpenIdConfigMetadata(auth);
@@ -158,8 +164,9 @@ document.querySelector('#google')?.addEventListener('click',()=>post('/sign-in/s
         if (u.pathname === '/identity/healthz') { database.prepare('SELECT 1').get(); return send(res, 200, 'application/json', '{"status":"ok"}'); }
         const staticMap = {
           '/identity/login': ['text/html; charset=utf-8', loginHtml], '/identity/consent': ['text/html; charset=utf-8', consentHtml],
+          '/identity/complete': ['text/html; charset=utf-8', completeHtml],
           '/identity/login.js': ['text/javascript; charset=utf-8', loginJs], '/identity/consent.js': ['text/javascript; charset=utf-8', consentJs],
-          '/identity/style.css': ['text/css', css],
+          '/identity/complete.js': ['text/javascript; charset=utf-8', completeJs], '/identity/style.css': ['text/css; charset=utf-8', css],
         };
         if (Object.hasOwn(staticMap, u.pathname)) return send(res, 200, ...staticMap[u.pathname]);
         if (u.pathname === '/.well-known/oauth-authorization-server' + prefix || u.pathname === prefix + '/.well-known/openid-configuration') {

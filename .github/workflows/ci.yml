@@ -25,6 +25,7 @@ jobs:
       - run: npm ci --prefix apps/identity --legacy-peer-deps --ignore-scripts --no-audit --no-fund
       - run: npm --prefix apps/identity run check
       - run: npm --prefix apps/identity run test:anonymous
+      - run: npm --prefix apps/identity run test:ui
 
   python:
     runs-on: ubuntu-latest
