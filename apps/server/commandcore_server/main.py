@@ -610,6 +610,14 @@ async def panel_session(
         "auth_kind": principal.auth_kind,
         "scopes": list(principal.scopes),
         "version": __version__,
+        # The panel and the same-origin Better Auth IdP hold independent
+        # sessions. The UI must revoke both; Auth0/other external issuers
+        # retain their existing single-cookie logout behavior.
+        "identity_signout_required": (
+            settings.oauth_enabled
+            and settings.oauth_issuer.rstrip("/")
+            == settings.public_base_url.rstrip("/") + "/identity/api"
+        ),
     }
 
 

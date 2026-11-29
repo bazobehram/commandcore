@@ -75,7 +75,7 @@ async function signIn(path, body, googleOnly) {
 
 googleButton?.addEventListener('click', () => signIn(
   '/sign-in/social',
-  { provider: 'google', callbackURL: completionURL() },
+  { provider: 'google', callbackURL: completionURL(), additionalParams: { prompt: 'select_account' } },
   true
 ));
 emailForm?.addEventListener('submit', event => {

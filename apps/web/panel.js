@@ -802,7 +802,14 @@ function openAddDevice(){
     $('detail').showModal();$('detail').scrollTop=0;
 }
 $('add').onclick=openAddDevice;
-$('signout').onclick=async()=>{try{await api('/api/session','DELETE');location.reload()}catch(e){error(e)}};
+$('signout').onclick=async()=>{try{
+  if(state.session?.identity_signout_required){
+    const response=await fetch('/identity/api/sign-out',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'});
+    const result=await response.json().catch(()=>null);
+    if(!response.ok||result?.success!==true)throw Error('Identity sign out failed');
+  }
+  await api('/api/session','DELETE');location.reload();
+}catch(e){error(e)}};
 $('bootstrap').onsubmit=async e=>{e.preventDefault();try{await api('/api/session','POST',{token:$('token').value});$('token').value='';await init()}catch(e){error(e)}};
 // Browsers decide when standalone installation is available. Never force a prompt.
 const installAppButton=document.createElement('button');

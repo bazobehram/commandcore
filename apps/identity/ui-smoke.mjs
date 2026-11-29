@@ -64,6 +64,7 @@ async function loginWithQuery(search) {
 
 const fromTracking = await loginWithQuery('?utm_source=chatgpt.com');
 assert.equal(fromTracking.provider, 'google');
+assert.equal(fromTracking.additionalParams.prompt, 'select_account');
 assert.equal(fromTracking.callbackURL, 'https://commandcore.app/identity/complete');
 assert.equal(Object.hasOwn(fromTracking, 'oauth_query'), false);
 

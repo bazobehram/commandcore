@@ -229,6 +229,14 @@ export class App implements OnInit, OnDestroy {
  async signOut(){
    if(this.logoutBusy())return;this.logoutBusy.set(true);
    try{
+    if(this.session()?.identity_signout_required){
+      const response=await fetch('/identity/api/sign-out',{
+        method:'POST',credentials:'same-origin',cache:'no-store',
+        headers:{'Content-Type':'application/json'},body:'{}'
+      });
+      const result=await response.json().catch(()=>null);
+      if(!response.ok||result?.success!==true)throw new Error('Identity session could not be revoked');
+    }
     await request('/api/session','DELETE');this.endSession();
     location.replace('/');
    }catch(e){this.message('Sign out failed: '+this.err(e));this.logoutBusy.set(false);}

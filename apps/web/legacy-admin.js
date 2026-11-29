@@ -9,8 +9,19 @@ async function api(path,opt={}){const init={credentials:'same-origin',...opt,hea
 function showLogin(){$('app').classList.add('hidden');$('loginShell').classList.remove('hidden');setTimeout(()=>$('loginToken').focus(),50)}
 function showApp(){$('loginShell').classList.add('hidden');$('app').classList.remove('hidden')}
 $('loginForm').addEventListener('submit',async e=>{e.preventDefault();const token=$('loginToken').value;try{const r=await fetch('/api/session',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(!r.ok)throw new Error('Invalid bootstrap token');$('loginToken').value='';showApp();await refreshAll(true)}catch(err){toast(err.message,'error')}});
-async function logout(){await fetch('/api/session',{method:'DELETE',credentials:'same-origin'}).catch(()=>{});showLogin()}
-async function bootstrap(){try{await api('/api/session');showApp();await refreshAll(true)}catch(e){showLogin()}}
+let legacySession=null;
+async function logout(){try{
+  if(legacySession?.identity_signout_required){
+    const response=await fetch('/identity/api/sign-out',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}'});
+    const result=await response.json().catch(()=>null);
+    if(!response.ok||result?.success!==true)throw Error('Identity sign out failed');
+  }
+  const response=await fetch('/api/session',{method:'DELETE',credentials:'same-origin'});
+  if(!response.ok)throw Error('Panel sign out failed');
+  legacySession=null;showLogin();
+}catch(err){toast(err.message,'error')}}
+
+async function bootstrap(){try{legacySession=await api('/api/session');showApp();await refreshAll(true)}catch(e){showLogin()}}
 async function refreshAll(noToast=false){try{const [overview,dev,audit,jobs,enroll,rollouts]=await Promise.all([api('/api/overview'),api('/api/devices'),api('/api/audit?limit=30'),api('/api/jobs?active=true&limit=50'),api('/api/enrollment-tokens'),api('/api/fleet-rollouts')]);state.overview=overview;state.devices=dev.devices;state.audit=audit.events;state.jobs=jobs.jobs;state.enrollments=enroll.tokens;state.rollouts=rollouts.rollouts||[];render();$('serverDot').className='dot ok';$('serverState').textContent='Control plane online';if(!noToast)toast('Refreshed')}catch(e){$('serverDot').className='dot err';$('serverState').textContent='Connection problem';if(!String(e.message).includes('Authentication'))toast(e.message,'error')}}
 function render(){const o=state.overview||{};$('versionLine').textContent='CommandCore v'+(o.version||'');$('statDevices').textContent=o.devices??0;$('statOnline').textContent=o.connected_sockets??o.online??0;$('statPending').textContent=o.pending??0;$('statJobs').textContent=o.active_jobs??0;$('statEnroll').textContent=o.active_enrollments??0;$('statRollouts').textContent=o.active_rollouts??0;renderDevices();renderPending();renderFleet();renderAudit();renderJobs()}
 function statusHtml(d){return `<span class="status status-${esc(d.status)}"><span class="status-dot"></span>${esc(d.status)}</span>`}
