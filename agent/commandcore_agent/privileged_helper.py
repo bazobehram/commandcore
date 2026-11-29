@@ -308,7 +308,7 @@ class HelperServer:
                 )
                 return
 
-            if "owner_job_authorization" in self.policy:
+            if "owner_job_authorization" in self.policy or "owner_job" in msg:
                 try:
                     job = authorize_owner_job(self.policy, msg)
                 except (ValueError, OSError, TypeError, KeyError, sqlite3.Error):

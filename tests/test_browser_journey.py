@@ -360,9 +360,15 @@ class JourneyTests(unittest.IsolatedAsyncioTestCase):
         # Negative tests in test_browser_provision_api.py cover provisioning.
         # The idle cleanup guard now wraps only the existing Browser branch;
         # test_browser_idle_parity.py checks owner and lease isolation.
+        # PR #307 explicit baseline review: only call and the new internal
+        # relay_owner_job method differ; all other methods are AST-identical.
+        # Signed relay adds FULL OAuth, ownership, effective ceiling and
+        # helper capability checks. Existing browser path and ordinary
+        # dispatch keep their original behavior. See test_owner_job_relay.py
+        # and test_oauth_signed_two_user_mcp.py for negative and positive cases.
         self.assertEqual(
             hashlib.sha256(segment.encode()).hexdigest(),
-            "ed08d6f3bada68c5801bb8652398b4f22b87cfdfb4aa28cdbde3d5786042630e",
+            "b88b88aa13d4662bef07f7eb79c783912a35542de2c4d9ceab7709d98c7eb6bb",
         )
 
 
