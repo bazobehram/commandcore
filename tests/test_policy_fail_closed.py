@@ -94,3 +94,27 @@ def test_policy_disappears_after_observation_fails_closed(tmp_path, monkeypatch)
 
     monkeypatch.setattr(os, "open", vanished)
     check(path, "READ_ONLY", True)
+
+
+def test_strict_missing_policy_denies_all_remote_jobs(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMMANDCORE_AGENT_REQUIRE_LOCAL_POLICY", "1")
+    policy = load_local_policy(str(tmp_path / "missing"))
+    assert policy["configured_max_permission_profile"] == "READ_ONLY"
+    assert policy["policy_error"]
+    assert policy["remote_jobs_enabled"] is False
+
+
+@pytest.mark.parametrize("value", [False, "false", 0, None])
+def test_paused_or_invalid_remote_jobs_policy(tmp_path, value):
+    path = tmp_path / "policy"
+    path.write_text(
+        json.dumps(
+            {
+                "configured_max_permission_profile": "STANDARD",
+                "remote_jobs_enabled": value,
+            }
+        )
+    )
+    policy = load_local_policy(str(path))
+    assert policy["remote_jobs_enabled"] is False
+    assert bool(policy.get("policy_error")) is (value is not False)

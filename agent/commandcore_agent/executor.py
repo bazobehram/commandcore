@@ -135,12 +135,11 @@ class Executor:
     ) -> dict[str, Any]:
         profile = normalize_profile(profile, "READ_ONLY")
         if self.enforce_local_ceiling:
+            policy = load_local_policy()
+            if policy.get("remote_jobs_enabled", True) is not True:
+                return {"status": "error", "error": "local_remote_jobs_disabled"}
             configured_max = normalize_profile(
-                str(
-                    load_local_policy().get(
-                        "configured_max_permission_profile", "STANDARD"
-                    )
-                ),
+                str(policy.get("configured_max_permission_profile", "STANDARD")),
                 "STANDARD",
             )
             if PROFILE_RANK[profile] > PROFILE_RANK[configured_max]:

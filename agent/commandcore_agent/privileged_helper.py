@@ -246,7 +246,11 @@ class HelperServer:
                 str(self.policy.get("configured_max_permission_profile", "STANDARD"))
             )
             if action == "probe":
-                root_ready = configured == "FULL_CONTROL" and os.geteuid() == 0
+                root_ready = (
+                    configured == "FULL_CONTROL"
+                    and os.geteuid() == 0
+                    and self.policy.get("remote_jobs_enabled", True) is True
+                )
                 status = "ok"
                 await self._write(
                     writer,
@@ -287,6 +291,11 @@ class HelperServer:
                 return
             if action != "execute" or not execution_id or not tool:
                 await self._write(writer, {"type": "error", "error": "invalid_action"})
+                return
+            if self.policy.get("remote_jobs_enabled", True) is not True:
+                await self._write(
+                    writer, {"type": "error", "error": "local_remote_jobs_disabled"}
+                )
                 return
             if str(msg.get("permission_profile")) != "FULL_CONTROL":
                 await self._write(
