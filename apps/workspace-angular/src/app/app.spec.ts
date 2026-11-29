@@ -58,6 +58,34 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+  it('does not treat first-party OAuth scopes as device permission tiers', async () => {
+    stubApi({
+      ...loggedInApi,
+      'GET /api/session': { body: {
+        subject: 'device-manager', auth_kind: 'oauth2-panel', scopes: ['commandcore:read'],
+      } },
+    });
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    expect(component.oauthProfile()).toBe('NOT_APPLICABLE');
+    expect(component.oauthFullReady()).toBe(true);
+    component.devices.set([{
+      id: 'synthetic-device',
+      display_name: 'Synthetic local device',
+      managed_by_me: true,
+      permission_profile: 'FULL_CONTROL',
+      connected: true,
+      access_max_permission_profile: 'FULL_CONTROL',
+      capabilities: { local_max_permission_profile: 'FULL_CONTROL', privileged_helper: true },
+    }]);
+    component.selected.set(0);
+    expect(component.permissionLayers().map(layer => layer.name)).toEqual([
+      'Server policy', 'Account grant', 'Local ceiling',
+    ]);
+    expect(component.effectivePermission()).toBe('FULL_CONTROL');
+    fixture.destroy();
+  });
+
   it('shows the authorized workspace and opens the account menu', async () => {
     stubApi(loggedInApi);
     const fixture = await mountWorkspace();
@@ -222,6 +250,48 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(component.browserFrame()).toBe('');
     expect(component.activity()).toEqual([]);
     expect(redirect).toHaveBeenCalledWith('/');
+    fixture.destroy();
+  });
+
+  it('revokes the Better Auth session before deleting the panel cookie', async () => {
+    const {requests} = stubApi({
+      ...loggedInApi,
+      'GET /api/session': {body: {
+        subject:'betterauth-owner', auth_kind:'oauth2-panel',
+        scopes:['commandcore:read'], identity_signout_required:true
+      }},
+      'POST /identity/api/sign-out': {body:{success:true}},
+      'DELETE /api/session': {body:{ok:true}}
+    });
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    const redirect = vi.fn();
+    vi.stubGlobal('location', {replace:redirect});
+    await component.signOut();
+    expect(requests.indexOf('POST /identity/api/sign-out')).toBeGreaterThan(-1);
+    expect(requests.indexOf('DELETE /api/session')).toBeGreaterThan(requests.indexOf('POST /identity/api/sign-out'));
+    expect(component.loggedIn()).toBe(false);
+    expect(redirect).toHaveBeenCalledWith('/');
+    fixture.destroy();
+  });
+
+  it('does not claim logout while the Better Auth session remains active', async () => {
+    const {requests} = stubApi({
+      ...loggedInApi,
+      'GET /api/session': {body: {
+        subject:'betterauth-owner', auth_kind:'oauth2-panel',
+        scopes:['commandcore:read'], identity_signout_required:true
+      }},
+      'POST /identity/api/sign-out': {status:503,body:{error:'Unavailable'}},
+      'DELETE /api/session': {body:{ok:true}}
+    });
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    await component.signOut();
+    expect(requests).toContain('POST /identity/api/sign-out');
+    expect(requests).not.toContain('DELETE /api/session');
+    expect(component.loggedIn()).toBe(true);
+    expect(component.logoutBusy()).toBe(false);
     fixture.destroy();
   });
 

@@ -2,7 +2,7 @@
   <div class="aurora" aria-hidden="true"><div class="aurora-a"></div><div class="aurora-b"></div><div class="aurora-c"></div></div>
   <header class="topbar">
     <button type="button" class="brand" (click)="show('workspace')" aria-label="Go to workspace">
-      <img class="brand-octopus" src="/brand/commandcore-mark.png?v=turquoise-v1" alt="" aria-hidden="true"/>
+      <img class="brand-octopus" src="/brand/commandcore-mark.png?v=clean-teal-v2" alt="" aria-hidden="true"/>
       <span class="brand-wordmark">Command<span>Core</span></span><span class="brand-slash">/</span><span class="brand-context">workspace</span>
     </button>
     <div class="top-actions">
@@ -215,7 +215,7 @@
                   </div>
                   @if(permissionError()){<div class="form-error" role="alert">{{permissionError()}}</div>}
                   @if(localFullReady()&&!oauthFullReady()){
-                    <div class="scope-upgrade"><span class="scope-upgrade-symbol">↗</span><div><strong>Full Control is ready on this device</strong><p>The only detected blocker is your current {{levelName(oauthProfile())}} OAuth session. Reconnect with Full Control scope, then confirm the device permission here.</p></div><button (click)="beginFullOAuthReconnection()">Authorize Full Control</button></div>
+                    <div class="scope-upgrade"><span class="scope-upgrade-symbol">↗</span><div><strong>External API connection restriction</strong><p>Full Control requires the OAuth application's requested API scope. Device permissions remain managed here.</p></div><button (click)="beginFullOAuthReconnection()">Reconnect API client</button></div>
                   } @else if(!localFullReady()){
                     <p class="local-setup-note">This device cannot currently enable Full Control. Local ceiling: <strong>{{levelName(localCeiling())}}</strong>. Helper: <strong>{{helperReady()?'available':'not ready'}}</strong>. Connection: <strong>{{d.connected?'Online':'Offline'}}</strong>.</p>
                     <details><summary>Full Control requirements</summary><p>Full Control needs an online Linux agent with an approved local ceiling and healthy privileged helper. The web panel cannot silently raise these local limits. Existing agents should retain their identity.</p><button class="subtle-action" (click)="openAdd('linux')">Linux setup guidance ↗</button></details>
@@ -298,7 +298,7 @@
      </div>
    } @else if(overlay()==='pending'){
      <div class="sheet" role="dialog" aria-modal="true" tabindex="-1" aria-label="Pending enrollments"><div class="sheet-heading"><span class="mini-eyebrow">DEVICE ENROLLMENT</span><button class="x-close" aria-label="Close dialog" (click)="overlay.set('none')">×</button></div><h2>Pending approvals<span class="headline-period">.</span></h2>
-       @for(item of pending();track item.id){<div class="pending-item"><strong>{{item.metadata?.['display_name']||item.id}}</strong><p>{{item.metadata?.['hostname']||'Unknown hostname'}} · {{item.metadata?.['platform']||'Unknown platform'}} · {{item.metadata?.['architecture']||'Architecture not reported'}}</p><label>Verification code <input [(ngModel)]="typedCode" placeholder="Code from the new device" maxlength="9"/></label><label class="check-label"><input type="checkbox" [(ngModel)]="grantMyself"/> Give my account access</label><label>Initial device permission<select [(ngModel)]="initialPermission"><option value="STANDARD">Standard</option><option value="FULL_CONTROL" [disabled]="!oauthFullReady()">Full Control (requires full OAuth and healthy local helper)</option></select></label><p class="note">Full Control only becomes effective after all backend and locally approved agent checks succeed. Approval alone does not bypass a local ceiling.</p><div class="pending-actions"><button (click)="decide(item,false)">Reject</button><button class="primary-small" (click)="decide(item,true)">Approve device</button></div></div>}
+       @for(item of pending();track item.id){<div class="pending-item"><strong>{{item.metadata?.['display_name']||item.id}}</strong><p>{{item.metadata?.['hostname']||'Unknown hostname'}} · {{item.metadata?.['platform']||'Unknown platform'}} · {{item.metadata?.['architecture']||'Architecture not reported'}}</p><label>Verification code <input [(ngModel)]="typedCode" placeholder="Code from the new device" maxlength="9"/></label><label class="check-label"><input type="checkbox" [(ngModel)]="grantMyself"/> Give my account access</label><label>Initial device permission<select [(ngModel)]="initialPermission"><option value="STANDARD">Standard</option><option value="FULL_CONTROL" [disabled]="!oauthFullReady()">Full Control (requires healthy local helper)</option></select></label><p class="note">Full Control only becomes effective after all backend and locally approved agent checks succeed. Approval alone does not bypass a local ceiling.</p><div class="pending-actions"><button (click)="decide(item,false)">Reject</button><button class="primary-small" (click)="decide(item,true)">Approve device</button></div></div>}
        @empty{<div class="empty-state"><strong>No pending enrollment requests</strong><p>When a new device starts enrollment, it will appear here.</p></div>}
      </div>
    } @else if(overlay()==='permission-reauthorize'){

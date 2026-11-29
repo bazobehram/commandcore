@@ -101,9 +101,9 @@ async function main() {
     await emptyPage.keyboard.press('Escape');
     await emptyPage.waitForFunction(() => !document.querySelector('.command-palette') && document.activeElement?.matches('.search-trigger'));
     const faviconPath = await emptyPage.locator('link[rel="icon"][type="image/x-icon"]').getAttribute('href');
-    assert.equal(faviconPath, '/favicon.ico?v=turquoise-v1', 'Missing CommandCore ICO favicon');
+    assert.equal(faviconPath, '/favicon.ico?v=clean-teal-v2', 'Missing CommandCore ICO favicon');
     const markPath = await emptyPage.locator('link[rel="icon"][type="image/png"]').getAttribute('href');
-    assert.equal(markPath, '/brand/commandcore-mark.png?v=turquoise-v1', 'Missing CommandCore PNG favicon');
+    assert.equal(markPath, '/brand/commandcore-mark.png?v=clean-teal-v2', 'Missing CommandCore PNG favicon');
     await emptyPage.close();
     console.log('PASS empty workspace: exactly one Add Device CTA, active modal, favicon');
   } finally {

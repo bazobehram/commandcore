@@ -44,6 +44,16 @@ def test_oauth_login_requests_full_by_default_and_supports_standard(tmp_path):
     assert full_params["scope"] == [
         "commandcore:read commandcore:standard commandcore:full"
     ]
+    # A first-party Better Auth panel has one authenticated account identity.
+    # Device actions remain controlled by per-device grants and local policy,
+    # not by an account-wide standard/full OAuth mode.
+    settings.oauth_issuer = settings.public_base_url + "/identity/api"
+    first_party = client.get("/auth/login?access=standard")
+    assert first_party.status_code == 302
+    assert parse_qs(urlsplit(first_party.headers["location"]).query)["scope"] == [
+        "commandcore:read commandcore:standard commandcore:full"
+    ]
+    settings.oauth_issuer = "https://issuer.example"
     assert full_params["state"] != std_params["state"]
     typo = client.get("/auth/login?access=invalid")
     assert (
