@@ -16,8 +16,9 @@ from commandcore_server.models import Principal
 
 @pytest.mark.parametrize("parameter", [None, "audience", "resource"])
 @pytest.mark.parametrize("subject", ["owner", "stranger"])
+@pytest.mark.parametrize("custom_endpoints", [False, True])
 def test_panel_oauth_provider_syntax_and_owner_boundary(
-    tmp_path, monkeypatch, parameter, subject
+    tmp_path, monkeypatch, parameter, subject, custom_endpoints
 ):
     settings = SimpleNamespace(
         bootstrap_subject="registry",
@@ -32,6 +33,9 @@ def test_panel_oauth_provider_syntax_and_owner_boundary(
         session_secret="x" * 32,
         private_owner_subject="owner",
     )
+    if custom_endpoints:
+        settings.panel_oauth_authorization_url = settings.oauth_issuer + "/api/auth/oauth2/authorize"
+        settings.panel_oauth_token_url = settings.oauth_issuer + "/api/auth/oauth2/token"
     if parameter is not None:
         settings.panel_oauth_target_parameter = parameter
     expected = parameter or "audience"
@@ -84,6 +88,12 @@ def test_panel_oauth_provider_syntax_and_owner_boundary(
     # Query parameters cannot replace the server-selected audience or syntax.
     login = client.get("/auth/login?access=standard&audience=wrong&resource=wrong")
     assert login.status_code == 302
+    expected_authorize = (
+        settings.panel_oauth_authorization_url
+        if custom_endpoints
+        else settings.oauth_issuer + "/authorize"
+    )
+    assert login.headers["location"].split("?")[0] == expected_authorize
     params = parse_qs(urlsplit(login.headers["location"]).query)
     assert params[expected] == [settings.oauth_audience]
     assert other not in params
@@ -92,7 +102,12 @@ def test_panel_oauth_provider_syntax_and_owner_boundary(
     result = client.get("/auth/callback", params={"state": state, "code": "test-code"})
     assert len(exchanged) == 1 and verified == ["test-token"]
     url, body = exchanged[0]
-    assert url == settings.oauth_issuer + "/oauth/token"
+    expected_token = (
+        settings.panel_oauth_token_url
+        if custom_endpoints
+        else settings.oauth_issuer + "/oauth/token"
+    )
+    assert url == expected_token
     assert body[expected] == settings.oauth_audience and other not in body
     assert (
         body["code_verifier"]
@@ -116,3 +131,27 @@ def test_panel_oauth_provider_syntax_and_owner_boundary(
 def test_invalid_provider_parameter_is_rejected_at_startup():
     with pytest.raises(RuntimeError, match="TARGET_PARAMETER"):
         Settings(panel_oauth_target_parameter="client_id").validate()
+
+
+@pytest.mark.parametrize(
+    "authorize,token",
+    [
+        ("https://issuer.example/authorize", ""),
+        ("", "https://issuer.example/token"),
+        ("http://issuer.example/authorize", "https://issuer.example/token"),
+        ("https://other.example/authorize", "https://issuer.example/token"),
+        ("https://issuer.example/authorize", "https://other.example/token"),
+        ("https://user@issuer.example/authorize", "https://issuer.example/token"),
+        ("https://issuer.example/authorize?x=y", "https://issuer.example/token"),
+        ("https://issuer.example/authorize", "https://issuer.example/token#frag"),
+        ("https://issuer.example:444/authorize", "https://issuer.example/token"),
+        ("https://issuer.example/token", "https://issuer.example/token"),
+    ],
+)
+def test_invalid_provider_endpoints_are_rejected_at_startup(authorize, token):
+    with pytest.raises(RuntimeError, match="PANEL_OAUTH"):
+        Settings(
+            oauth_issuer="https://issuer.example/api/auth",
+            panel_oauth_authorization_url=authorize,
+            panel_oauth_token_url=token,
+        ).validate()

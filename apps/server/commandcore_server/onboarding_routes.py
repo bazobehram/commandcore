@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from .auth import FULL_SCOPE, STANDARD_SCOPE, scope_allows
+from .config import panel_oauth_endpoints
 from .enrollment import EnrollmentService
 from .private_owner import owner_allowed
 from .security import issue_panel_session, token_hash
@@ -278,8 +279,8 @@ def install_routes(
             )
         callback = settings.public_base_url.rstrip("/") + "/auth/callback"
         url = (
-            settings.oauth_issuer.rstrip("/")
-            + "/authorize?"
+            panel_oauth_endpoints(settings)[0]
+            + "?"
             + urlencode(
                 {
                     "client_id": settings.panel_oauth_client_id,
@@ -355,7 +356,7 @@ def install_routes(
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
                 exchanged = await client.post(
-                    settings.oauth_issuer.rstrip("/") + "/oauth/token",
+                    panel_oauth_endpoints(settings)[1],
                     data={
                         "grant_type": "authorization_code",
                         "client_id": settings.panel_oauth_client_id,
