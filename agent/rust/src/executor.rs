@@ -150,7 +150,11 @@ impl Executor {
         output: OutputSink,
     ) -> Value {
         let requested = PermissionProfile::parse(profile_raw);
-        let configured = load_local_policy().configured_max;
+        let policy = load_local_policy();
+        if !policy.remote_jobs_enabled {
+            return json!({"status":"error","error":"local_remote_jobs_disabled"});
+        }
+        let configured = policy.configured_max;
         let profile = std::cmp::min(requested, configured);
         if !is_allowed(profile, tool) {
             if requested > configured {

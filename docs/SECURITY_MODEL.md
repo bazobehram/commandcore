@@ -36,6 +36,35 @@ Final execution permission is the minimum of:
 3. server-selected device profile;
 4. root-owned device-local maximum and helper availability.
 
+## Device-owner pause and required local policy
+
+The local policy can set `remote_jobs_enabled` to JSON `false` to deny new
+remote execution requests, including READ_ONLY tools. The network Agent
+checks the current local policy before dispatch, and the updated privileged
+helper independently checks it before executing a new request. An invalid
+flag or unreadable/untrusted policy denies new jobs. An authenticated helper
+cancel request remains available under the existing FULL_CONTROL policy.
+
+For supported POSIX devices, an owner can set
+`COMMANDCORE_AGENT_REQUIRE_LOCAL_POLICY=1` in the independently managed
+Agent service environment to require a valid root-owned local policy with
+trusted directory ancestry. A missing policy then denies new jobs instead
+of falling back to the compatibility STANDARD default. The owner must
+protect the service configuration, policy path, and operating-system account
+from remote modification. This strict mode is not supported on Windows.
+A valid policy without the pause flag retains its existing default behavior.
+
+Pause is an admission check, not an in-flight cancellation or a substitute
+for disconnecting the device through independently controlled local access.
+Already admitted commands or persistent processes may continue. A compromised
+controller can still issue arbitrary operations within deliberately granted
+permissions while remote jobs are enabled. In particular, FULL_CONTROL is
+root-equivalent and may modify local configuration before a pause. Do not
+expose infrastructure administration to the hosted tenant control plane.
+Independent operation authorization, replay protection, and OS isolation
+remain separate requirements. New helper behavior requires a separately
+reviewed and signed helper release; changing source does not update devices.
+
 ## Device identity
 
 - one-time enrollment tokens expire, are single-use and are stored only as hashes server-side;

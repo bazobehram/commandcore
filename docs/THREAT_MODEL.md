@@ -9,7 +9,7 @@ Status: **0.9 release-candidate baseline**.
 | Stolen device token | insufficient alone; Ed25519 challenge also required | automated token rotation policy |
 | Stolen old device key | two-phase Ed25519 rotation, key generation, revocation | hardware-backed keys/attestation |
 | Rotation interrupted | pending local key persisted atomically; old/new convergence; stale pending cleanup | broader fault-injection matrix |
-| Compromised control plane | device-local authority ceiling prevents privilege elevation; release key + update origin remain local root-owned trust anchors | signed job envelopes/attestation if threat model expands |
+| Compromised control plane | device-local authority ceiling and local new-job pause; optional strict root-owned policy requirement; release key + update origin remain local trust anchors | arbitrary commands within enabled authority remain possible; independent owner-authorized job envelopes, replay protection and OS isolation required for hosted migration |
 | Compromised STANDARD Agent | dedicated OS user; helper denies unless local FULL_CONTROL | native Agent hardening/sandboxing |
 | Compromised FULL_CONTROL Agent | helper is intentionally root-capable when locally enabled | optional per-operation local approvals |
 | Malicious MCP client | auth, scopes, grants, profiles, local ceiling, audit | richer approval/policy workflows |

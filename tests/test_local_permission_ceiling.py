@@ -119,3 +119,52 @@ async def test_agent_enforces_local_read_only_even_if_server_requests_standard(
     assert result["status"] == "error"
     assert result["error"] == "local_permission_ceiling:READ_ONLY"
     assert seen == []
+
+
+@pytest.mark.asyncio
+async def test_local_pause_denies_remote_reads_writes_and_full_control(
+    tmp_path, monkeypatch
+):
+    import json
+    from commandcore_agent.executor import Executor
+
+    policy = tmp_path / "policy.json"
+    policy.write_text(
+        json.dumps(
+            {
+                "configured_max_permission_profile": "STANDARD",
+                "remote_jobs_enabled": False,
+            }
+        )
+    )
+    monkeypatch.setenv("COMMANDCORE_AGENT_POLICY", str(policy))
+    target = tmp_path / "fixture.txt"
+    target.write_text("fixture")
+    executor = Executor()
+
+    async def output(stream, data):
+        raise AssertionError("disabled operation produced output")
+
+    for profile, tool, args in [
+        ("READ_ONLY", "fs.read", {"path": str(target)}),
+        ("STANDARD", "fs.write", {"path": str(target), "data": "changed"}),
+        ("FULL_CONTROL", "shell.exec", {"command": "printf fixture"}),
+    ]:
+        result = await executor.execute("fixture", profile, tool, args, output)
+        assert result == {"status": "error", "error": "local_remote_jobs_disabled"}
+    assert target.read_text() == "fixture"
+
+    # The same running executor only resumes after the local policy changes.
+    policy.write_text(
+        json.dumps(
+            {
+                "configured_max_permission_profile": "STANDARD",
+                "remote_jobs_enabled": True,
+            }
+        )
+    )
+    result = await executor.execute(
+        "fixture", "READ_ONLY", "fs.read", {"path": str(target)}, output
+    )
+    assert result["status"] == "ok"
+    assert result["result"]["data"] == "fixture"

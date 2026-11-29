@@ -37,6 +37,7 @@ pub struct LocalPolicy {
     pub update_manifest_origins: BTreeSet<String>,
     pub policy_error: Option<String>,
     pub stop_managed_jobs_on_revocation: bool,
+    pub remote_jobs_enabled: bool,
 }
 
 impl Default for LocalPolicy {
@@ -47,6 +48,7 @@ impl Default for LocalPolicy {
             update_manifest_origins: BTreeSet::new(),
             policy_error: None,
             stop_managed_jobs_on_revocation: false,
+            remote_jobs_enabled: true,
         }
     }
 }
@@ -62,17 +64,28 @@ pub fn load_local_policy() -> LocalPolicy {
 }
 
 pub fn load_policy_at(path: &Path) -> LocalPolicy {
+    let required =
+        env::var_os("COMMANDCORE_AGENT_REQUIRE_LOCAL_POLICY").is_some_and(|value| value != "0");
+    load_policy_at_with_requirement(path, required)
+}
+
+fn load_policy_at_with_requirement(path: &Path, required: bool) -> LocalPolicy {
     let mut out = LocalPolicy::default();
-    let loaded = read_policy(path);
+    let loaded = read_policy(path, required);
     let v = match loaded {
         Ok(Some(v)) => v,
-        Ok(None) => return constrain_environment(out),
-        Err(_) => {
+        Ok(None) if !required => return constrain_environment(out),
+        Ok(None) | Err(_) => {
             out.configured_max = PermissionProfile::ReadOnly;
             out.policy_error = Some("invalid_or_unreadable_or_untrusted".into());
+            out.remote_jobs_enabled = false;
             return constrain_environment(out);
         }
     };
+    out.remote_jobs_enabled = v
+        .get("remote_jobs_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     out.stop_managed_jobs_on_revocation = v
         .get("stop_managed_jobs_on_revocation")
         .and_then(Value::as_bool)
@@ -107,7 +120,7 @@ pub fn load_policy_at(path: &Path) -> LocalPolicy {
     constrain_environment(out)
 }
 
-fn read_policy(path: &Path) -> Result<Option<Value>, Box<dyn std::error::Error>> {
+fn read_policy(path: &Path, required: bool) -> Result<Option<Value>, Box<dyn std::error::Error>> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         other => {
@@ -146,7 +159,16 @@ fn read_policy(path: &Path) -> Result<Option<Value>, Box<dyn std::error::Error>>
     if !["READ_ONLY", "STANDARD", "FULL_CONTROL"].contains(&profile) {
         return Err("invalid profile".into());
     }
-    if path == Path::new("/etc/commandcore/agent-policy.json") || profile == "FULL_CONTROL" {
+    if value
+        .get("remote_jobs_enabled")
+        .is_some_and(|v| !v.is_boolean())
+    {
+        return Err("invalid remote jobs policy".into());
+    }
+    if required
+        || path == Path::new("/etc/commandcore/agent-policy.json")
+        || profile == "FULL_CONTROL"
+    {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -257,6 +279,40 @@ mod tests {
         let policy = load_policy_at(&path);
         assert!(policy.configured_max <= PermissionProfile::Standard);
         assert!(policy.policy_error.is_none());
+    }
+
+    #[test]
+    fn required_missing_policy_disables_remote_jobs() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("missing");
+        let policy = load_policy_at_with_requirement(&path, true);
+        assert!(!policy.remote_jobs_enabled);
+        assert_eq!(policy.configured_max, PermissionProfile::ReadOnly);
+        assert!(policy.policy_error.is_some());
+    }
+
+    #[test]
+    fn local_pause_and_invalid_flag_disable_remote_jobs() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("policy.json");
+        for flag in ["false", "\"false\"", "0", "null"] {
+            fs::write(
+                &path,
+                format!(
+                    r#"{{"configured_max_permission_profile":"STANDARD","remote_jobs_enabled":{flag}}}"#
+                ),
+            )
+            .unwrap();
+            let policy = load_policy_at_with_requirement(&path, false);
+            assert!(!policy.remote_jobs_enabled);
+            assert_eq!(policy.policy_error.is_some(), flag != "false");
+        }
+        fs::write(
+            &path,
+            r#"{"configured_max_permission_profile":"STANDARD","remote_jobs_enabled":true}"#,
+        )
+        .unwrap();
+        assert!(load_policy_at_with_requirement(&path, false).remote_jobs_enabled);
     }
 
     #[test]

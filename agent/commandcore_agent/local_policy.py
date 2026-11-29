@@ -19,10 +19,12 @@ def load_local_policy(path: str | None = None) -> dict[str, Any]:
     policy_path = Path(
         path or os.getenv("COMMANDCORE_AGENT_POLICY", DEFAULT_POLICY_PATH)
     )
+    require_policy = os.getenv("COMMANDCORE_AGENT_REQUIRE_LOCAL_POLICY", "0") != "0"
     policy: dict[str, Any] = {
         "path": str(policy_path),
         "configured_max_permission_profile": "STANDARD",
         "allowed_helper_uids": [],
+        "remote_jobs_enabled": True,
         "update_public_key_b64": "",
         "update_manifest_origins": [],
     }
@@ -51,10 +53,12 @@ def load_local_policy(path: str | None = None) -> dict[str, Any]:
         if (
             not isinstance(raw, dict)
             or raw.get("configured_max_permission_profile") not in PROFILE_RANK
+            or type(raw.get("remote_jobs_enabled", True)) is not bool
         ):
             raise ValueError("invalid_policy_profile")
         if os.name == "posix" and (
-            str(policy_path) == DEFAULT_POLICY_PATH
+            require_policy
+            or str(policy_path) == DEFAULT_POLICY_PATH
             or raw["configured_max_permission_profile"] == "FULL_CONTROL"
         ):
             from .root_trust import check_root_directory
@@ -62,18 +66,21 @@ def load_local_policy(path: str | None = None) -> dict[str, Any]:
             if info.st_uid != 0:
                 raise PermissionError("root_policy_required")
             check_root_directory(policy_path.absolute().parent)
-        elif raw["configured_max_permission_profile"] == "FULL_CONTROL":
+        elif (
+            require_policy or raw["configured_max_permission_profile"] == "FULL_CONTROL"
+        ):
             raise PermissionError("root_trust_unavailable")
         policy.update(raw)
     except FileNotFoundError:
         # A policy that vanished after observation is not a never-configured
         # device. Fail closed instead of falling back to STANDARD.
-        if observed_policy or os.path.lexists(policy_path):
+        if require_policy or observed_policy or os.path.lexists(policy_path):
             policy["policy_error"] = "invalid_or_unreadable_or_untrusted"
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         policy["policy_error"] = "invalid_or_unreadable_or_untrusted"
     if policy.get("policy_error"):
         policy["configured_max_permission_profile"] = "READ_ONLY"
+        policy["remote_jobs_enabled"] = False
     policy["configured_max_permission_profile"] = normalize_profile(
         str(policy.get("configured_max_permission_profile", "STANDARD")), "READ_ONLY"
     )

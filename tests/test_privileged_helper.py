@@ -131,3 +131,48 @@ async def test_runtime_capabilities_fail_closed_without_helper(tmp_path, monkeyp
     assert caps["configured_max_permission_profile"] == "FULL_CONTROL"
     assert caps["privileged_helper"] is False
     assert caps["local_max_permission_profile"] == "STANDARD"
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.geteuid() != 0, reason="root-owned helper fixture")
+async def test_helper_honors_local_pause_before_direct_execution(tmp_path):
+    secret = tmp_path / "helper.key"
+    secret.write_bytes(b"x" * 48)
+    secret.chmod(0o640)
+    policy = tmp_path / "policy.json"
+    config = {
+        "configured_max_permission_profile": "FULL_CONTROL",
+        "allowed_helper_uids": [os.getuid()],
+        "remote_jobs_enabled": False,
+    }
+    policy.write_text(json.dumps(config))
+    sock = tmp_path / "helper.sock"
+    helper = HelperServer(str(sock), str(secret), str(policy), None)
+    server = await asyncio.start_unix_server(
+        helper.handle, path=str(sock), limit=32 * 1024 * 1024
+    )
+    client = HelperClient(str(sock), str(secret), timeout=2)
+    target = tmp_path / "fixture.txt"
+
+    async def output(stream, data):
+        raise AssertionError("paused helper produced output")
+
+    try:
+        assert (await client.probe())["available"] is False
+        result = await client.execute(
+            "paused", "fs.write", {"path": str(target), "data": "fixture"}, output
+        )
+        assert result["status"] == "error"
+        assert result["error"] == "local_remote_jobs_disabled"
+        assert not target.exists()
+        config["remote_jobs_enabled"] = True
+        policy.write_text(json.dumps(config))
+        assert (await client.probe())["available"] is True
+        result = await client.execute(
+            "resumed", "fs.write", {"path": str(target), "data": "fixture"}, output
+        )
+        assert result["status"] == "ok"
+        assert target.read_text() == "fixture"
+    finally:
+        server.close()
+        await server.wait_closed()
