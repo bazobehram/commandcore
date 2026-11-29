@@ -16,7 +16,7 @@ a NUL byte and the exact UTF-8 JSON payload. No JSON reserialization is needed.
 The payload binds version, device_id, audience, execution_id, nonce (32 random
 bytes encoded as lowercase hex), issued_at and expires_at (integer epoch
 seconds, at most 60 seconds apart), profile, tool and arguments. Unknown or
-duplicate fields, invalid UTF-8, non-integer JSON numbers, out-of-range safe
+duplicate fields, invalid UTF-8, non-integer JSON numbers, negative zero, out-of-range safe
 integers and excessive size/nesting are rejected. Execute ONLY decoded
 verified arguments, never alternate unsigned transport fields. Profile must
 also satisfy the local ceiling and tool permissions.
@@ -29,7 +29,14 @@ The caller must protect the ledger, its parent and sidecars from the remote
 execution identity. No automatic restoration of a stale ledger is permitted.
 A consumed but interrupted job requires a new owner authorization.
 
-Before activation: native Rust interoperable verifier, protected key and ledger
+The Python and native Rust reference verifiers use the same signed-byte
+format and shared public test vectors in
+`packages/protocol/owner-job-v1-vectors.json`. These exercise valid Unicode,
+malformed payloads, altered signatures, duplicate nested fields, numeric
+representations, recipient binding and profile checks. Native tool availability
+remains platform-specific. The Rust verifier is not a replay ledger or job gate.
+
+Before activation: protected key and ledger
 provisioning, independently operated signing UI, full dispatch integration
 (including cancellation and helper IPC), exact tool/profile/arguments checks,
 fail-closed installation and upgrade, replay across restart, genuine hostile

@@ -118,3 +118,71 @@ def test_parallel_replay_consumed_once(fixture, tmp_path):
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         assert sum(pool.map(attempt, range(16))) == 1
+
+
+def test_shared_owner_job_vectors():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    vectors = json.loads(
+        (root / "packages/protocol/owner-job-v1-vectors.json").read_text()
+    )
+    scope = {
+        "public_key": base64.b64decode(vectors["public_key_b64"]),
+        "device_id": "fixture-device",
+        "audience": "fixture-controller",
+        "now": 1020,
+        "maximum_profile": "STANDARD",
+    }
+    for case in vectors["cases"]:
+        if case["accept"]:
+            assert verify_job(case["envelope"], **scope) == case["expected"]
+        else:
+            with pytest.raises(ValueError):
+                verify_job(case["envelope"], **scope)
+
+
+@pytest.mark.asyncio
+async def test_signed_reference_dispatch_fixture(fixture, tmp_path, monkeypatch):
+    from commandcore_agent.executor import Executor
+
+    job, sign, scope = fixture
+    target = tmp_path / "fixture.txt"
+    target.write_text("initial")
+    ledger = tmp_path / "spent.sqlite"
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({"configured_max_permission_profile": "STANDARD"}))
+    monkeypatch.setenv("COMMANDCORE_AGENT_POLICY", str(policy))
+    executor = Executor()
+    request = dict(job, arguments={"path": str(target), "data": "approved"})
+    approved = sign(request)
+
+    async def output(stream, data):
+        raise AssertionError("unexpected output")
+
+    # This adapter is a disposable test fixture, NOT live Agent integration.
+    async def dispatch(envelope):
+        verified = verify_and_consume(envelope, ledger=ledger, **scope)
+        return await executor.execute(
+            verified["execution_id"],
+            verified["profile"],
+            verified["tool"],
+            verified["arguments"],
+            output,
+        )
+
+    forged = dict(
+        approved,
+        payload_b64=sign(
+            dict(request, arguments={"path": str(target), "data": "forged"})
+        )["payload_b64"],
+    )
+    with pytest.raises(ValueError):
+        await dispatch(forged)
+    assert target.read_text() == "initial"
+    assert (await dispatch(approved))["status"] == "ok"
+    assert target.read_text() == "approved"
+    target.write_text("changed locally")
+    with pytest.raises(ValueError, match="consumed"):
+        await dispatch(approved)
+    assert target.read_text() == "changed locally"

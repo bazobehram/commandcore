@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod local_ui;
 pub mod network;
 pub mod output;
+pub mod owner_job;
 pub mod policy;
 pub mod protocol;
 pub mod release;
