@@ -71,6 +71,7 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(component.oauthFullReady()).toBe(true);
     component.devices.set([{
       id: 'synthetic-device',
+      display_name: 'Synthetic local device',
       managed_by_me: true,
       permission_profile: 'FULL_CONTROL',
       connected: true,
