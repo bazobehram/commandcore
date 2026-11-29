@@ -34,8 +34,29 @@ Never auto-grant FULL_CONTROL during enrollment.
 A manager can administer a device without necessarily having shell authority on
 it. Management and operation grants are separate concerns.
 
-Effective authority remains bounded by OAuth scope, explicit device grant, server
-profile, and device-local ceiling.
+**Authentication is not device authorization.** The configured identity
+provider (Better Auth on the public service) verifies the person signing in and
+provides a stable subject. It must not decide whether an Agent may be enrolled
+or which device permissions apply.
+
+With a signed first-party panel session, a designated device manager can review
+enrollment, approve a device, and change READ_ONLY / STANDARD / FULL_CONTROL
+in the CommandCore panel, regardless of OAuth access-token scopes. These
+changes require the manager record in the CommandCore database, origin/CSRF
+protection, device state and the Agent's locally approved capability ceiling.
+Login alone does not create any device grant; FULL_CONTROL is never automatic.
+
+For external OAuth/MCP clients, token scopes remain an **additional API access
+ceiling**, not the source of device grants. Effective tool execution permission is
+bounded by client scope, the explicit CommandCore device grant and server
+profile, and the Agent's local ceiling. A full-scoped OAuth token cannot raise
+a device's grant or local ceiling by itself.
+
+Identity-provider migration changes subjects: explicitly prove and map each
+existing device manager and grant to the newly authenticated owner before
+removing the old provider. Never match users or grant device access by email
+alone; do not disable a working public login before the replacement and
+reviewer path are accepted.
 
 ## Revocation and rotation
 

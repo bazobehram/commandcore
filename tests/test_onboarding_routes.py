@@ -27,9 +27,13 @@ def panel(tmp_path):
             "test-panel",
             "oauth2-panel",
             (
-                ("commandcore:read", "commandcore:standard", "commandcore:full")
-                if request.headers.get("test-full-scope") == "yes"
-                else ("commandcore:read", "commandcore:standard")
+                ()
+                if request.headers.get("test-no-scope") == "yes"
+                else (
+                    ("commandcore:read", "commandcore:standard", "commandcore:full")
+                    if request.headers.get("test-full-scope") == "yes"
+                    else ("commandcore:read", "commandcore:standard")
+                )
             ),
         )
 
@@ -266,7 +270,7 @@ def test_managers_cannot_access_others_or_raise_ceiling(panel):
     )
 
 
-def test_managed_permission_upgrade_requires_full_scope_online_local_helper(panel):
+def test_managed_permission_upgrade_requires_online_local_helper_not_auth_scope(panel):
     client, db, _, agents = panel
     device_id = approve(client, begin(client))
     path = "/api/managed-devices/" + device_id + "/permissions"
@@ -278,7 +282,7 @@ def test_managed_permission_upgrade_requires_full_scope_online_local_helper(pane
         client.put(path, headers={"test-subject": "operator"}, json=body).status_code
         == 403
     )
-    assert client.put(path, headers=headers, json=body).status_code == 403
+    assert client.put(path, headers=headers, json=body).status_code == 409
     assert client.put(path, headers=full, json=body).status_code == 409
     agents.online_ids = [device_id]
     assert client.put(path, headers=full, json=body).status_code == 409
@@ -340,7 +344,7 @@ def test_managed_permission_upgrade_requires_full_scope_online_local_helper(pane
     assert any(event["tool"] == "enrollment.device.permission" for event in events)
 
 
-def test_full_grant_needs_full_scope_and_active_helper(panel):
+def test_full_grant_needs_active_helper_not_auth_scope(panel):
     client, db, _, agents = panel
     did = approve(client, begin(client))
     path = "/api/managed-devices/" + did
@@ -368,7 +372,7 @@ def test_full_grant_needs_full_scope_and_active_helper(panel):
         == 200
     )
     assert (
-        client.put(path + "/grants", headers=operator(), json=body).status_code == 403
+        client.put(path + "/grants", headers=operator(), json=body).status_code == 200
     )
     assert client.put(path + "/grants", headers=full, json=body).status_code == 200
 
@@ -440,7 +444,7 @@ def test_one_step_self_permission_is_atomic_and_reversible(panel):
     }
     assert client.put(path, json=body).status_code == 401
     assert client.put(path, headers=operator("stranger"), json=body).status_code == 404
-    assert client.put(path, headers=operator(), json=body).status_code == 403
+    assert client.put(path, headers=operator(), json=body).status_code == 409
     assert client.put(path, headers=full, json=body).status_code == 409
     assert db.get_device(did)["permission_profile"] == "STANDARD"
     assert grants()["operator"] == previous
@@ -481,9 +485,9 @@ def test_one_step_self_permission_is_atomic_and_reversible(panel):
             headers=full,
             json={
                 **body,
-                "expected_grant": "READ_ONLY"
-                if previous != "READ_ONLY"
-                else "STANDARD",
+                "expected_grant": (
+                    "READ_ONLY" if previous != "READ_ONLY" else "STANDARD"
+                ),
             },
         ).status_code
         == 409
@@ -575,7 +579,7 @@ def test_one_step_self_permission_refuses_offline_local_ceiling_and_registry(pan
     )
 
 
-def test_default_full_initial_preference_requires_full_scope_and_local_helper(panel):
+def test_default_full_initial_preference_requires_local_helper_not_auth_scope(panel):
     client, db, _, agents = panel
     item = begin(client)
     request = {"view_token": item["view_token"]}
@@ -593,13 +597,9 @@ def test_default_full_initial_preference_requires_full_scope_and_local_helper(pa
         "initial_permission": "FULL_CONTROL",
     }
     path = "/api/enrollment/decision"
-    assert client.post(path, headers=operator(), json=consent).status_code == 403
-    assert (
-        client.post(
-            path, headers={**operator(), "test-full-scope": "yes"}, json=consent
-        ).status_code
-        == 200
-    )
+    # Device enrollment is authorized by the panel manager and local Agent,
+    # not by the identity provider's OAuth access-token scopes.
+    assert client.post(path, headers=operator(), json=consent).status_code == 200
     claimed = client.post(
         "/api/enrollment/poll",
         json={"poll_token": item["poll_token"], "proof": item["proof"]},
@@ -659,3 +659,77 @@ def test_enrollment_does_not_allow_unauthorized_full_opt_in(panel):
         json=payload,
     )
     assert response.status_code == 400
+
+
+def test_first_party_panel_can_manage_without_oauth_scopes(panel):
+    client, db, _, agents = panel
+    device_id = approve(client, begin(client))
+    panel_headers = {**operator(), "test-no-scope": "yes"}
+    assert client.get("/api/managed-devices", headers=panel_headers).status_code == 200
+    assert (
+        client.patch(
+            "/api/managed-devices/" + device_id,
+            headers=panel_headers,
+            json={"display_name": "renamed by panel"},
+        ).status_code
+        == 200
+    )
+    assert db.get_device(device_id)["display_name"] == "renamed by panel"
+    path = "/api/managed-devices/" + device_id + "/my-permission"
+    grants = db.list_device_grants("registry", device_id)
+    current = next(
+        g["max_permission_profile"] for g in grants if g["subject"] == "operator"
+    )
+    body = {
+        "profile": "FULL_CONTROL",
+        "expected_profile": "STANDARD",
+        "expected_grant": current,
+    }
+    assert client.put(path, headers=panel_headers, json=body).status_code == 409
+    agents.online_ids = [device_id]
+    db.mark_online(
+        device_id,
+        ip="127.0.0.1",
+        agent_version="candidate",
+        capabilities={
+            "privileged_helper": True,
+            "local_max_permission_profile": "FULL_CONTROL",
+        },
+        agent_protocol_version="1",
+    )
+    assert client.put(path, headers=panel_headers, json=body).status_code == 200
+    assert db.get_device(device_id)["permission_profile"] == "FULL_CONTROL"
+    assert (
+        db.list_device_grants("registry", device_id)[0]["max_permission_profile"]
+        == "FULL_CONTROL"
+    )
+    assert (
+        client.put(
+            path,
+            headers={**panel_headers, "origin": "https://evil.example"},
+            json={
+                **body,
+                "expected_profile": "FULL_CONTROL",
+                "expected_grant": "FULL_CONTROL",
+                "profile": "STANDARD",
+            },
+        ).status_code
+        == 403
+    )
+    assert (
+        client.put(path, headers={**panel_headers, "origin": ""}, json=body).status_code
+        == 403
+    )
+    assert (
+        client.put(
+            path,
+            headers=panel_headers,
+            json={
+                "profile": "STANDARD",
+                "expected_profile": "FULL_CONTROL",
+                "expected_grant": "FULL_CONTROL",
+            },
+        ).status_code
+        == 200
+    )
+    assert db.get_device(device_id)["permission_profile"] == "STANDARD"
