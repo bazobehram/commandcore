@@ -775,7 +775,7 @@ class Database:
     def create_job(
         self, execution_id: str, owner_id: str, device_id: str, tool: str
     ) -> None:
-        with self.lock:
+        with self.lock, self.conn:
             self.conn.execute(
                 "INSERT INTO jobs(execution_id,owner_id,device_id,tool,status,created_at) VALUES(?,?,?,?,?,?)",
                 (execution_id, owner_id, device_id, tool, "running", time.time()),

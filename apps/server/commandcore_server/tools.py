@@ -30,6 +30,7 @@ from .browser_worker_pool import OwnerBrowserWorkerPool
 from .db import Database
 from .live_activity import LiveActivity
 from .models import Principal
+from .owner_job_relay import parse_routing
 from .permissions import allowed, risk_class
 from .tool_scope_policy import required_oauth_scope
 
@@ -1720,6 +1721,30 @@ class ToolService:
             raise ToolError("device_revoked")
         return device
 
+    async def relay_owner_job(
+        self, principal: Principal, envelope: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Internal relay only; no public/MCP entry point or signing authority."""
+        if (
+            principal.auth_kind != "oauth2"
+            or not principal.issuer
+            or not principal.subject
+            or principal.client_id in {"", "unknown", "oauth-client"}
+            or not scope_allows(principal.scopes, FULL_SCOPE)
+        ):
+            raise ToolError("owner_job_oauth_required")
+        try:
+            job = parse_routing(envelope, audience=self.public_base_url)
+        except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
+            raise ToolError("invalid_owner_job_envelope") from exc
+        return await self.call(
+            principal,
+            job["tool"],
+            {**job["arguments"], "device_id": job["device_id"]},
+            _owner_job=envelope,
+            _approved_execution_id=job["execution_id"],
+        )
+
     async def call(
         self,
         principal: Principal,
@@ -1727,6 +1752,8 @@ class ToolService:
         args: dict[str, Any],
         *,
         host_session: str | None = None,
+        _owner_job: dict[str, Any] | None = None,
+        _approved_execution_id: str | None = None,
     ) -> dict[str, Any]:
         started = time.perf_counter()
         device_id: str | None = None
@@ -2040,6 +2067,15 @@ class ToolService:
             if device["status"] != "online":
                 raise ToolError("device_offline")
             effective_profile = self._effective_device_profile(principal, device)
+            if _owner_job is not None and (
+                not device.get("is_owner")
+                or effective_profile != "FULL_CONTROL"
+                or device.get("capabilities", {}).get(
+                    "owner_job_authorization_required"
+                )
+                is not True
+            ):
+                raise ToolError("owner_job_device_not_eligible")
             if not allowed(effective_profile, name):
                 raise ToolError(
                     "permission_denied",
@@ -2099,6 +2135,14 @@ class ToolService:
                 tool=name,
                 arguments=forwarded,
                 timeout_ms=timeout_ms,
+                **(
+                    {
+                        "owner_job": _owner_job,
+                        "approved_execution_id": _approved_execution_id,
+                    }
+                    if _owner_job is not None
+                    else {}
+                ),
             )
             execution_id = result.execution_id
             status = result.status
