@@ -165,6 +165,13 @@ async def test_owner_signed_helper_gate(tmp_path, monkeypatch):
         ] == "owner_job_authorization_denied"
         assert not ledger.exists()
         assert target.read_text() == "via Agent"
+        # Stale controller capability must not silently downgrade a signed job.
+        config.pop("owner_job_authorization")
+        policy.write_text(json.dumps(config))
+        assert (await execute("stale", sign("stale", "f" * 64, "bad"), "bad"))[
+            "error"
+        ] == "owner_job_authorization_denied"
+        assert target.read_text() == "via Agent"
     finally:
         server.close()
         await server.wait_closed()

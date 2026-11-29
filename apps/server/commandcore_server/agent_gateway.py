@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import json
 import secrets
+import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -530,13 +531,19 @@ class AgentManager:
         tool: str,
         arguments: dict[str, Any],
         timeout_ms: int = 30000,
+        owner_job: dict[str, Any] | None = None,
+        approved_execution_id: str | None = None,
     ) -> JobResult:
         device_id = str(device["id"])
         async with self._lock:
             conn = self.connections.get(device_id)
         if not conn:
             raise RuntimeError("device_offline")
-        execution_id = str(uuid.uuid4())
+        if (owner_job is None) != (approved_execution_id is None):
+            raise RuntimeError("invalid_owner_job_route")
+        execution_id = approved_execution_id or str(uuid.uuid4())
+        if execution_id in self.jobs:
+            raise RuntimeError("job_id_unavailable")
         loop = asyncio.get_running_loop()
         pending = PendingJob(
             execution_id=execution_id,
@@ -544,8 +551,11 @@ class AgentManager:
             future=loop.create_future(),
             connection=conn,
         )
+        try:
+            self.db.create_job(execution_id, owner_id, device_id, tool)
+        except sqlite3.IntegrityError as exc:
+            raise RuntimeError("job_id_unavailable") from exc
         self.jobs[execution_id] = pending
-        self.db.create_job(execution_id, owner_id, device_id, tool)
         self.metrics.inc("commandcore_jobs_total")
         from .activity import ActivityEvent, argument_summary, notify, source
 
@@ -573,6 +583,8 @@ class AgentManager:
             "timeout_ms": timeout_ms,
             "activity": activity.wire(),
         }
+        if owner_job is not None:
+            payload["owner_job"] = owner_job
         result = None
         try:
             # Time budget includes waiting for the shared socket send lock.
