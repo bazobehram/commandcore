@@ -40,6 +40,7 @@ from .fleet import FleetRolloutService
 from .mcp import MCPHandler
 from .metrics import Metrics
 from .models import Principal
+from .owner_job_pilot import handle_pilot, validate_pilot
 from .private_owner import owner_allowed
 from .security import (
     audit_summary,
@@ -53,6 +54,7 @@ from .web_assets import web_asset, web_page
 
 settings = Settings()
 settings.validate()
+validate_pilot(settings)
 db = Database(settings.db_path)
 metrics = Metrics()
 agents = AgentManager(db, metrics, settings.max_job_output_bytes)
@@ -1381,6 +1383,16 @@ async def inspect_device(
         "system_info": info.get("result"),
         "system_metrics": usage.get("result"),
     }
+
+
+@app.post("/api/owner-jobs/relay")
+async def owner_job_pilot(request: Request):
+    return await handle_pilot(
+        request,
+        settings=settings,
+        authenticate=_authenticate_bearer,
+        relay=tools.relay_owner_job,
+    )
 
 
 @app.websocket("/agent")

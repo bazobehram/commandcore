@@ -107,6 +107,15 @@ class Settings:
         "COMMANDCORE_AGENT_UPDATE_MANIFEST_URL", ""
     ).strip()
 
+    owner_job_pilot_enabled: bool = _bool("COMMANDCORE_OWNER_JOB_PILOT_ENABLED", False)
+    owner_job_pilot_device_id: str = os.getenv(
+        "COMMANDCORE_OWNER_JOB_PILOT_DEVICE_ID", ""
+    )
+    owner_job_pilot_subject: str = os.getenv("COMMANDCORE_OWNER_JOB_PILOT_SUBJECT", "")
+    owner_job_pilot_client_id: str = os.getenv(
+        "COMMANDCORE_OWNER_JOB_PILOT_CLIENT_ID", ""
+    )
+
     browser_enabled: bool = _bool("COMMANDCORE_BROWSER_ENABLED", False)
     browser_steel_url: str = os.getenv(
         "COMMANDCORE_BROWSER_STEEL_URL", "http://steel:3000"
