@@ -281,3 +281,52 @@ def test_read_only_scope_cannot_enable_activity_details(context):
         "alice", "activity.feed", {"limit": 10, "include_details": True}, token
     )
     assert denied.json()["result"]["structuredContent"]["error"] == "insufficient_scope"
+
+
+@pytest.mark.parametrize("user,foreign", [("alice", "bob"), ("bob", "alice")])
+@pytest.mark.parametrize(
+    "tool,args",
+    [
+        ("devices.info", {}),
+        ("fs.list", {"path": "/fixture"}),
+        ("fs.stat", {"path": "/fixture/file"}),
+        ("fs.read", {"path": "/fixture/file"}),
+        ("fs.write", {"path": "/fixture/file", "data": "fixture"}),
+        ("fs.search", {"root": "/fixture", "query": "fixture"}),
+        ("fs.copy", {"source": "/fixture/a", "destination": "/fixture/b"}),
+        ("fs.move", {"source": "/fixture/a", "destination": "/fixture/b"}),
+        ("fs.delete", {"path": "/fixture/file"}),
+        ("process.start", {"command": "printf fixture"}),
+        ("process.list", {}),
+        ("process.status", {"process_id": "fixture"}),
+        ("process.output", {"process_id": "fixture"}),
+        ("process.stop", {"process_id": "fixture"}),
+        ("system.info", {}),
+        ("system.metrics", {}),
+        ("transfer.download", {"path": "/fixture/file"}),
+        ("transfer.upload", {"path": "/fixture/file", "data_base64": "Zml4dHVyZQ=="}),
+        ("git.status", {"repo": "/fixture/repo"}),
+        ("git.diff", {"repo": "/fixture/repo"}),
+        ("git.log", {"repo": "/fixture/repo"}),
+        ("git.run", {"repo": "/fixture/repo", "args": ["status"]}),
+        ("docker.ps", {}),
+        ("screen.capture", {}),
+        ("clipboard.read", {}),
+        ("clipboard.write", {"text": "fixture"}),
+    ],
+)
+def test_signed_direct_object_ids_cannot_access_other_tenants(
+    context, user, foreign, tool, args
+):
+    # Synthetic devices and transport only; never dispatch to a real machine.
+    c = context
+    allowed = c.call(user, tool, dict(args, device_id=c.ids[user])).json()["result"]
+    assert allowed["isError"] is False, (tool, allowed.get("structuredContent"))
+    count = len(c.agents.calls)
+    denied = c.call(user, tool, dict(args, device_id=c.ids[foreign])).json()["result"]
+    assert denied["isError"] is True
+    assert denied["structuredContent"]["error"] in {
+        "device_not_found",
+        "permission_denied",
+    }
+    assert len(c.agents.calls) == count

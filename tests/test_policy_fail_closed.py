@@ -80,3 +80,17 @@ def test_full_requires_root_trust(tmp_path):
         path.chmod(0o600)
         os.chown(path, 65534, 65534)
     check(path, "READ_ONLY", True)
+
+
+def test_policy_disappears_after_observation_fails_closed(tmp_path, monkeypatch):
+    path = tmp_path / "policy"
+    path.write_text('{"configured_max_permission_profile":"READ_ONLY"}')
+    real_open = os.open
+
+    def vanished(name, *args, **kwargs):
+        if os.fspath(name) == str(path):
+            path.unlink()
+        return real_open(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", vanished)
+    check(path, "READ_ONLY", True)
