@@ -298,7 +298,11 @@ def install_routes(
                     "code_challenge_method": "S256",
                     "scope": (
                         "commandcore:read commandcore:standard commandcore:full"
-                        if request.query_params.get("access") != "standard"
+                        if (
+                            settings.oauth_issuer.rstrip("/")
+                            == settings.public_base_url.rstrip("/") + "/identity/api"
+                            or request.query_params.get("access") != "standard"
+                        )
                         else "commandcore:read commandcore:standard"
                     ),
                     **_panel_oauth_target(settings),
