@@ -190,3 +190,125 @@ async def test_controller_cannot_turn_invalid_signature_into_valid_job(fixture):
     assert len(frames) == 1
     assert not manager.jobs
     assert db.list_jobs("alice")[0]["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_relay_to_real_local_helper(fixture, tmp_path, monkeypatch):
+    import asyncio
+    import os
+
+    from commandcore_agent.executor import Executor
+    from commandcore_agent.owner_job_guard import initialize_ledger
+    from commandcore_agent.privileged_helper import HelperServer
+
+    if os.geteuid() != 0:
+        pytest.skip("root-owned disposable helper fixture")
+    svc, manager, db, devices, frames, _, job, alice, bob = fixture
+    key = Ed25519PrivateKey.generate()
+    ledger_dir = tmp_path / "ledger"
+    ledger_dir.mkdir(mode=0o700)
+    ledger = ledger_dir / "spent.sqlite"
+    initialize_ledger(ledger)
+    secret = tmp_path / "helper.key"
+    secret.write_bytes(b"x" * 48)
+    secret.chmod(0o640)
+    policy = tmp_path / "policy.json"
+    policy.write_text(
+        json.dumps(
+            {
+                "configured_max_permission_profile": "FULL_CONTROL",
+                "allowed_helper_uids": [os.getuid()],
+                "owner_job_authorization": {
+                    "public_key_b64": base64.b64encode(
+                        key.public_key().public_bytes_raw()
+                    ).decode(),
+                    "device_id": devices["alice"],
+                    "audience": svc.public_base_url,
+                    "ledger_path": str(ledger),
+                },
+            }
+        )
+    )
+    sock = tmp_path / "helper.sock"
+    monkeypatch.setenv("COMMANDCORE_AGENT_POLICY", str(policy))
+    monkeypatch.setenv("COMMANDCORE_HELPER_SOCKET", str(sock))
+    monkeypatch.setenv("COMMANDCORE_HELPER_SECRET", str(secret))
+    helper = HelperServer(str(sock), str(secret), str(policy), None)
+    server = await asyncio.start_unix_server(helper.handle, path=str(sock))
+    executor = Executor()
+    target = tmp_path / "fixture.txt"
+    target.write_text("initial")
+
+    def approval(data):
+        now = int(time.time())
+        raw = json.dumps(
+            dict(
+                job,
+                execution_id=str(uuid.uuid4()),
+                nonce=os.urandom(32).hex(),
+                issued_at=now,
+                expires_at=now + 60,
+                arguments={"path": str(target), "data": data},
+            )
+        ).encode()
+        return {
+            "payload_b64": base64.b64encode(raw).decode(),
+            "signature_b64": base64.b64encode(key.sign(DOMAIN + raw)).decode(),
+        }
+
+    class RelaySocket:
+        tamper = False
+
+        async def send_json(self, payload):
+            frames.append(payload)
+            args = dict(payload["arguments"])
+            if self.tamper:
+                args["data"] = "controller alteration"
+
+            async def output(stream, data):
+                raise AssertionError("unexpected fixture output")
+
+            outcome = await executor.execute(
+                payload["execution_id"],
+                payload["permission_profile"],
+                payload["tool"],
+                args,
+                output,
+                owner_job=payload.get("owner_job"),
+            )
+            await manager._handle_result(
+                devices["alice"],
+                {
+                    "execution_id": payload["execution_id"],
+                    **outcome,
+                },
+            )
+
+    relay = RelaySocket()
+    manager.connections[devices["alice"]] = AgentConnection(devices["alice"], relay)
+    try:
+        signed = approval("approved")
+        with pytest.raises(ToolError):
+            await svc.relay_owner_job(bob, signed)
+        assert not frames and target.read_text() == "initial"
+        forged = approval("forged")
+        forged["signature_b64"] = base64.b64encode(bytes(64)).decode()
+        with pytest.raises(ToolError):
+            await svc.relay_owner_job(alice, forged)
+        assert target.read_text() == "initial"
+        relay.tamper = True
+        with pytest.raises(ToolError):
+            await svc.relay_owner_job(alice, approval("not altered"))
+        assert target.read_text() == "initial"
+        relay.tamper = False
+        assert (await svc.relay_owner_job(alice, signed))["status"] == "ok"
+        assert target.read_text() == "approved"
+        target.write_text("local edit")
+        with pytest.raises(ToolError):
+            await svc.relay_owner_job(alice, signed)
+        assert target.read_text() == "local edit"
+        assert len(frames) == 3
+        assert not manager.jobs
+    finally:
+        server.close()
+        await server.wait_closed()
