@@ -54,7 +54,15 @@ class OAuthVerifier:
 
     def __init__(self, settings: OAuthSettings):
         self.settings = settings
-        self.jwks = PyJWKClient(settings.jwks_url, cache_keys=True, lifespan=300)
+        # Cloudflare rejects urllib's default User-Agent on the public JWKS
+        # endpoint. A stable application agent keeps key retrieval compatible
+        # without relaxing signature, issuer or audience validation.
+        self.jwks = PyJWKClient(
+            settings.jwks_url,
+            cache_keys=True,
+            lifespan=300,
+            headers={"User-Agent": "CommandCore OAuth Resource Server/1.0"},
+        )
 
     def verify(self, token: str) -> Principal:
         signing_key = self.jwks.get_signing_key_from_jwt(token)
