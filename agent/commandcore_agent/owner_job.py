@@ -115,6 +115,26 @@ def verify_job(
         )
     except (InvalidSignature, ValueError, TypeError) as exc:
         raise ValueError("invalid owner signature") from exc
+    return validate_job_payload(
+        payload,
+        device_id=device_id,
+        audience=audience,
+        now=now,
+        maximum_profile=maximum_profile,
+    )
+
+
+def validate_job_payload(
+    payload: bytes,
+    *,
+    device_id: str,
+    audience: str,
+    now: int,
+    maximum_profile: str,
+) -> dict:
+    """Validate exact unsigned bytes; this does NOT authorize execution."""
+    if not isinstance(payload, bytes) or len(payload) > MAX_PAYLOAD:
+        raise ValueError("invalid signed job size")
     try:
         job = json.loads(
             payload.decode("utf-8", errors="strict"),
