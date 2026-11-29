@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Authorize access · CommandCore</title>
+  <link rel="icon" href="/commandcore-icon.png">
+  <link rel="stylesheet" href="/identity/style.css">
+  <script src="/identity/consent.js" defer></script>
+</head>
+<body>
+<div class="simple-shell">
+  <a class="simple-brand" href="/"><img src="/commandcore-icon.png" alt="" width="38" height="38"><span>CommandCore</span></a>
+  <main class="auth-card narrow" aria-labelledby="consent-title">
+    <div class="card-symbol">✓</div>
+    <div class="eyebrow">ACCESS REQUEST</div>
+    <h1 id="consent-title">Review access.</h1>
+    <p class="subtitle">An application wants to connect to your CommandCore account.</p>
+    <div class="access-details">
+      <div class="detail-label">Application</div>
+      <div id="client" class="detail-value"></div>
+      <div class="detail-label">Requested account scopes</div>
+      <div id="scopes" class="scope-list"></div>
+    </div>
+    <div class="trust-note"><span aria-hidden="true">◈</span><span>This does not grant access to your devices by itself. Device permissions are managed separately in CommandCore.</span></div>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button id="allow" class="primary-button" type="button">Authorize connection</button>
+      <button id="deny" class="secondary-button" type="button">Deny</button>
+    </div>
+  </main>
+  <p class="simple-foot">Your AI. Your devices. Your control.</p>
+</div>
+</body>
+</html>

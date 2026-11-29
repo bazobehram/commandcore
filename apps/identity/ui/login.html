@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Sign in · CommandCore</title>
+  <link rel="icon" href="/commandcore-icon.png">
+  <link rel="stylesheet" href="/identity/style.css">
+  <script src="/identity/login.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="brand-pane" aria-label="About CommandCore">
+    <a class="brand" href="/" aria-label="CommandCore home"><img src="/commandcore-icon.png" alt="" width="42" height="42"><span>CommandCore</span></a>
+    <div class="hero">
+      <div class="hero-label"><span class="signal"></span> YOUR WORKSPACE, YOUR CONTROL</div>
+      <h1>Your AI.<br>Your devices.<br><em>Your control.</em></h1>
+      <p>One secure place to work with AI across your own devices, wherever you are.</p>
+      <div class="hero-features">
+        <div><span class="feature-icon" aria-hidden="true">⌘</span><span>Connect your devices</span></div>
+        <div><span class="feature-icon" aria-hidden="true">◎</span><span>Manage access yourself</span></div>
+        <div><span class="feature-icon" aria-hidden="true">↗</span><span>Follow every action</span></div>
+      </div>
+    </div>
+    <p class="pane-footer">Your AI. Your devices. Your control.</p>
+  </aside>
+  <main class="form-pane">
+    <div class="mobile-brand"><img src="/commandcore-icon.png" alt="" width="34" height="34"><span>CommandCore</span></div>
+    <section class="auth-card" aria-labelledby="sign-in-title">
+      <div class="card-symbol"><img src="/commandcore-icon.png" alt="" width="36" height="36"></div>
+      <div class="eyebrow">SECURE SIGN IN</div>
+      <h2 id="sign-in-title">Welcome back.</h2>
+      <p class="subtitle">Sign in to continue to your CommandCore workspace.</p>
+      <!-- GOOGLE_BUTTON -->
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <details class="email-choice" id="email-choice">
+        <summary>Sign in with email instead</summary>
+        <form id="login" autocomplete="on">
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" autocomplete="username" placeholder="you@example.com" required>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button class="secondary-button" id="email-submit" type="submit">Sign in with email</button>
+        </form>
+      </details>
+      <div class="trust-note"><span aria-hidden="true">◈</span><span>Your device permissions are managed in CommandCore, not by your sign-in provider.</span></div>
+    </section>
+    <div class="form-footer"><a href="/">Back to CommandCore</a><span>Secure identity · CommandCore</span></div>
+  </main>
+</div>
+</body>
+</html>

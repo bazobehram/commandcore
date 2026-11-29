@@ -29,6 +29,8 @@ Required environment:
   `COMMANDCORE_IDENTITY_GOOGLE_CLIENT_ID` and
   `COMMANDCORE_IDENTITY_GOOGLE_CLIENT_SECRET_FILE`. Neither is supplied here.
 
+The identity sign-in screen uses the reviewed responsive assets under `ui/`. Google is the primary action when configured, with an expandable email fallback for separately provisioned local accounts. Signed OAuth login requests are carried forward; unrelated URL query parameters (such as tracking tags) are never accepted as signed OAuth context. Direct social sign-in returns to `/identity/complete`, not the legacy Auth0 login. The continuation page confirms the Better Auth session and resumes only signed provider requests. The reverse proxy must allow `/identity/complete`, `/identity/complete.js`, `/identity/api/get-session` and `/identity/api/oauth2/continue` in addition to existing identity paths.
+
 The current candidate disables public email signup. Email account provisioning
 and panel registration are local operator modes; do not expose these modes as
 network endpoints. Google signup requires a separately configured Google OAuth

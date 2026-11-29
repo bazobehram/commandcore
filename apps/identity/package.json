@@ -12,6 +12,7 @@
   },
   "scripts": {
     "check": "node --check identity-service.mjs",
-    "test:anonymous": "node anonymous-smoke.mjs"
+    "test:anonymous": "node anonymous-smoke.mjs",
+    "test:ui": "node ui-smoke.mjs"
   }
 }
