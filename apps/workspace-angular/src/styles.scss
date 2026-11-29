@@ -346,3 +346,37 @@ a[href],button:not(:disabled),[role="button"]:not([aria-disabled="true"]),[role=
 button:disabled,[aria-disabled="true"],select:disabled{cursor:not-allowed}
 button:focus-visible,[role="button"]:focus-visible,a[href]:focus-visible,summary:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #648cbe;outline-offset:3px}
 button,[role="button"],a[href],select{touch-action:manipulation}
+
+
+/* Workspace branding parity with CommandCore public and Better Auth. */
+.brand-octopus{
+  width:37px;height:37px;object-fit:contain;image-rendering:auto;
+  filter:drop-shadow(0 3px 8px rgba(0,176,154,.1));
+}
+.brand-wordmark{font-weight:770;letter-spacing:-.045em;color:#1b313c}
+.brand-wordmark span{color:#0e9e93}
+.brand-context{color:#718e98}
+.topbar{border-bottom:1px solid rgba(54,113,123,.13)}
+.status-dot,.live-dot{
+  background:#22b99f;box-shadow:0 0 0 3px rgba(34,185,159,.13);
+}
+.mini-eyebrow,.fleet-title{color:#3c8890}
+.welcome h1 em,.login-surface h1 em{color:#139d95}
+.primary-button{
+  color:#06302e;background:#47dcc8;font-weight:760;
+  box-shadow:0 10px 24px rgba(32,179,157,.14);
+}
+.primary-button:hover{background:#31cbb9;box-shadow:0 14px 30px rgba(32,179,157,.2)}
+.device-tile.active{
+  border-color:#85d3c9;background:linear-gradient(140deg,#ffffff,#f1fcf9);
+  box-shadow:0 16px 39px rgba(37,146,135,.15);
+}
+.device-tile:hover{border-color:#b5dbd8}
+.feature-chip,.connection-good{color:#188f81}
+.scope-upgrade{background:linear-gradient(120deg,#eafaf7,#f7fffd);border-color:#abd9d2}
+.scope-upgrade-symbol{color:#0e9e93}
+.scope-upgrade button{background:#148f86}
+@media(max-width:720px){
+  .brand-octopus{width:31px;height:31px}
+  .brand-wordmark{font-size:16px}
+}

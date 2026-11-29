@@ -132,3 +132,40 @@ button:disabled{cursor:wait;opacity:.64}
   .actions .primary-button,.actions .secondary-button{width:100%}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
+
+
+/* Shared polished CommandCore identity, 2026-11-29 */
+.brand img,.mobile-brand img,.simple-brand img,.card-symbol img{
+  display:block;object-fit:contain;image-rendering:auto;
+  filter:drop-shadow(0 5px 12px rgba(30,204,184,.13));
+}
+.brand img{width:43px;height:43px}
+.mobile-brand img{width:35px;height:35px}
+.simple-brand img{width:39px;height:39px}
+.card-symbol img{width:39px;height:39px}
+.brand span,.mobile-brand span,.simple-brand span{
+  font-weight:760;letter-spacing:-.045em;
+}
+.brand-pane{
+  background:
+    radial-gradient(ellipse 65% 50% at 90% 80%,rgba(33,178,170,.13),transparent 88%),
+    linear-gradient(145deg,#102633,#0c1c29 58%,#0a1720);
+}
+.form-pane{
+  background:radial-gradient(ellipse 53% 43% at 80% 0%,rgba(21,110,114,.065),transparent),#09141d;
+}
+.auth-card{
+  border:1px solid #2c4953;
+  background:linear-gradient(151deg,#152735,#101e2c);
+  box-shadow:0 28px 70px rgba(0,0,0,.24),inset 0 1px rgba(204,255,248,.045);
+}
+.card-symbol{
+  border-radius:16px;background:rgba(38,209,187,.09);border-color:rgba(78,211,198,.24);
+}
+.primary-button:hover:not(:disabled){box-shadow:0 8px 25px rgba(59,213,198,.15)}
+.secondary-button:hover:not(:disabled){border-color:#6dadaf}
+.email-choice summary:focus-visible{outline:3px solid var(--focus);outline-offset:4px}
+@media(max-width:600px){
+  .auth-card{border-radius:18px}
+  .card-symbol{margin-bottom:25px}
+}
