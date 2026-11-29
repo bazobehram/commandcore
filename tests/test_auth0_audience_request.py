@@ -34,8 +34,12 @@ def test_panel_oauth_provider_syntax_and_owner_boundary(
         private_owner_subject="owner",
     )
     if custom_endpoints:
-        settings.panel_oauth_authorization_url = settings.oauth_issuer + "/api/auth/oauth2/authorize"
-        settings.panel_oauth_token_url = settings.oauth_issuer + "/api/auth/oauth2/token"
+        settings.panel_oauth_authorization_url = (
+            settings.oauth_issuer + "/api/auth/oauth2/authorize"
+        )
+        settings.panel_oauth_token_url = (
+            settings.oauth_issuer + "/api/auth/oauth2/token"
+        )
     if parameter is not None:
         settings.panel_oauth_target_parameter = parameter
     expected = parameter or "audience"
