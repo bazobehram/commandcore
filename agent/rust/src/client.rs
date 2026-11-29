@@ -306,7 +306,8 @@ async fn run_connection(ws: Ws, state: AgentState, executor: Executor) -> Result
                         let mut span = crate::activity::Span::new(&msg);
                         let output = OutputSink::new(eid.clone(), out_tx.clone());
                         let capture = output.clone();
-                        let outcome = exec.execute(&eid, &profile, &tool, args, output).await;
+                        let owner_job = msg.get("owner_job").filter(|v| !v.is_null()).cloned();
+                        let outcome = exec.execute_with_owner_job(&eid, &profile, &tool, args, output, owner_job).await;
                         crate::activity::emit("RESULT", crate::activity::result(&msg, &outcome, started.elapsed().as_millis(), capture.preview().await));
                         span.complete();
                         let mut payload = serde_json::Map::new();

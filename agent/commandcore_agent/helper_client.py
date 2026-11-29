@@ -127,22 +127,32 @@ class HelperClient:
                     str(result.get("max_permission_profile", "STANDARD"))
                 ),
                 "helper_version": str(result.get("helper_version", "unknown")),
+                "owner_job_authorization_required": result.get(
+                    "owner_job_authorization_required"
+                )
+                is True,
             }
         return {"available": False, "max_permission_profile": "STANDARD"}
 
     async def execute(
-        self, execution_id: str, tool: str, arguments: dict[str, Any], output: OutputFn
+        self,
+        execution_id: str,
+        tool: str,
+        arguments: dict[str, Any],
+        output: OutputFn,
+        *,
+        owner_job: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        return await self._request(
-            {
-                "action": "execute",
-                "execution_id": execution_id,
-                "permission_profile": "FULL_CONTROL",
-                "tool": tool,
-                "arguments": arguments,
-            },
-            output=output,
-        )
+        payload = {
+            "action": "execute",
+            "execution_id": execution_id,
+            "permission_profile": "FULL_CONTROL",
+            "tool": tool,
+            "arguments": arguments,
+        }
+        if owner_job is not None:
+            payload["owner_job"] = owner_job
+        return await self._request(payload, output=output)
 
     async def cancel(self, execution_id: str) -> dict[str, Any]:
         return await self._request({"action": "cancel", "execution_id": execution_id})
@@ -194,6 +204,10 @@ async def build_runtime_capabilities(base: dict[str, Any]) -> dict[str, Any]:
     capabilities.update(
         {
             "privileged_helper": helper_ok,
+            "owner_job_authorization_required": probe.get(
+                "owner_job_authorization_required"
+            )
+            is True,
             "configured_max_permission_profile": configured,
             "policy_error": policy.get("policy_error"),
             "local_max_permission_profile": effective,

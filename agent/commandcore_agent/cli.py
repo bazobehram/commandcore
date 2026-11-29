@@ -293,9 +293,19 @@ async def run_agent(args: argparse.Namespace) -> int:
                         )
 
                     try:
-                        outcome = await executor.execute(
-                            execution_id, profile, tool, arguments, output
-                        )
+                        if msg.get("owner_job") is not None:
+                            outcome = await executor.execute(
+                                execution_id,
+                                profile,
+                                tool,
+                                arguments,
+                                output,
+                                owner_job=msg["owner_job"],
+                            )
+                        else:
+                            outcome = await executor.execute(
+                                execution_id, profile, tool, arguments, output
+                            )
                     except asyncio.CancelledError:
                         activity.emit(
                             "RESULT",
