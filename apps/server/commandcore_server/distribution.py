@@ -153,6 +153,134 @@ def _standard_linux_script(root: Path, public_base_url: str) -> str:
     )
 
 
+def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, str]:
+    """Validate the same-origin signed helper inventory for every advertised target."""
+    origin = data["server_url"].rstrip("/")
+    if origin != public_base_url.rstrip("/"):
+        raise ValueError("helper release origin mismatch")
+    _standard_linux_script(root, public_base_url)
+    standard = json.loads(_read_published(root, "linux-standard-onboarding.json", 8192))
+    if standard["agent_public_key_b64"] != data["agent_public_key_b64"]:
+        raise ValueError("Agent release pin mismatch")
+    targets = data["helper_release_targets"]
+    supported = {
+        f"{arch}:{minor}"
+        for arch in ("arm64", "x86_64")
+        for minor in ("3.11", "3.12", "3.13")
+    }
+    if (
+        not isinstance(targets, list)
+        or not all(isinstance(target, str) for target in targets)
+        or len(set(targets)) != len(targets)
+        or not set(targets) <= supported
+        or not {"arm64:3.12", "x86_64:3.12"} <= set(targets)
+    ):
+        raise ValueError("incomplete or invalid helper targets")
+    for target in targets:
+        arch, minor = target.split(":")
+        if {f"arm64:{minor}", f"x86_64:{minor}"} - set(targets):
+            raise ValueError(
+                "both architectures required for each supported Python runtime"
+            )
+    public = Ed25519PublicKey.from_public_bytes(
+        base64.b64decode(data["helper_public_key_b64"], validate=True)
+    )
+    version = data["helper_release_version"]
+    urls = {}
+    for target in sorted(targets):
+        arch, minor = target.split(":")
+        scope = f"v{version}-linux-{arch}-py{minor.replace('.', '')}"
+        directory = root / "helpers" / scope
+        manifest = json.loads(
+            _read_published(root, f"helpers/{scope}/manifest.signed.json", 1048576),
+            object_pairs_hook=_unique_object,
+        )
+        if not isinstance(manifest, dict):
+            raise TypeError("invalid helper manifest")
+        public.verify(
+            base64.b64decode(manifest["signature"], validate=True),
+            json.dumps(
+                {k: v for k, v in manifest.items() if k != "signature"},
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode(),
+        )
+        if (
+            manifest.get("schema_version") != 1
+            or manifest.get("product") != "commandcore-agent"
+            or manifest.get("version") != version
+            or manifest.get("python_minor") != minor
+            or not re.fullmatch(
+                r"[0-9a-f]{40}", str(manifest.get("source_commit_sha", ""))
+            )
+        ):
+            raise ValueError("invalid helper release identity")
+        items = manifest["artifacts"]
+        if (
+            not isinstance(items, list)
+            or len(items) != 1
+            or not isinstance(items[0], dict)
+        ):
+            raise ValueError("invalid helper artifact")
+        item = items[0]
+        bundle = f"commandcore-helper-linux-{arch}.tar.gz"
+        if (
+            item.get("filename") != bundle
+            or item.get("architecture") != arch
+            or item.get("platform") != "linux"
+            or item.get("kind") != "privileged-helper"
+        ):
+            raise ValueError("wrong helper architecture")
+        inventory = manifest["offline_wheelhouse"]
+        if (
+            inventory.get("schema_version") != 1
+            or inventory.get("product") != "commandcore-helper-wheelhouse"
+        ):
+            raise ValueError("invalid signed wheelhouse")
+        wheels = inventory["wheels"]
+        if (
+            not isinstance(wheels, list)
+            or not 1 <= len(wheels) <= 128
+            or not all(isinstance(w, dict) for w in wheels)
+        ):
+            raise ValueError("invalid wheel inventory")
+        names = [w.get("name") for w in wheels]
+        if not all(
+            isinstance(n, str)
+            and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,180}\.whl", n)
+            and ".." not in n
+            for n in names
+        ):
+            raise ValueError("invalid wheel name")
+        if (
+            len(set(names)) != len(names)
+            or sum(
+                bool(re.fullmatch(r"pip-[0-9][A-Za-z0-9_.+-]*-py3-none-any\.whl", n))
+                for n in names
+            )
+            != 1
+        ):
+            raise ValueError("invalid wheelhouse inventory")
+        for filename, entry, maximum in [
+            (bundle, item, 134217728),
+            *((w["name"], w, 67108864) for w in wheels),
+        ]:
+            path = directory / filename
+            size = entry["size"]
+            if (
+                type(size) is not int
+                or not 0 < size <= maximum
+                or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("sha256", "")))
+                or path.resolve() != path
+                or not path.is_file()
+                or path.stat().st_size != size
+            ):
+                raise ValueError("missing or invalid helper asset")
+        urls[target] = f"{origin}/releases/helper/{scope}"
+    return urls
+
+
 def install_distribution_routes(
     app: FastAPI, directory: str, *, public_base_url: str = ""
 ) -> None:
@@ -238,7 +366,10 @@ def install_distribution_routes(
                 "helper_bootstrap_url",
                 "helper_bootstrap_sha256",
             }
-            if set(data) != keys or data["schema_version"] != 1:
+            schema = data["schema_version"]
+            if schema == 2:
+                keys = (keys - {"helper_release_url"}) | {"helper_release_targets"}
+            if set(data) != keys or schema not in (1, 2):
                 raise ValueError("Wrong onboarding schema")
             for field in ("agent_public_key_b64", "helper_public_key_b64"):
                 if len(base64.b64decode(data[field], validate=True)) != 32:
@@ -249,7 +380,10 @@ def install_distribution_routes(
                 raise ValueError("Invalid helper release version")
             if not re.fullmatch(r"[a-f0-9]{64}", data["helper_bootstrap_sha256"]):
                 raise ValueError("Invalid helper bootstrap digest")
-            for field in ("server_url", "helper_release_url", "helper_bootstrap_url"):
+            fields = ["server_url", "helper_bootstrap_url"]
+            if schema == 1:
+                fields.append("helper_release_url")
+            for field in fields:
                 url = urlsplit(data[field])
                 if (
                     url.scheme != "https"
@@ -269,6 +403,7 @@ def install_distribution_routes(
                 or "--prepare-full-control" not in body
             ):
                 raise ValueError("Published installer cannot prepare the helper")
+            urls = _helper_targets(root, data, public_base_url) if schema == 2 else {}
         except (
             OSError,
             UnicodeError,
@@ -276,13 +411,14 @@ def install_distribution_routes(
             KeyError,
             ValueError,
             base64.binascii.Error,
+            InvalidSignature,
+            AttributeError,
         ):
             raise HTTPException(
                 503, "Signed one-command installer is not ready"
             ) from None
         exports = {
             "COMMANDCORE_RELEASE_PUBLIC_KEY_B64": data["agent_public_key_b64"],
-            "COMMANDCORE_HELPER_RELEASE_URL": data["helper_release_url"],
             "COMMANDCORE_HELPER_RELEASE_PUBLIC_KEY_B64": data["helper_public_key_b64"],
             "COMMANDCORE_HELPER_RELEASE_VERSION": data["helper_release_version"],
             "COMMANDCORE_HELPER_BOOTSTRAP_URL": data["helper_bootstrap_url"],
@@ -291,6 +427,15 @@ def install_distribution_routes(
         prefix = "#!/bin/sh\n# Public, reviewed installation pins; never contains private keys.\n"
         for name, value in exports.items():
             prefix += f"export {name}={shlex.quote(value)}\n"
+        if schema == 1:
+            prefix += f"export COMMANDCORE_HELPER_RELEASE_URL={shlex.quote(data['helper_release_url'])}\n"
+        else:
+            prefix += 'cc_arch=$(uname -m) || exit 1\ncase "$cc_arch" in aarch64|arm64) cc_arch=arm64;; x86_64) ;; *) echo "Unsupported Linux architecture" >&2; exit 1;; esac\n'
+            prefix += """cc_python=$(python3 -c 'import sys;print(f"{sys.version_info.major}.{sys.version_info.minor}")') || exit 1\n"""
+            prefix += 'case "$cc_arch:$cc_python" in\n'
+            for target, url in urls.items():
+                prefix += f"  {shlex.quote(target)}) export COMMANDCORE_HELPER_RELEASE_URL={shlex.quote(url)};;\n"
+            prefix += '  *) echo "No signed Full Control helper for this Python runtime" >&2; exit 1;;\nesac\n'
         prefix += f"set -- --server {shlex.quote(data['server_url'])} --prepare-full-control\n"
         return prefix + body
 
@@ -359,9 +504,7 @@ def install_distribution_routes(
         arch = scope.group(1)
         if filename == "manifest.signed.json":
             media = "application/json"
-        elif filename == f"commandcore-helper-linux-{arch}.tar.gz":
-            media = "application/octet-stream"
-        elif (
+        elif filename == f"commandcore-helper-linux-{arch}.tar.gz" or (
             re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,180}\.whl", filename)
             and ".." not in filename
         ):

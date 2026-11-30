@@ -405,7 +405,7 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
-  it('only enables independently ready Standard or Full Control installers', async () => {
+  it('shows exactly one Full Control command and never advertises Standard as Full Control readiness', async () => {
     const routes: Record<string, Reply> = {
       ...loggedInApi,
       'HEAD /install/linux-ready': { status: 503 },
@@ -419,15 +419,14 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.detectChanges();
     const host: HTMLElement = fixture.nativeElement;
     const buttons = host.querySelectorAll<HTMLButtonElement>('.command-copy button');
+    expect(buttons).toHaveLength(1);
     expect(buttons[0].disabled).toBe(true);
-    expect(buttons[1].disabled).toBe(false);
-    expect(component.cmd('standard')).toContain('/install/linux-standard-ready');
-    routes['HEAD /install/linux-standard-ready'] = { status: 503 };
+    expect(host.querySelector('.platform-picker small')?.textContent).toContain('Not published');
+    expect(host.querySelector('.command-copy code')?.textContent).toContain('/install/linux-ready');
+    routes['HEAD /install/linux-ready'] = { status: 200 };
     await component.checkInstall();
     fixture.detectChanges();
-    expect(buttons[0].disabled).toBe(true);
-    expect(buttons[1].disabled).toBe(true);
-    expect(host.querySelector('.platform-picker small')?.textContent).toContain('Not published');
+    expect(buttons[0].disabled).toBe(false);
     fixture.destroy();
   });
 
