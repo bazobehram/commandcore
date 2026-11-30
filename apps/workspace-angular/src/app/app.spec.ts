@@ -400,12 +400,12 @@ describe('Workspace component: authenticated session lifecycle', () => {
     linux.click();
     fixture.detectChanges();
     expect(component.installPlatform()).toBe('linux');
-    expect(fixture.nativeElement.querySelectorAll('.command-copy').length).toBeGreaterThan(0);
+    expect(fixture.nativeElement.querySelectorAll('.command-copy')).toHaveLength(0);
     expect(linux.getAttribute('aria-pressed')).toBe('true');
     fixture.destroy();
   });
 
-  it('only enables independently ready Standard or Full Control installers', async () => {
+  it('shows one verified Linux command, prefers Full Control, and never offers an unavailable installer', async () => {
     const routes: Record<string, Reply> = {
       ...loggedInApi,
       'HEAD /install/linux-ready': { status: 503 },
@@ -418,15 +418,25 @@ describe('Workspace component: authenticated session lifecycle', () => {
     await vi.waitFor(() => expect(component.installChecked()).toBe(true));
     fixture.detectChanges();
     const host: HTMLElement = fixture.nativeElement;
-    const buttons = host.querySelectorAll<HTMLButtonElement>('.command-copy button');
-    expect(buttons[0].disabled).toBe(true);
-    expect(buttons[1].disabled).toBe(false);
-    expect(component.cmd('standard')).toContain('/install/linux-standard-ready');
+    const command = () => host.querySelector('.command-copy code')?.textContent;
+    expect(host.querySelectorAll('.command-copy')).toHaveLength(1);
+    expect(command()).toContain('/install/linux-standard-ready');
+    expect(host.querySelector('.installer-note')?.textContent).toContain('Standard permissions only');
+    routes['HEAD /install/linux-ready'] = { status: 200 };
+    await component.checkInstall();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.command-copy')).toHaveLength(1);
+    expect(command()).toContain('/install/linux-ready');
+    expect(command()).not.toContain('standard-ready');
     routes['HEAD /install/linux-standard-ready'] = { status: 503 };
     await component.checkInstall();
     fixture.detectChanges();
-    expect(buttons[0].disabled).toBe(true);
-    expect(buttons[1].disabled).toBe(true);
+    expect(host.querySelectorAll('.command-copy')).toHaveLength(1);
+    expect(command()).toContain('/install/linux-ready');
+    routes['HEAD /install/linux-ready'] = { status: 503 };
+    await component.checkInstall();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.command-copy')).toHaveLength(0);
     expect(host.querySelector('.platform-picker small')?.textContent).toContain('Not published');
     fixture.destroy();
   });
