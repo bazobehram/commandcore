@@ -953,9 +953,11 @@ class MCPHandler:
                     and any(tool["name"] == name for tool in TOOL_DEFINITIONS)
                 ):
                     required = self.tools._required_scope(name)
-                    result["_meta"] = {
-                        "mcp/www_authenticate": [self.scope_challenge(required)]
-                    }
+                    # Preserve operation receipts and other tool metadata when
+                    # asking MCP clients to request a narrower missing scope.
+                    result.setdefault("_meta", {})["mcp/www_authenticate"] = [
+                        self.scope_challenge(required)
+                    ]
                 return _rpc_result(
                     req_id,
                     _with_server_info(
@@ -1352,13 +1354,9 @@ class MCPHandler:
                             and principal.auth_kind == "oauth2"
                             and self.scope_challenge
                         ):
-                            result["_meta"] = {
-                                "mcp/www_authenticate": [
-                                    self.scope_challenge(
-                                        self.tools._required_scope(name)
-                                    )
-                                ]
-                            }
+                            result.setdefault("_meta", {})["mcp/www_authenticate"] = [
+                                self.scope_challenge(self.tools._required_scope(name))
+                            ]
                     await queue.put({"jsonrpc": "2.0", "id": req_id, "result": result})
                 finally:
                     observer.reset(token)
