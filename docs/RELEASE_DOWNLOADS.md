@@ -53,10 +53,11 @@ work and do not expose a Windows command.
 
 Do not publish the Windows readiness configuration or replace the live feed
 until #156 real Windows lifecycle acceptance and independent complete feed
-verification pass. The existing Linux-only offline staging verifier intentionally
-rejects mixed-platform feeds; extending offline publication verification and
-proving the real PowerShell command under the target execution policy are
-required before enabling this candidate. Windows privileged Full Control
+verification pass. The offline staging verifier requires explicit `--include-windows` for a
+mixed-platform minimal candidate; it checks the signed AMD64 PE executable and
+exact generated Windows installer. The default Linux-only mode is unchanged.
+Complete assembled-feed verification and the real PowerShell command under the
+target execution policy are still required before enabling this candidate. Windows privileged Full Control
 remains unsupported. Readiness HTTP success is not platform acceptance.
 
 ## Pre-publication signed feed verification

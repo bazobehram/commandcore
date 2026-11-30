@@ -1,4 +1,4 @@
-"""Offline pre-publication validation of a deployment's Linux Agent feed.
+"""Offline pre-publication validation of a deployment's native Agent feed.
 
 This is a read-only integrity gate, NOT signing, publishing, provenance
 attestation, an install test, or platform support approval. The operator must
@@ -107,12 +107,39 @@ def _read_binary(
         _reject("artifact_sha256_mismatch")
 
 
+def _read_windows_binary(path: Path, expected_size: int, expected_sha: str) -> None:
+    data = _safe_file(path, MAX_BINARY)
+    if len(data) != expected_size:
+        _reject("artifact_size_mismatch")
+    # Require a native AMD64 PE32+ executable, not a DLL or ARM binary.
+    if len(data) < 64 or data[:2] != b"MZ":
+        _reject("artifact_pe_architecture_mismatch")
+    offset = struct.unpack_from("<I", data, 60)[0]
+    if offset < 64 or offset + 26 > len(data) or data[offset : offset + 4] != b"PE\0\0":
+        _reject("artifact_pe_architecture_mismatch")
+    machine = struct.unpack_from("<H", data, offset + 4)[0]
+    optional_size, flags, magic = struct.unpack_from("<HHH", data, offset + 20)
+    if (
+        machine != 0x8664
+        or optional_size < 112
+        or offset + 24 + optional_size > len(data)
+        or magic != 0x20B
+        or not flags & 0x0002
+        or flags & 0x2000
+    ):
+        _reject("artifact_pe_architecture_mismatch")
+    if hashlib.sha256(data).hexdigest() != expected_sha:
+        _reject("artifact_sha256_mismatch")
+
+
 def verify(
     feed: Path,
     trusted_public_key_file: Path,
     expected_key_sha256: str,
     expected_origin: str,
     expected_version: str,
+    *,
+    include_windows: bool = False,
 ) -> dict[str, object]:
     """Validate candidate staging bytes without executing or mutating them."""
     if not FINGERPRINT_RE.fullmatch(expected_key_sha256):
@@ -158,16 +185,40 @@ def verify(
         _reject("invalid_signed_release_identity")
 
     artifacts = manifest.get("artifacts")
-    if not isinstance(artifacts, list) or not 1 <= len(artifacts) <= 2:
+    if not isinstance(artifacts, list) or not 1 <= len(artifacts) <= (
+        3 if include_windows else 2
+    ):
         _reject("invalid_artifact_list")
     expected_names = set()
     seen = set()
+    windows = None
     version_root = feed / expected_version
     if version_root.is_symlink() or not version_root.is_dir():
         _reject("missing_version_directory")
     for item in artifacts:
         if not isinstance(item, dict):
             _reject("invalid_artifact_metadata")
+        if include_windows and item.get("platform") == "windows":
+            name = "commandcore-agent-windows-x86_64.exe"
+            url = f"{origin}/releases/agent/{expected_version}/{name}"
+            size, digest = item.get("size"), item.get("sha256")
+            if (
+                windows is not None
+                or item.get("architecture") != "x86_64"
+                or item.get("kind") != "executable"
+                or item.get("implementation", "rust") != "rust"
+                or item.get("filename") != name
+                or item.get("url") != url
+            ):
+                _reject("invalid_windows_target")
+            if type(size) is not int or not 0 < size <= MAX_BINARY:
+                _reject("invalid_artifact_size")
+            if not isinstance(digest, str) or not FINGERPRINT_RE.fullmatch(digest):
+                _reject("invalid_artifact_digest")
+            _read_windows_binary(version_root / name, size, digest)
+            expected_names.add(name)
+            windows = item
+            continue
         arch = item.get("architecture")
         if arch not in ARCH_BINARY or arch in seen:
             _reject("unsupported_or_duplicate_architecture")
@@ -190,6 +241,8 @@ def verify(
         _read_binary(version_root / name, size, digest, arch)
     if "x86_64" not in seen:
         _reject("missing_linux_x86_64")
+    if include_windows and (seen != set(ARCH_BINARY) or windows is None):
+        _reject("missing_mixed_platform_target")
 
     script = _safe_file(feed / "linux.sh", MAX_INSTALLER).decode("utf-8")
     if (
@@ -201,17 +254,34 @@ def verify(
         or "__COMMANDCORE_" in script
     ):
         _reject("installer_pins_mismatch")
-    # A staging candidate is intentionally minimal. No helper pins, executable
-    # scripts other than the installer, hidden state, old releases or secrets.
-    if {x.name for x in feed.iterdir()} != {
-        "linux.sh",
-        "manifest.json",
-        expected_version,
-    }:
+    # Keep default Linux-only verification unchanged. The explicit mixed
+    # candidate mode verifies the exact reviewed installer templates.
+    expected_root = {"linux.sh", "manifest.json", expected_version}
+    if include_windows:
+        expected_root.add("windows.ps1")
+        template = (
+            Path(__file__).resolve().parents[1] / "install/windows.ps1"
+        ).read_text(encoding="utf-8")
+        replacements = {
+            "[string]$ManifestUrl = ''": f"[string]$ManifestUrl = '{origin}/releases/agent/manifest.json'",
+            "__COMMANDCORE_RELEASE_PUBLIC_KEY__": key_text,
+            "__COMMANDCORE_VERIFIER_URL__": windows["url"],
+            "__COMMANDCORE_VERIFIER_SHA256__": windows["sha256"],
+        }
+        for old, new in replacements.items():
+            if template.count(old) != 1:
+                _reject("windows_installer_template_mismatch")
+            template = template.replace(old, new)
+        if _safe_file(feed / "windows.ps1", MAX_INSTALLER) != template.encode("utf-8"):
+            _reject("windows_installer_bytes_mismatch")
+    if {x.name for x in feed.iterdir()} != expected_root:
         _reject("unexpected_root_file")
     if {x.name for x in version_root.iterdir()} != expected_names:
         _reject("unexpected_version_file")
-    return {"architecture_count": len(seen), "version": expected_version}
+    return {
+        "architecture_count": len(seen) + int(include_windows),
+        "version": expected_version,
+    }
 
 
 def main() -> int:
@@ -221,6 +291,11 @@ def main() -> int:
     parser.add_argument("--expected-key-sha256", required=True)
     parser.add_argument("--expected-origin", required=True)
     parser.add_argument("--expected-version", required=True)
+    parser.add_argument(
+        "--include-windows",
+        action="store_true",
+        help="Verify an explicit mixed-platform candidate, not lifecycle approval",
+    )
     args = parser.parse_args()
     try:
         result = verify(
@@ -229,6 +304,7 @@ def main() -> int:
             args.expected_key_sha256,
             args.expected_origin,
             args.expected_version,
+            include_windows=args.include_windows,
         )
     except (ValueError, OSError, TypeError, KeyError, UnicodeError) as error:
         # Cryptographic signature exceptions are classified below instead.
