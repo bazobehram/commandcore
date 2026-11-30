@@ -380,3 +380,7 @@ button,[role="button"],a[href],select{touch-action:manipulation}
   .brand-octopus{width:31px;height:31px}
   .brand-wordmark{font-size:16px}
 }
+
+/* Match the landing mark, including its dark contrast surface, in light workspace views. */
+.brand-octopus,.hub-head img{background:#09151e;border-radius:50%;padding:3px;box-sizing:border-box;object-fit:contain;filter:none}
+.hub-head img{padding:5px}
