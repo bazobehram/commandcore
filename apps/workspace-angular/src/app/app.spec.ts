@@ -420,6 +420,9 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('.command-copy')).toHaveLength(1);
     expect(fixture.nativeElement.querySelector('.command-copy code')?.textContent).toContain('/install/windows-ready');
+    expect(component.windowsCmd()).toContain('powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p');
+    expect(component.windowsCmd()).toContain('Remove-Item -LiteralPath $p');
+    expect(component.windowsCmd()).toContain('if ($LASTEXITCODE -ne 0)');
     expect(fixture.nativeElement.querySelector('.platform-preview')).toBeNull();
     fixture.destroy();
   });
