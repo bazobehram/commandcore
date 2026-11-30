@@ -1354,9 +1354,9 @@ class MCPHandler:
                             and principal.auth_kind == "oauth2"
                             and self.scope_challenge
                         ):
-                            result.setdefault("_meta", {})[
-                                "mcp/www_authenticate"
-                            ] = [self.scope_challenge(self.tools._required_scope(name))]
+                            result.setdefault("_meta", {})["mcp/www_authenticate"] = [
+                                self.scope_challenge(self.tools._required_scope(name))
+                            ]
                     await queue.put({"jsonrpc": "2.0", "id": req_id, "result": result})
                 finally:
                     observer.reset(token)

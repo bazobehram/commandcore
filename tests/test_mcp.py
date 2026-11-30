@@ -379,6 +379,8 @@ async def test_oauth_scope_failure_gives_mcp_reauthorization_challenge():
     assert result["isError"] is True
     assert result["_meta"]["mcp/www_authenticate"] == [challenge]
     assert result["_meta"]["commandcore/operation"] == {
-        "tool": "shell.exec", "kind": "activity", "status": "error"
+        "tool": "shell.exec",
+        "kind": "activity",
+        "status": "error",
     }
     assert "io.modelcontextprotocol/serverInfo" in result["_meta"]
