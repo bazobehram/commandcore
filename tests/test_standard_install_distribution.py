@@ -137,3 +137,136 @@ def test_modified_installer_fails_closed(tmp_path):
     )
     with client(tmp_path) as c:
         assert c.get("/install/linux-standard-ready").status_code == 503
+
+
+def publish_helpers(root):
+    publish(root)
+    script = (
+        (root / "linux.sh")
+        .read_text()
+        .replace(
+            "# --no-full-control-preparation",
+            "# --no-full-control-preparation --prepare-full-control",
+        )
+        .replace(
+            'printf "%s\\n" "$@"',
+            'printf "%s\\n" "$COMMANDCORE_HELPER_RELEASE_URL" "$@"',
+        )
+    )
+    (root / "linux.sh").write_text(script)
+    standard_path = root / "linux-standard-onboarding.json"
+    standard = json.loads(standard_path.read_text())
+    standard["installer_sha256"] = hashlib.sha256(script.encode()).hexdigest()
+    standard_path.write_text(json.dumps(standard))
+    key = Ed25519PrivateKey.generate()
+    config = {
+        "schema_version": 2,
+        "server_url": ORIGIN,
+        "agent_public_key_b64": standard["agent_public_key_b64"],
+        "helper_public_key_b64": base64.b64encode(
+            key.public_key().public_bytes_raw()
+        ).decode(),
+        "helper_release_version": VERSION,
+        "helper_bootstrap_url": ORIGIN + "/bootstrap.py",
+        "helper_bootstrap_sha256": "a" * 64,
+        "helper_release_targets": ["arm64:3.12", "x86_64:3.12"],
+    }
+    (root / "linux-onboarding.json").write_text(json.dumps(config))
+    for arch in ("arm64", "x86_64"):
+        directory = root / "helpers" / f"v{VERSION}-linux-{arch}-py312"
+        directory.mkdir(parents=True)
+        bundle = f"commandcore-helper-linux-{arch}.tar.gz"
+        wheel = "pip-25.3-py3-none-any.whl"
+        for name in (bundle, wheel):
+            (directory / name).write_bytes(b"fixture")
+        info = {"size": 7, "sha256": hashlib.sha256(b"fixture").hexdigest()}
+        manifest = {
+            "schema_version": 1,
+            "product": "commandcore-agent",
+            "version": VERSION,
+            "python_minor": "3.12",
+            "source_commit_sha": "a" * 40,
+            "artifacts": [
+                {
+                    "filename": bundle,
+                    "architecture": arch,
+                    "platform": "linux",
+                    "kind": "privileged-helper",
+                    **info,
+                }
+            ],
+            "offline_wheelhouse": {
+                "schema_version": 1,
+                "product": "commandcore-helper-wheelhouse",
+                "wheels": [{"name": wheel, **info}],
+            },
+        }
+        canonical = json.dumps(
+            manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+        manifest["signature"] = base64.b64encode(key.sign(canonical)).decode()
+        (directory / "manifest.signed.json").write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize("machine,arch", [("aarch64", "arm64"), ("x86_64", "x86_64")])
+def test_multiarch_full_control_uses_correct_signed_target(tmp_path, machine, arch):
+    publish_helpers(tmp_path)
+    with client(tmp_path) as c:
+        response = c.get("/install/linux-ready")
+        assert response.status_code == 200
+        assert c.head("/install/linux-ready").status_code == 200
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for name, result in (("uname", machine), ("python3", "3.12")):
+        executable = fake / name
+        executable.write_text("#!/bin/sh\n echo " + result + "\n")
+        executable.chmod(0o700)
+    result = subprocess.run(
+        ["/bin/sh"],
+        input=response.text,
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=3,
+        env={"PATH": str(fake)},
+    )
+    assert result.stdout.splitlines() == [
+        f"{ORIGIN}/releases/helper/v{VERSION}-linux-{arch}-py312",
+        "--server",
+        ORIGIN,
+        "--prepare-full-control",
+    ]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing-arm64",
+        "invalid-signature",
+        "wrong-origin",
+        "incomplete-targets",
+        "wrong-runtime",
+    ],
+)
+def test_multiarch_full_control_fails_closed(tmp_path, damage):
+    publish_helpers(tmp_path)
+    path = tmp_path / "linux-onboarding.json"
+    cfg = json.loads(path.read_text())
+    arm = tmp_path / "helpers" / f"v{VERSION}-linux-arm64-py312"
+    if damage == "missing-arm64":
+        (arm / "commandcore-helper-linux-arm64.tar.gz").unlink()
+    elif damage == "invalid-signature":
+        manifest_path = arm / "manifest.signed.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["signature"] = base64.b64encode(b"x" * 64).decode()
+        manifest_path.write_text(json.dumps(manifest))
+    elif damage == "wrong-origin":
+        cfg["server_url"] = "https://private.example"
+    elif damage == "incomplete-targets":
+        cfg["helper_release_targets"] = ["x86_64:3.12"]
+    else:
+        cfg["helper_release_targets"] += ["arm64:3.13"]
+    path.write_text(json.dumps(cfg))
+    with client(tmp_path) as c:
+        assert c.get("/install/linux-ready").status_code == 503
+        assert c.get("/install/linux-standard-ready").status_code == 200
