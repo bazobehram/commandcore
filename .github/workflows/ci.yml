@@ -315,6 +315,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install -r requirements-dev.txt -e . -e ./agent
+      - name: Disposable DPAPI helper signing and verification
+        run: python -m pytest tests/test_sign_helper_release_windows.py -q
       - name: Native Windows strict build gates
         run: |
           rustup component add rustfmt clippy

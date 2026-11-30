@@ -56,6 +56,19 @@ If a software key vault is used, document:
 Hardware-backed or isolated signing can replace a software vault without changing
 the Agent trust model.
 
+### Existing Windows operator vault and Linux helper release
+
+An isolated, non-enrolled Windows operator workstation with the existing
+current-user DPAPI Agent release vault can sign a reviewed Linux helper using
+`scripts/sign_helper_release_windows.py`. The script requires the independently
+trusted public-key SHA256, reviewed source commit, target version, architecture,
+Python minor, bundle and offline wheelhouse. It verifies the candidate before a
+local console confirmation and independently verifies the signed output. No new
+key is created, no private seed is exported, and no installation or publication
+is performed. Keep the signer isolated; transfer only approved signed artifacts.
+The original PEM-based offline signer remains available. Never substitute a
+private QA key for the official public release key.
+
 ## Bootstrap limitation
 
 Embedding a public verification key in an installer protects subsequent manifest
