@@ -226,6 +226,19 @@ To offer **one copy/paste terminal command** on Devices → Add device, publish
 }
 ```
 
+For multi-architecture production, use schema version 2: replace the
+`helper_release_url` field with `"helper_release_targets": ["arm64:3.12", "x86_64:3.12"]`.
+Publish each independently verified helper bundle, signed manifest and wheelhouse
+under `helpers/v<version>-linux-<architecture>-py<minor-without-dot>/` in the
+same distribution directory. Python 3.11 and 3.13 can be added in complete
+architecture pairs. The wrapper checks the signed inventory and file sizes before
+advertising readiness, then selects the local architecture and Python version
+before installation. The client still verifies every downloaded asset hash;
+operators must verify complete release contents before publishing. Unsupported
+runtime combinations fail before Agent installation. The signed Standard feed
+and Agent public pin must match the Full Control configuration. Schema 1 remains
+supported for existing single-target deployments.
+
 The operator must **first** verify actual release signatures, bundle/wheelhouse
 integrity, exact bootstrap SHA256, Python/architecture compatibility, and
 trusted provenance. The server does **not** create a signing key or certify
