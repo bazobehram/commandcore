@@ -108,27 +108,30 @@ def _standard_linux_script(root: Path, public_base_url: str) -> str:
         ).encode(),
     )
     names = {
-        "x86_64": "commandcore-agent-linux-x86_64",
-        "arm64": "commandcore-agent-linux-arm64",
+        ("linux", "x86_64"): "commandcore-agent-linux-x86_64",
+        ("linux", "arm64"): "commandcore-agent-linux-arm64",
+        ("windows", "x86_64"): "commandcore-agent-windows-x86_64.exe",
     }
     artifacts = manifest["artifacts"]
-    if not isinstance(artifacts, list) or len(artifacts) != 2:
+    if not isinstance(artifacts, list) or len(artifacts) not in (2, 3):
         raise ValueError("both native Linux architectures required")
     seen = set()
     for item in artifacts:
         if not isinstance(item, dict) or not isinstance(item.get("architecture"), str):
             raise TypeError("invalid artifact")
-        arch = item["architecture"]
-        if arch in seen or arch not in names:
-            raise ValueError("duplicate or unsupported architecture")
-        seen.add(arch)
-        name = names[arch]
+        platform = item.get("platform")
+        if not isinstance(platform, str):
+            raise TypeError("invalid platform")
+        target = (platform, item["architecture"])
+        if target in seen or target not in names:
+            raise ValueError("duplicate or unsupported target")
+        seen.add(target)
+        name = names[target]
         relative = f"{version}/{name}"
         file = root / relative
         size = item["size"]
         if (
             item.get("filename") != name
-            or item.get("platform") != "linux"
             or item.get("kind") != "executable"
             or item.get("implementation", "rust") != "rust"
             or item.get("url") != f"{origin}/releases/agent/{relative}"
@@ -141,6 +144,8 @@ def _standard_linux_script(root: Path, public_base_url: str) -> str:
             or file.stat().st_size != size
         ):
             raise ValueError("invalid or missing artifact")
+    if not {("linux", "x86_64"), ("linux", "arm64")} <= seen:
+        raise ValueError("both native Linux architectures required")
     return (
         "#!/bin/sh\n# Reviewed Standard-only installation pins.\n"
         + "export COMMANDCORE_RELEASE_PUBLIC_KEY_B64="
@@ -151,6 +156,100 @@ def _standard_linux_script(root: Path, public_base_url: str) -> str:
         + " --no-full-control-preparation\n"
         + body
     )
+
+
+def _windows_ready_script(root: Path, public_base_url: str) -> str:
+    """Opt-in Windows readiness; publish only after real lifecycle acceptance.
+
+    Use the same signed multi-platform manifest for install and update.
+    """
+    config = json.loads(
+        _read_published(root, "windows-onboarding.json", 8192),
+        object_pairs_hook=_unique_object,
+    )
+    if (
+        set(config)
+        != {"schema_version", "server_url", "agent_public_key_b64", "installer_sha256"}
+        or config["schema_version"] != 1
+    ):
+        raise ValueError("invalid Windows onboarding config")
+    origin = config["server_url"]
+    # Reuse the existing accepted Linux trust anchor and HTTPS origin.
+    _standard_linux_script(root, public_base_url)
+    standard = json.loads(
+        _read_published(root, "linux-standard-onboarding.json", 8192),
+        object_pairs_hook=_unique_object,
+    )
+    if (
+        origin != standard["server_url"]
+        or config["agent_public_key_b64"] != standard["agent_public_key_b64"]
+    ):
+        raise ValueError("Windows release trust mismatch")
+    public = base64.b64decode(config["agent_public_key_b64"], validate=True)
+    origin = origin.rstrip("/")
+    raw = _read_published(root, "windows.ps1", 65536)
+    if hashlib.sha256(raw).hexdigest() != config["installer_sha256"]:
+        raise ValueError("Windows installer digest mismatch")
+    body = raw.decode("utf-8")
+    manifest = json.loads(
+        _read_published(root, "manifest.json", 1048576),
+        object_pairs_hook=_unique_object,
+    )
+    version = manifest["version"]
+    if (
+        manifest["schema_version"] != 1
+        or manifest["product"] != "commandcore-agent"
+        or not isinstance(version, str)
+        or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?", version)
+        or manifest["signing_key_id"] != hashlib.sha256(public).hexdigest()[:16]
+    ):
+        raise ValueError("invalid Windows manifest identity")
+    Ed25519PublicKey.from_public_bytes(public).verify(
+        base64.b64decode(manifest["signature"], validate=True),
+        json.dumps(
+            {k: v for k, v in manifest.items() if k != "signature"},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode(),
+    )
+    items = [
+        item for item in manifest["artifacts"] if item.get("platform") == "windows"
+    ]
+    if len(items) != 1:
+        raise ValueError("exact Windows x86_64 artifact required")
+    item = items[0]
+    name = "commandcore-agent-windows-x86_64.exe"
+    relative = f"{version}/{name}"
+    file = root / relative
+    digest, size = item["sha256"], item["size"]
+    url = f"{origin}/releases/agent/{relative}"
+    if (
+        item["filename"] != name
+        or item["platform"] != "windows"
+        or item["architecture"] != "x86_64"
+        or item["kind"] != "executable"
+        or item.get("implementation", "rust") != "rust"
+        or item["url"] != url
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        or type(size) is not int
+        or not 0 < size <= 134217728
+        or file.resolve() != file
+        or not file.is_file()
+        or file.stat().st_size != size
+    ):
+        raise ValueError("invalid Windows artifact")
+    for field, value in (
+        ("ManifestUrl", origin + "/releases/agent/manifest.json"),
+        ("ReleasePublicKey", config["agent_public_key_b64"]),
+        ("VerifierUrl", url),
+        ("VerifierSha256", digest),
+    ):
+        if body.count(f"[string]${field} = '{value}'") != 1:
+            raise ValueError("Windows installer pin mismatch")
+    _read_published(root, "uninstall-windows.ps1", 65536)
+    return body
 
 
 def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, str]:
@@ -459,6 +558,31 @@ def install_distribution_routes(
     @app.head("/install/windows", include_in_schema=False)
     def windows_installer():
         return published("windows.ps1", "text/plain")
+
+    @app.api_route(
+        "/install/windows-ready", methods=["GET", "HEAD"], include_in_schema=False
+    )
+    def windows_ready():
+        try:
+            if root is None:
+                raise ValueError("unpublished")
+            content = _windows_ready_script(root, public_base_url)
+        except (
+            OSError,
+            UnicodeError,
+            TypeError,
+            KeyError,
+            ValueError,
+            InvalidSignature,
+            AttributeError,
+            IndexError,
+        ):
+            raise HTTPException(503, "Signed Windows installer is not ready") from None
+        return Response(
+            content=content,
+            media_type="text/plain",
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+        )
 
     @app.get("/install/uninstall-windows", include_in_schema=False)
     @app.head("/install/uninstall-windows", include_in_schema=False)

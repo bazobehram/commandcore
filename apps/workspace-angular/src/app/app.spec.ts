@@ -405,6 +405,25 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+  it('offers one Windows command only after signed readiness succeeds', async () => {
+    const routes: Record<string, Reply> = {...loggedInApi,
+      'HEAD /install/windows-ready': {status: 503}};
+    stubApi(routes);
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    component.openAdd('windows');
+    await vi.waitFor(() => expect(component.installChecked()).toBe(true));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.command-copy')).toHaveLength(0);
+    routes['HEAD /install/windows-ready'] = {status: 200};
+    await component.checkInstall();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.command-copy')).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('.command-copy code')?.textContent).toContain('/install/windows-ready');
+    expect(fixture.nativeElement.querySelector('.platform-preview')).toBeNull();
+    fixture.destroy();
+  });
+
   it('shows one verified Linux command, prefers Full Control, and never offers an unavailable installer', async () => {
     const routes: Record<string, Reply> = {
       ...loggedInApi,

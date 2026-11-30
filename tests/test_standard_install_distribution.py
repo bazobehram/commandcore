@@ -270,3 +270,83 @@ def test_multiarch_full_control_fails_closed(tmp_path, damage):
     with client(tmp_path) as c:
         assert c.get("/install/linux-ready").status_code == 503
         assert c.get("/install/linux-standard-ready").status_code == 200
+
+
+def publish_windows(root):
+    name = "commandcore-agent-windows-x86_64.exe"
+    binary = b"disposable Windows artifact"
+    digest = hashlib.sha256(binary).hexdigest()
+    url = f"{ORIGIN}/releases/agent/{VERSION}/{name}"
+
+    def add_windows(manifest):
+        (root / VERSION / name).write_bytes(binary)
+        manifest["artifacts"].append(
+            {
+                "platform": "windows",
+                "architecture": "x86_64",
+                "kind": "executable",
+                "filename": name,
+                "url": url,
+                "sha256": digest,
+                "size": len(binary),
+            }
+        )
+
+    publish(root, add_windows)
+    config = json.loads((root / "linux-standard-onboarding.json").read_text())
+    script = "\n".join(
+        [
+            "[string]$ManifestUrl = '" + ORIGIN + "/releases/agent/manifest.json'",
+            "[string]$ReleasePublicKey = '" + config["agent_public_key_b64"] + "'",
+            "[string]$VerifierUrl = '" + url + "'",
+            "[string]$VerifierSha256 = '" + digest + "'",
+        ]
+    ).encode()
+    (root / "windows.ps1").write_bytes(script)
+    (root / "uninstall-windows.ps1").write_text("# disposable fixture")
+    config["installer_sha256"] = hashlib.sha256(script).hexdigest()
+    return config
+
+
+def test_windows_requires_explicit_ready_publication(tmp_path):
+    config = publish_windows(tmp_path)
+    with client(tmp_path) as c:
+        assert c.head("/install/linux-standard-ready").status_code == 200
+        assert c.head("/install/windows-ready").status_code == 503
+        (tmp_path / "windows-onboarding.json").write_text(json.dumps(config))
+        assert c.head("/install/windows-ready").status_code == 200
+        response = c.get("/install/windows-ready")
+        assert response.text == (tmp_path / "windows.ps1").read_text()
+        assert response.headers["cache-control"] == "no-store"
+        assert c.head("/install/linux-standard-ready").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "mutation", ["key", "origin", "script", "pin", "signature", "binary", "uninstall"]
+)
+def test_windows_readiness_fails_closed(tmp_path, mutation):
+    config = publish_windows(tmp_path)
+    script = tmp_path / "windows.ps1"
+    if mutation == "key":
+        config["agent_public_key_b64"] = base64.b64encode(b"x" * 32).decode()
+    elif mutation == "origin":
+        config["server_url"] = "https://other.example"
+    elif mutation == "script":
+        script.write_text("changed")
+    elif mutation == "pin":
+        script.write_text(
+            script.read_text().replace("/releases/agent/manifest.json", "/other")
+        )
+        config["installer_sha256"] = hashlib.sha256(script.read_bytes()).hexdigest()
+    elif mutation == "signature":
+        path = tmp_path / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["signature"] = base64.b64encode(b"x" * 64).decode()
+        path.write_text(json.dumps(manifest))
+    elif mutation == "binary":
+        (tmp_path / VERSION / "commandcore-agent-windows-x86_64.exe").unlink()
+    elif mutation == "uninstall":
+        (tmp_path / "uninstall-windows.ps1").unlink()
+    (tmp_path / "windows-onboarding.json").write_text(json.dumps(config))
+    with client(tmp_path) as c:
+        assert c.get("/install/windows-ready").status_code == 503
