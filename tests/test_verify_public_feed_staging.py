@@ -274,3 +274,72 @@ def test_signed_non_native_binary_rejected(tmp_path, mutation):
     rewrite_signed(fixture, manifest)
     with pytest.raises(ValueError, match="artifact_elf_architecture_mismatch"):
         validate(fixture)
+
+
+def mixed_fixture(tmp_path):
+    fixture = signed_fixture(tmp_path, ("x86_64", "arm64"))
+    feed, key, _, manifest, _ = fixture
+    name = "commandcore-agent-windows-x86_64.exe"
+    body = bytearray(256)
+    body[:2] = b"MZ"
+    struct.pack_into("<I", body, 60, 64)
+    body[64:68] = b"PE\0\0"
+    struct.pack_into("<H", body, 68, 0x8664)
+    struct.pack_into("<HHH", body, 84, 112, 2, 0x20B)
+    (feed / VERSION / name).write_bytes(body)
+    manifest["artifacts"].append(
+        {
+            "platform": "windows",
+            "architecture": "x86_64",
+            "filename": name,
+            "kind": "executable",
+            "url": f"{ORIGIN}/releases/agent/{VERSION}/{name}",
+            "size": len(body),
+            "sha256": hashlib.sha256(body).hexdigest(),
+        }
+    )
+    rewrite_signed(fixture, manifest)
+    PACKER.package(
+        feed / "manifest.json",
+        key.read_text().strip(),
+        feed,
+        f"{ORIGIN}/releases/agent/manifest.json",
+    )
+    return fixture
+
+
+def verify_mixed(fixture):
+    return MODULE.verify(*fixture[:3], ORIGIN, VERSION, include_windows=True)
+
+
+def test_explicit_mixed_platform_candidate(tmp_path):
+    fixture = mixed_fixture(tmp_path)
+    assert verify_mixed(fixture)["architecture_count"] == 3
+    with pytest.raises(ValueError):
+        validate(fixture)
+
+
+@pytest.mark.parametrize("mutation", ["arm", "dll", "tamper", "installer", "missing"])
+def test_mixed_platform_rejections(tmp_path, mutation):
+    fixture = mixed_fixture(tmp_path)
+    feed, _, _, manifest, _ = fixture
+    binary = feed / VERSION / "commandcore-agent-windows-x86_64.exe"
+    data = bytearray(binary.read_bytes())
+    if mutation == "installer":
+        path = feed / "windows.ps1"
+        path.write_text(path.read_text() + "\n# changed")
+    elif mutation == "missing":
+        binary.unlink()
+    else:
+        if mutation == "arm":
+            struct.pack_into("<H", data, 68, 0xAA64)
+        elif mutation == "dll":
+            struct.pack_into("<H", data, 86, 0x2002)
+        else:
+            data[-1] ^= 1
+        binary.write_bytes(data)
+        if mutation != "tamper":
+            manifest["artifacts"][-1]["sha256"] = hashlib.sha256(data).hexdigest()
+            rewrite_signed(fixture, manifest)
+    with pytest.raises((ValueError, OSError)):
+        verify_mixed(fixture)

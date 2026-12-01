@@ -40,6 +40,26 @@ not ready; it is informational unless `--require-helper` was requested.
 `/install/windows` is assessed only as a **Preview** visibility signal,
 never accepted as proof of supported Windows installation.
 
+### Windows one-command candidate (release gated)
+
+The Workspace can check `/install/windows-ready` independently. The readiness
+route requires an explicitly published `windows-onboarding.json` (schema 1,
+server URL, the same independently trusted Agent public key as Linux, and
+SHA256 of the packaged Windows installer), a signed combined manifest containing
+both Linux targets and exactly one Windows x86_64 executable, the pinned
+PowerShell installer and the uninstaller. The install and update manifest URL
+remains `/releases/agent/manifest.json`. Existing Linux-only feeds continue to
+work and do not expose a Windows command.
+
+Do not publish the Windows readiness configuration or replace the live feed
+until #156 real Windows lifecycle acceptance and independent complete feed
+verification pass. The offline staging verifier requires explicit `--include-windows` for a
+mixed-platform minimal candidate; it checks the signed AMD64 PE executable and
+exact generated Windows installer. The default Linux-only mode is unchanged.
+Complete assembled-feed verification and the real PowerShell command under the
+target execution policy are still required before enabling this candidate. Windows privileged Full Control
+remains unsupported. Readiness HTTP success is not platform acceptance.
+
 ## Pre-publication signed feed verification
 
 Before enabling any production distribution volume, use the offline
