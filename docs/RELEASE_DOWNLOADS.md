@@ -262,3 +262,13 @@ machine, and verify STANDARD → FULL_CONTROL → STANDARD → FULL_CONTROL usin
 real operations. After that, permission changes must not require another OS
 password or terminal command. Do not mark this deliverable complete based only
 on these distribution/UI changes.
+
+For the current native dual-architecture Standard feed, use
+\`scripts/stage_full_control_feed.py\` to assemble a separate verified feed from
+the two externally signed helper directories. Supply the independently trusted
+Public release key file and fingerprint, exact reviewed source and bootstrap
+digest. The tool re-verifies Agent and helper signatures and all staged asset
+bytes, requires the same Public release authority, and preserves the Standard
+feed byte-for-byte. It refuses existing output directories. It never signs,
+mounts, publishes, installs, or approves a release. Follow the separate live
+publication and real-device acceptance gates.
