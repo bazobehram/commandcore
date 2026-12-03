@@ -86,6 +86,56 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+  it('changes managed device permissions across Read Only, Standard and Full Control in one panel flow', async () => {
+    const routes: Record<string, Reply> = { ...loggedInApi };
+    let profile = 'STANDARD';
+    const managed = () => ({
+      id: 'fixture-managed-device',
+      display_name: 'Fixture managed device',
+      platform: 'Linux',
+      status: 'online',
+      connected: true,
+      managed_by_me: true,
+      permission_profile: profile,
+      access_max_permission_profile: profile,
+      capabilities: { local_max_permission_profile: 'FULL_CONTROL', privileged_helper: true },
+      grants: [{ subject: 'test-account', max_permission_profile: profile }],
+    });
+    const refreshRoutes = () => {
+      routes['GET /api/devices'] = { body: { devices: [managed()] } };
+      routes['GET /api/managed-devices'] = { body: { devices: [managed()] } };
+    };
+    refreshRoutes();
+    routes['PUT /api/managed-devices/fixture-managed-device/my-permission'] = { body: { ok: true } };
+    const { fetchMock } = stubApi(routes);
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    expect(component.selectedDevice()?.managed_by_me).toBe(true);
+    expect(component.oauthProfile()).toBe('NOT_APPLICABLE');
+
+    for (const next of ['READ_ONLY', 'STANDARD', 'FULL_CONTROL']) {
+      component.permissionChoice = next;
+      await component.grantPermission();
+      expect(component.overlay()).toBe('permission-confirm');
+      profile = next;
+      refreshRoutes();
+      await component.applyPermission();
+      expect(component.overlay()).toBe('none');
+      expect(component.ownGrant()).toBe(next);
+      expect(component.effectivePermission()).toBe(next);
+    }
+
+    const writes = fetchMock.mock.calls
+      .filter(([url, options]) => url === '/api/managed-devices/fixture-managed-device/my-permission' && options?.method === 'PUT')
+      .map(([, options]) => JSON.parse(String(options?.body)));
+    expect(writes).toEqual([
+      { profile: 'READ_ONLY', expected_profile: 'STANDARD', expected_grant: 'STANDARD' },
+      { profile: 'STANDARD', expected_profile: 'READ_ONLY', expected_grant: 'READ_ONLY' },
+      { profile: 'FULL_CONTROL', expected_profile: 'STANDARD', expected_grant: 'STANDARD' },
+    ]);
+    fixture.destroy();
+  });
+
   it('shows the authorized workspace and opens the account menu', async () => {
     stubApi(loggedInApi);
     const fixture = await mountWorkspace();
