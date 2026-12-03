@@ -512,6 +512,33 @@ def test_one_step_self_permission_is_atomic_and_reversible(panel):
     assert lowered.status_code == 200, lowered.text
     assert db.get_device(did)["permission_profile"] == "STANDARD"
     assert grants()["operator"] == "STANDARD"
+
+    # Exercise all three panel levels, not just the Full/Standard switch.
+    read_only = client.put(
+        path,
+        headers=operator(),
+        json={
+            "profile": "READ_ONLY",
+            "expected_profile": "STANDARD",
+            "expected_grant": "STANDARD",
+        },
+    )
+    assert read_only.status_code == 200, read_only.text
+    assert db.get_device(did)["permission_profile"] == "READ_ONLY"
+    assert grants()["operator"] == "READ_ONLY"
+
+    restored_standard = client.put(
+        path,
+        headers=operator(),
+        json={
+            "profile": "STANDARD",
+            "expected_profile": "READ_ONLY",
+            "expected_grant": "READ_ONLY",
+        },
+    )
+    assert restored_standard.status_code == 200, restored_standard.text
+    assert db.get_device(did)["permission_profile"] == "STANDARD"
+    assert grants()["operator"] == "STANDARD"
     assert (
         client.put(
             path,
