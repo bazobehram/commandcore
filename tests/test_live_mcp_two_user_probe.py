@@ -14,7 +14,14 @@ probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 
 
-def fake_client(*, leak: bool = False, unsafe_shell: bool = False):
+def fake_client(
+    *,
+    leak: bool = False,
+    unsafe_shell: bool = False,
+    scopes: tuple[str, ...] = ("commandcore:read",),
+    effective_permission: str = "READ_ONLY",
+    extra_grant: bool = False,
+):
     def call(token, name, args):
         is_a = token == "token-a"
         own = "device-a" if is_a else "device-b"
@@ -25,8 +32,24 @@ def fake_client(*, leak: bool = False, unsafe_shell: bool = False):
                 "data": {
                     "subject": "subject-a" if is_a else "subject-b",
                     "issuer": "https://example.test/",
-                    "oauth_scopes": ["commandcore:read"],
-                    "device_grants": [{"device_id": own}],
+                    "oauth_scopes": list(scopes),
+                    "device_grants": [
+                        {
+                            "device_id": own,
+                            "grant_ceiling": "FULL_CONTROL",
+                            "effective_permission": effective_permission,
+                        },
+                        *(
+                            [
+                                {
+                                    "device_id": foreign,
+                                    "effective_permission": "READ_ONLY",
+                                }
+                            ]
+                            if extra_grant
+                            else []
+                        ),
+                    ],
                 },
             }
         if name == "devices.list":
@@ -67,6 +90,62 @@ def test_expected_two_account_isolation():
         ("A05", True),
         ("A06", True),
     ]
+
+
+def test_full_scope_with_read_only_effective_grants_is_safe_to_probe():
+    # Public clients may legitimately hold all scopes; device authority is
+    # still bounded independently, even for an owned disposable device.
+    result = probe.run_checks(
+        fake_client(
+            scopes=("commandcore:read", "commandcore:standard", "commandcore:full")
+        ),
+        "token-a",
+        "token-b",
+        "device-a",
+        "device-b",
+    )
+    assert len(result) == 5 and all(passed for _, passed in result)
+
+
+@pytest.mark.parametrize("scope", ("commandcore:read", "commandcore:full"))
+def test_effective_standard_grant_fails_before_any_dispatched_probe(scope):
+    result = probe.run_checks(
+        fake_client(scopes=(scope,), effective_permission="STANDARD"),
+        "token-a",
+        "token-b",
+        "device-a",
+        "device-b",
+    )
+    assert result == [("A01_A02", False)]
+
+
+def test_standard_only_scope_with_read_only_device_is_safe_to_probe():
+    result = probe.run_checks(
+        fake_client(scopes=("commandcore:standard",)),
+        "token-a",
+        "token-b",
+        "device-a",
+        "device-b",
+    )
+    assert len(result) == 5 and all(passed for _, passed in result)
+
+
+def test_full_scope_with_read_only_grant_still_detects_shell_execution():
+    result = probe.run_checks(
+        fake_client(scopes=("commandcore:full",), unsafe_shell=True),
+        "token-a",
+        "token-b",
+        "device-a",
+        "device-b",
+    )
+    assert ("A06", False) in result
+
+
+def test_extra_disposable_device_grant_is_rejected_before_dispatch():
+    result = probe.run_checks(
+        fake_client(extra_grant=True), "token-a", "token-b", "device-a", "device-b"
+    )
+    assert result == [("A01_A02", False)]
 
 
 def test_cross_user_device_visibility_is_a_failure():

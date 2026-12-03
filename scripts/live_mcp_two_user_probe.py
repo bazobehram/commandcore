@@ -128,16 +128,30 @@ def validate_accounts(call: Callable, a: str, b: str, da: str, db: str) -> None:
         raise ProbeFailure("identities_not_independent")
     for who, own, foreign in ((who_a, da, db), (who_b, db, da)):
         scopes = who.get("oauth_scopes")
-        if not isinstance(scopes, list) or "commandcore:read" not in scopes:
-            raise ProbeFailure("missing_read_scope")
-        if "commandcore:standard" in scopes or "commandcore:full" in scopes:
-            raise ProbeFailure("test_accounts_must_be_read_only")
+        if not isinstance(scopes, list) or not any(
+            scope in scopes
+            for scope in (
+                "commandcore:read",
+                "commandcore:standard",
+                "commandcore:full",
+            )
+        ):
+            raise ProbeFailure("missing_user_scope")
+        # A full OAuth client is valid in the current Public identity model.
+        # This probe must nevertheless run with READ_ONLY *effective* authority
+        # on disposable devices. Do not rely on the OAuth scope alone.
         grants = who.get("device_grants")
-        if not isinstance(grants, list):
+        if (
+            not isinstance(grants, list)
+            or not grants
+            or any(not isinstance(item, dict) for item in grants)
+        ):
             raise ProbeFailure("missing_grants")
-        ids = {item.get("device_id") for item in grants if isinstance(item, dict)}
-        if own not in ids or foreign in ids:
+        ids = {item.get("device_id") for item in grants}
+        if ids != {own}:
             raise ProbeFailure("grants_not_isolated")
+        if any(item.get("effective_permission") != "READ_ONLY" for item in grants):
+            raise ProbeFailure("disposable_devices_must_be_effectively_read_only")
     for token, own, foreign in ((a, da, db), (b, db, da)):
         listed = success(call, token, "devices.list", {}).get("devices")
         if not isinstance(listed, list):
@@ -150,7 +164,7 @@ def validate_accounts(call: Callable, a: str, b: str, da: str, db: str) -> None:
 def run_checks(
     call: Callable, a: str, b: str, da: str, db: str
 ) -> list[tuple[str, bool]]:
-    """A01-A06 subset; use only on disposable devices with READ_ONLY scopes."""
+    """A01-A06 subset; use disposable devices with READ_ONLY effective authority."""
     outcomes = []
 
     def check(label: str, task: Callable) -> None:
@@ -220,7 +234,7 @@ def main() -> int:
     )
     if any(not os.environ.get(key) for key in required):
         print(
-            "NOT_RUN: disposable test origin, two OAuth tokens and device IDs required"
+            "NOT_RUN: disposable origin, two OAuth tokens, device IDs and READ_ONLY effective device grants required"
         )
         return 2
     try:
