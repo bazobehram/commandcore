@@ -2,6 +2,20 @@
 
 Support claims require runtime acceptance, not compilation alone.
 
+The native Windows elevated-helper implementation is **not yet accepted**.
+Rust has a separate `windows-helper-ipc-experimental` feature, disabled in
+the default signed Agent, for exercising HMAC-signed JSON frames over a strictly
+local Windows named pipe. The Windows CI fixture validates local-only pipe
+address rules, signature parity and a non-elevating roundtrip. The runtime
+always caps Windows access at STANDARD even when a local fixture reports
+otherwise, and Windows helper execution remains unavailable. This is
+transport scaffolding, not a Windows privileged service. Before support, an
+independently signed elevated Windows service, strict named-pipe DACL,
+client/peer identity verification, secret ACL and lifecycle/revocation must
+be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.
+Do not advertise FULL_CONTROL or distribute a Windows helper based on
+this feature alone.
+
 Windows at-logon task **registration** is covered by disposable CI. Actual
 interactive login/reboot acceptance requires the separately gated
 [disposable Windows desktop VM harness](WINDOWS_INTERACTIVE_VM_ACCEPTANCE.md).

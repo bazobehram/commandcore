@@ -2,19 +2,19 @@ use crate::{
     output::OutputSink,
     policy::{load_local_policy, PermissionProfile},
 };
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, feature = "windows-helper-ipc-experimental")))]
 use anyhow::Context;
 use anyhow::{anyhow, Result};
-#[cfg(any(unix, test))]
+#[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
 use hmac::{Hmac, Mac};
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, feature = "windows-helper-ipc-experimental")))]
 use rand::{distributions::Alphanumeric, Rng};
-#[cfg(any(unix, test))]
+#[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
 use serde_json::Map;
 use serde_json::{json, Value};
-#[cfg(any(unix, test))]
+#[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
 use sha2::Sha256;
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, feature = "windows-helper-ipc-experimental")))]
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs, path::PathBuf};
 
@@ -29,15 +29,27 @@ impl Default for HelperClient {
         Self {
             socket_path: env::var("COMMANDCORE_HELPER_SOCKET")
                 .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from("/run/commandcore/helper.sock")),
+                .unwrap_or_else(|_| {
+                    if cfg!(windows) {
+                        PathBuf::from(r"\\.\pipe\CommandCorePrivilegedHelperV1")
+                    } else {
+                        PathBuf::from("/run/commandcore/helper.sock")
+                    }
+                }),
             secret_path: env::var("COMMANDCORE_HELPER_SECRET")
                 .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from("/etc/commandcore/helper.key")),
+                .unwrap_or_else(|_| {
+                    if cfg!(windows) {
+                        PathBuf::from(r"C:\ProgramData\CommandCore\helper.key")
+                    } else {
+                        PathBuf::from("/etc/commandcore/helper.key")
+                    }
+                }),
         }
     }
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
 fn canonicalize(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
@@ -54,7 +66,7 @@ fn canonicalize(value: &Value) -> Value {
     }
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
 fn canonical_bytes(payload: &Value) -> Result<Vec<u8>> {
     let mut body = payload.clone();
     if let Some(obj) = body.as_object_mut() {
@@ -67,12 +79,12 @@ fn canonical_bytes(payload: &Value) -> Result<Vec<u8>> {
 // Use the same ASCII byte set at BOTH ends; keys generated from random bytes
 // can begin with whitespace, and trimming only the tail causes a rare HMAC
 // disagreement even when the unprivileged IPC socket is accessible.
-#[cfg(any(unix, test))]
+#[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
 fn python_bytes_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
 fn normalized_helper_secret(raw: &[u8]) -> &[u8] {
     let start = raw
         .iter()
@@ -85,8 +97,35 @@ fn normalized_helper_secret(raw: &[u8]) -> &[u8] {
     &raw[start..end]
 }
 
+#[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+fn validate_windows_pipe(path: &std::path::Path) -> Result<()> {
+    const PREFIX: &str = r"\\.\pipe\";
+    const RELEASE_PIPE: &str = r"\\.\pipe\CommandCorePrivilegedHelperV1";
+    let name = path
+        .to_str()
+        .and_then(|s| s.strip_prefix(PREFIX))
+        .context("local Windows named pipe path required")?;
+    // Deny remote paths, nested pipe names, traversal and separator tricks.
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return Err(anyhow!("invalid Windows helper pipe name"));
+    }
+    // Keep alternative ephemeral pipe names in the isolated Rust test binary.
+    // A future release must pin this name and independently verify the service.
+    #[cfg(not(test))]
+    if path != std::path::Path::new(RELEASE_PIPE) {
+        return Err(anyhow!("unrecognized Windows helper pipe endpoint"));
+    }
+    #[cfg(test)]
+    let _ = RELEASE_PIPE;
+    Ok(())
+}
+
 impl HelperClient {
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, feature = "windows-helper-ipc-experimental")))]
     fn signed(&self, mut payload: Value) -> Result<Value> {
         let secret_bytes = fs::read(&self.secret_path)
             .with_context(|| format!("read helper secret {}", self.secret_path.display()))?;
@@ -184,7 +223,67 @@ impl HelperClient {
         }
     }
 
-    #[cfg(not(unix))]
+    // Experimental transport only. The released Windows Agent remains fail-closed
+    // because the feature is disabled in the default signed build. A hardened,
+    // elevated Windows helper service, named-pipe DACL, secret ACL and owner-job
+    // authentication must be separately implemented and accepted before enablement.
+    #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+    async fn request(&self, payload: Value, output: Option<&OutputSink>) -> Result<Value> {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::windows::named_pipe::ClientOptions,
+            time::{timeout, Duration},
+        };
+        validate_windows_pipe(&self.socket_path)?;
+        let stream = ClientOptions::new()
+            .open(&self.socket_path)
+            .context("connect to local Windows helper pipe")?;
+        let signed = self.signed(payload)?;
+        let (read_half, mut write_half) = tokio::io::split(stream);
+        let mut encoded = serde_json::to_vec(&signed)?;
+        encoded.push(b'\n');
+        write_half.write_all(&encoded).await?;
+        write_half.flush().await?;
+        let mut reader = BufReader::new(read_half);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let count = timeout(Duration::from_secs(3605), reader.read_line(&mut line)).await??;
+            if count == 0 {
+                return Err(anyhow!("Windows helper pipe closed without a final result"));
+            }
+            if line.len() > 32 * 1024 * 1024 {
+                return Err(anyhow!("Windows helper response exceeded max frame"));
+            }
+            let msg: Value = serde_json::from_str(&line)?;
+            match msg.get("type").and_then(Value::as_str).unwrap_or("") {
+                "output" => {
+                    if let Some(sink) = output {
+                        sink.send(
+                            msg.get("stream")
+                                .and_then(Value::as_str)
+                                .unwrap_or("stdout"),
+                            msg.get("data").and_then(Value::as_str).unwrap_or(""),
+                        )
+                        .await;
+                    }
+                }
+                "result" => {
+                    return Ok(msg.get("outcome").cloned().unwrap_or_else(
+                        || json!({"status":"error","error":"invalid_helper_result"}),
+                    ))
+                }
+                "probe" => return Ok(msg),
+                "error" => {
+                    return Ok(json!({"status":"error","error":
+                        msg.get("error").and_then(Value::as_str).unwrap_or("helper_error")}))
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[cfg(not(any(unix, all(windows, feature = "windows-helper-ipc-experimental"))))]
     async fn request(&self, _payload: Value, _output: Option<&OutputSink>) -> Result<Value> {
         Err(anyhow!(
             "privileged helper IPC is not implemented on this platform"
@@ -216,17 +315,27 @@ impl HelperClient {
         output: &OutputSink,
         owner_job: Option<Value>,
     ) -> Result<Value> {
-        let mut payload = json!({
-            "action":"execute",
-            "execution_id":execution_id,
-            "permission_profile":"FULL_CONTROL",
-            "tool":tool,
-            "arguments":arguments,
-        });
-        if let Some(envelope) = owner_job {
-            payload["owner_job"] = envelope;
+        #[cfg(windows)]
+        {
+            let _ = (execution_id, tool, arguments, output, owner_job);
+            return Err(anyhow!(
+                "Windows privileged helper operations require an accepted elevated service"
+            ));
         }
-        self.request(payload, Some(output)).await
+        #[cfg(not(windows))]
+        {
+            let mut payload = json!({
+                "action":"execute",
+                "execution_id":execution_id,
+                "permission_profile":"FULL_CONTROL",
+                "tool":tool,
+                "arguments":arguments,
+            });
+            if let Some(envelope) = owner_job {
+                payload["owner_job"] = envelope;
+            }
+            self.request(payload, Some(output)).await
+        }
     }
 
     pub async fn cancel(&self, execution_id: &str) -> Result<Value> {
@@ -243,7 +352,10 @@ pub async fn runtime_capabilities(version: &str) -> Value {
     } else {
         json!({"available":false})
     };
-    let helper_ok = policy.configured_max == PermissionProfile::FullControl
+    // No independently accepted Windows elevated helper service exists yet.
+    // A local test pipe cannot promote the network Agent's permission ceiling.
+    let helper_ok = !cfg!(windows)
+        && policy.configured_max == PermissionProfile::FullControl
         && probe
             .get("available")
             .and_then(Value::as_bool)
@@ -342,5 +454,81 @@ mod tests {
             hex::encode(mac.finalize().into_bytes()),
             v["hmac_sha256_hex"].as_str().unwrap()
         );
+    }
+
+    #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+    #[test]
+    fn windows_named_pipe_endpoint_rejects_remote_and_nested_names() {
+        for path in [
+            r"\\remote\pipe\CommandCorePrivilegedHelperV1",
+            r"\\.\pipe\..\CommandCorePrivilegedHelperV1",
+            r"\\.\pipe\CommandCore\subpipe",
+            r"\\.\pipe\",
+            r"\\.\pipe\CommandCore/path",
+            r"\\.\pipe\CommandCore?name",
+            r"C:\Windows\Temp\helper.sock",
+        ] {
+            assert!(validate_windows_pipe(std::path::Path::new(path)).is_err());
+        }
+        assert!(validate_windows_pipe(std::path::Path::new(
+            r"\\.\pipe\CommandCorePrivilegedHelperV1"
+        ))
+        .is_ok());
+    }
+
+    #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+    #[tokio::test]
+    async fn windows_named_pipe_ipc_roundtrip_is_hmac_signed_but_cannot_elevate() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::windows::named_pipe::ServerOptions,
+            time::{timeout, Duration},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let secret = root.path().join("test-only-helper.key");
+        let key = b"0123456789abcdef0123456789abcdef";
+        fs::write(&secret, key).unwrap();
+        let pipe = format!(
+            r"\\.\pipe\CommandCoreTest_{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        validate_windows_pipe(std::path::Path::new(&pipe)).unwrap();
+        let server = ServerOptions::new().create(&pipe).unwrap();
+        let job = tokio::spawn(async move {
+            server.connect().await.unwrap();
+            let (rx, mut tx) = tokio::io::split(server);
+            let mut reader = BufReader::new(rx);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let signed: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(signed["action"], "probe");
+            assert!(signed["request_id"].as_str().unwrap().len() >= 32);
+            assert!(signed["nonce"].as_str().unwrap().len() >= 32);
+            assert!(signed["timestamp"].as_u64().is_some());
+            let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
+            mac.update(&canonical_bytes(&signed).unwrap());
+            assert_eq!(
+                signed["mac"].as_str().unwrap(),
+                hex::encode(mac.finalize().into_bytes())
+            );
+            tx.write_all(b"{\"type\":\"probe\",\"available\":false,\"fixture\":\"signed_windows_named_pipe\"}\n")
+                .await
+                .unwrap();
+            tx.flush().await.unwrap();
+        });
+        let client = HelperClient {
+            socket_path: std::path::PathBuf::from(pipe),
+            secret_path: secret,
+        };
+        let reply = timeout(
+            Duration::from_secs(10),
+            client.request(json!({"action":"probe"}), None),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(reply["fixture"], "signed_windows_named_pipe");
+        assert_eq!(reply["available"], false);
+        job.await.unwrap();
     }
 }
