@@ -210,7 +210,7 @@ class EnrollmentService:
         reviewed_id: bool = False,
         initial_permission: str = "STANDARD",
     ) -> dict[str, Any]:
-        if initial_permission not in {"STANDARD", "FULL_CONTROL"}:
+        if initial_permission not in {"READ_ONLY", "STANDARD", "FULL_CONTROL"}:
             raise ValueError("invalid_initial_permission")
         if initial_permission == "FULL_CONTROL" and (not approve or not grant_to_me):
             raise ValueError("full_control_requires_approved_self_grant")
@@ -286,6 +286,13 @@ class EnrollmentService:
                     device_token
                 )
                 ceiling = meta["local_ceiling"]
+                # Initial device policy is independent of the Agent local ceiling.
+                # A later authorized panel switch may raise it within that ceiling.
+                initial_profile = (
+                    "READ_ONLY"
+                    if row["desired_initial_profile"] == "READ_ONLY"
+                    else ceiling
+                )
                 caps = dict(meta["capabilities"])
                 caps.update(
                     local_max_permission_profile=ceiling,
@@ -306,7 +313,7 @@ class EnrollmentService:
                         credential_hash,
                         self.registry_owner,
                         json.dumps(caps),
-                        ceiling,
+                        initial_profile,
                         created,
                         created,
                     ),
@@ -321,7 +328,7 @@ class EnrollmentService:
                         (
                             device_id,
                             row["grant_subject"],
-                            ceiling,
+                            initial_profile,
                             created,
                             row["reviewer"],
                         ),
@@ -331,7 +338,7 @@ class EnrollmentService:
                         "enrollment.device.grant",
                         row["id"],
                         device_id,
-                        {"subject": row["grant_subject"], "profile": ceiling},
+                        {"subject": row["grant_subject"], "profile": initial_profile},
                     )
                 self.db.conn.execute(
                     "UPDATE pending_enrollments SET status='consumed',device_id=?,view_hash=NULL,poll_hash=NULL WHERE id=?",

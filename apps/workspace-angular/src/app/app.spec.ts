@@ -124,6 +124,36 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+  it('offers all three initial device permissions and submits Read Only without changing the local ceiling', async () => {
+    const enrollment = { id: 'fixture-enrollment', metadata: { display_name: 'Fixture', local_ceiling: 'STANDARD' } };
+    const { fetchMock } = stubApi({
+      ...loggedInApi,
+      'GET /api/enrollment/pending': { body: { enrollments: [enrollment] } },
+      'POST /api/enrollment/pending/fixture-enrollment/decision': { body: { status: 'approved' } },
+    });
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    component.openPending();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const select: HTMLSelectElement = fixture.nativeElement.querySelector('.pending-item select');
+    expect(select).not.toBeNull();
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['READ_ONLY', 'STANDARD', 'FULL_CONTROL']);
+    expect(select.value).toBe('FULL_CONTROL');
+    select.value = 'READ_ONLY';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    component.typedCode = 'ABCD-EFGH';
+    await component.decide(enrollment, true);
+    const call = fetchMock.mock.calls.find(([url]) => url === '/api/enrollment/pending/fixture-enrollment/decision');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      code: 'ABCD-EFGH', approve: true, grant_to_me: true, initial_permission: 'READ_ONLY',
+    });
+    expect(enrollment.metadata.local_ceiling).toBe('STANDARD');
+    fixture.destroy();
+  });
+
   it('changes managed device permissions across Read Only, Standard and Full Control in one panel flow', async () => {
     const routes: Record<string, Reply> = { ...loggedInApi };
     let profile = 'STANDARD';
