@@ -226,19 +226,26 @@ impl HelperClient {
     // Experimental probe-only transport. Never accepts a response claiming elevation.
     #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
     async fn request(&self, payload: Value, _output: Option<&OutputSink>) -> Result<Value> {
+        if payload.get("action").and_then(Value::as_str) != Some("probe") {
+            return Err(anyhow!("Windows helper supports experimental probes only"));
+        }
+        self.experimental_probe_checked().await
+    }
+
+    /// Diagnostic probe only; preserves the failure instead of silently
+    /// converting it into the unavailable capability response.
+    #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+    pub async fn experimental_probe_checked(&self) -> Result<Value> {
         use crate::{
             windows_helper_auth::verify_probe_reply,
             windows_helper_server::{read_frame, IO_TIMEOUT},
         };
         use tokio::{io::AsyncWriteExt, time::timeout};
-        if payload.get("action").and_then(Value::as_str) != Some("probe") {
-            return Err(anyhow!("Windows helper supports experimental probes only"));
-        }
-        validate_windows_pipe(&self.socket_path)?;
+        validate_windows_pipe(&self.socket_path).context("probe_endpoint")?;
         let mut stream = crate::windows_helper_pipe::connect_probe_pipe(&self.socket_path)
-            .context("connect to local Windows helper pipe")?;
-        let secret = fs::read(&self.secret_path)?;
-        let signed = self.signed(payload)?;
+            .context("probe_connect")?;
+        let secret = fs::read(&self.secret_path).context("probe_key")?;
+        let signed = self.signed(json!({"action":"probe"})).context("probe_sign")?;
         let mut encoded = serde_json::to_vec(&signed)?;
         encoded.push(b'\n');
         let frame = timeout(IO_TIMEOUT, async {
@@ -246,8 +253,12 @@ impl HelperClient {
             stream.flush().await?;
             read_frame(&mut stream).await
         })
-        .await??;
-        verify_probe_reply(&frame, &signed, &secret).map_err(|e| anyhow!(e))
+        .await
+        .context("probe_timeout")?
+        .context("probe_io")?;
+        verify_probe_reply(&frame, &signed, &secret)
+            .map_err(|e| anyhow!(e))
+            .context("probe_reply")
     }
 
     #[cfg(not(any(unix, all(windows, feature = "windows-helper-ipc-experimental"))))]

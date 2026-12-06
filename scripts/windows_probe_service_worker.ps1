@@ -34,7 +34,10 @@ try {
     try {
         if (-not $process.WaitForExit(10000)) { $process.Kill(); $process.WaitForExit(); exit 13 }
         $expected = if ($Mode -eq 'owner-stopped') { 1 } else { 0 }
-        if ($process.ExitCode -ne $expected) { exit 14 }
+        if ($process.ExitCode -ne $expected) {
+            if ($process.ExitCode -ge 20 -and $process.ExitCode -le 31) { exit $process.ExitCode }
+            exit 14
+        }
     } finally { $process.Dispose() }
     exit 0
 } catch {

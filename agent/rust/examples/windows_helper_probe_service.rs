@@ -137,6 +137,56 @@ mod fixture {
         })
     }
 
+    // Emit bounded, non-secret diagnostic codes for the credential worker.
+    pub fn probe_exit() -> Option<i32> {
+        if !std::env::args_os().nth(1).is_some_and(|arg| arg == "--probe") {
+            return None;
+        }
+        if std::env::args_os().count() != 2 {
+            return Some(20);
+        }
+        let Ok(root) = fixture_root() else {
+            return Some(20);
+        };
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return Some(21);
+        };
+        let client = HelperClient {
+            socket_path: PIPE.into(),
+            secret_path: root.join("helper.key"),
+        };
+        Some(match runtime.block_on(client.experimental_probe_checked()) {
+            Ok(reply)
+                if reply["available"] == false
+                    && reply["max_permission_profile"] == "STANDARD"
+                    && reply["helper_version"] == env!("CARGO_PKG_VERSION") =>
+            {
+                0
+            }
+            Ok(_) => 28,
+            Err(error) => match error.to_string().as_str() {
+                "probe_endpoint" => 22,
+                "probe_connect" => match error.downcast_ref::<io::Error>()
+                    .and_then(io::Error::raw_os_error)
+                {
+                    Some(2) => 1, // No server after an observed SCM stop.
+                    Some(5) => 29,
+                    Some(231) => 30,
+                    _ => 23,
+                },
+                "probe_key" => 24,
+                "probe_sign" => 25,
+                "probe_timeout" => 26,
+                "probe_io" => 27,
+                "probe_reply" => 28,
+                _ => 31,
+            },
+        })
+    }
+
     pub fn run() -> io::Result<()> {
         let root = fixture_root()?;
         let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -152,23 +202,6 @@ mod fixture {
                     _ => Err(denied()),
                 }
             });
-        }
-        if args.len() == 1 && args[0] == "--probe" {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?;
-            let client = HelperClient {
-                socket_path: PIPE.into(),
-                secret_path: root.join("helper.key"),
-            };
-            let reply = runtime.block_on(client.probe());
-            if reply["available"] != false
-                || reply["max_permission_profile"] != "STANDARD"
-                || reply["helper_version"] != env!("CARGO_PKG_VERSION")
-            {
-                return Err(denied());
-            }
-            return Ok(());
         }
         if !args.is_empty() || !current_process_is_local_system()? {
             return Err(denied());
@@ -198,6 +231,10 @@ mod fixture {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if let Some(code) = fixture::probe_exit() {
+        std::process::exit(code);
+    }
     #[cfg(windows)]
     if fixture::run().is_ok() {
         return;
