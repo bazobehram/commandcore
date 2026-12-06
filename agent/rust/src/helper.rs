@@ -67,7 +67,7 @@ fn canonicalize(value: &Value) -> Value {
 }
 
 #[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
-fn canonical_bytes(payload: &Value) -> Result<Vec<u8>> {
+pub(crate) fn canonical_bytes(payload: &Value) -> Result<Vec<u8>> {
     let mut body = payload.clone();
     if let Some(obj) = body.as_object_mut() {
         obj.remove("mac");
@@ -85,7 +85,7 @@ fn python_bytes_space(byte: u8) -> bool {
 }
 
 #[cfg(any(unix, test, all(windows, feature = "windows-helper-ipc-experimental")))]
-fn normalized_helper_secret(raw: &[u8]) -> &[u8] {
+pub(crate) fn normalized_helper_secret(raw: &[u8]) -> &[u8] {
     let start = raw
         .iter()
         .position(|byte| !python_bytes_space(*byte))
@@ -493,7 +493,11 @@ mod tests {
             uuid::Uuid::new_v4().simple()
         );
         validate_windows_pipe(std::path::Path::new(&pipe)).unwrap();
-        let server = ServerOptions::new().create(&pipe).unwrap();
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .reject_remote_clients(true)
+            .create(&pipe)
+            .unwrap();
         let job = tokio::spawn(async move {
             server.connect().await.unwrap();
             let (rx, mut tx) = tokio::io::split(server);
@@ -502,6 +506,16 @@ mod tests {
             reader.read_line(&mut line).await.unwrap();
             let signed: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(signed["action"], "probe");
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let mut gate = crate::windows_helper_auth::WindowsProbeGate::default();
+            assert_eq!(gate.authenticate_probe(line.as_bytes(), key, now), Ok(()));
+            assert_eq!(
+                gate.authenticate_probe(line.as_bytes(), key, now),
+                Err("replayed_nonce")
+            );
             assert!(signed["request_id"].as_str().unwrap().len() >= 32);
             assert!(signed["nonce"].as_str().unwrap().len() >= 32);
             assert!(signed["timestamp"].as_u64().is_some());

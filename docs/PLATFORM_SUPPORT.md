@@ -9,7 +9,11 @@ local Windows named pipe. The Windows CI fixture validates local-only pipe
 address rules, signature parity and a non-elevating roundtrip. The runtime
 always caps Windows access at STANDARD even when a local fixture reports
 otherwise, and Windows helper execution remains unavailable. This is
-transport scaffolding, not a Windows privileged service. Before support, an
+transport scaffolding, not a Windows privileged service. The experimental
+probe gate checks strict signed request shape, freshness, bounded nonce replay
+state and HMAC verification, rejects execution/cancellation, and is exercised
+by the local-only first-instance pipe fixture. It does not establish an OS peer
+identity, protected DACL, service installation or elevated execution. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.
