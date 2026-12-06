@@ -130,7 +130,8 @@ try {
     # The service stays running. Admission rechecks protected files per probe.
     foreach ($disabled in @('{"schema_version":1,"remote_probes_enabled":false}', '{}', '{"schema_version":1,"remote_probes_enabled":"true"}')) {
         [IO.File]::WriteAllText($policy,$disabled,[Text.Encoding]::ASCII)
-        Invoke-Worker $owner 'owner-stopped'
+        Wait-State 'Running'
+        Invoke-Worker $owner 'owner-policy-denied'
     }
     [IO.File]::WriteAllText($policy,$enabled,[Text.Encoding]::ASCII)
     Invoke-Worker $owner 'owner-running'
@@ -138,7 +139,8 @@ try {
     try {
         # The worker's file-write checks target owner.sid/key/exe; this test
         # changes only the policy DACL, and the worker never writes the policy.
-        Invoke-Worker $owner 'owner-stopped'
+        Wait-State 'Running'
+        Invoke-Worker $owner 'owner-policy-denied'
     } finally {
         & $icacls $policy '/remove:g' ('*' + $owner.Sid) | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Policy ACL restore failed' }

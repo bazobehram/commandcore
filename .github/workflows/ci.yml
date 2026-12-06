@@ -317,10 +317,26 @@ jobs:
       - run: pip install -r requirements-dev.txt -e . -e ./agent
       - name: Disposable DPAPI helper signing and verification
         run: python -m pytest tests/test_sign_helper_release_windows.py -q
+      - name: Prepare isolated pinned Windows Rust toolchain
+        shell: pwsh
+        run: |
+          $env:RUSTUP_HOME = Join-Path $env:RUNNER_TEMP ('cc-rustup-' + [Guid]::NewGuid().ToString('N'))
+          "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
+          $match = [regex]::Match((Get-Content rust-toolchain.toml -Raw), '(?m)^channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$')
+          if (-not $match.Success) { throw 'Expected an exact Rust toolchain version' }
+          $toolchain = $match.Groups[1].Value + '-x86_64-pc-windows-msvc'
+          rustup toolchain install $toolchain --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+          $env:RUSTUP_TOOLCHAIN = $toolchain
+          rustc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo fmt --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native Windows strict build gates
         run: |
-          rustup component add rustfmt clippy
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo fmt --manifest-path agent/rust/Cargo.toml --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --locked --manifest-path agent/rust/Cargo.toml --all-targets --all-features -- -D warnings

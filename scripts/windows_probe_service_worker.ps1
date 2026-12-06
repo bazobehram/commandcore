@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$FixtureRoot,
     [Parameter(Mandatory=$true)][string]$ExpectedSid,
-    [Parameter(Mandatory=$true)][ValidateSet('owner-running','owner-stopped','foreign-no-key','foreign-pipe-denied')][string]$Mode
+    [Parameter(Mandatory=$true)][ValidateSet('owner-running','owner-stopped','owner-policy-denied','foreign-no-key','foreign-pipe-denied')][string]$Mode
 )
 $ErrorActionPreference = 'Stop'
 function Assert-AccessDenied([scriptblock]$operation) {
@@ -33,8 +33,11 @@ try {
     $process = Start-Process -FilePath $exe -ArgumentList $arg -PassThru -NoNewWindow
     try {
         if (-not $process.WaitForExit(10000)) { $process.Kill(); $process.WaitForExit(); exit 13 }
-        $expected = if ($Mode -eq 'owner-stopped') { 1 } else { 0 }
-        if ($process.ExitCode -ne $expected) { exit 14 }
+        $expected = if ($Mode -eq 'owner-stopped') { 1 } elseif ($Mode -eq 'owner-policy-denied') { 27 } else { 0 }
+        if ($process.ExitCode -ne $expected) {
+            if ($process.ExitCode -ge 20 -and $process.ExitCode -le 31) { exit $process.ExitCode }
+            exit 14
+        }
     } finally { $process.Dispose() }
     exit 0
 } catch {
