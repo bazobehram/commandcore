@@ -90,6 +90,9 @@ Review changes in this order:
    `tool_scope_policy.py`; published annotations are not authorization.
 2. `_resolve_device` resolves a principal-scoped selection or explicit device
    ID; explicit IDs take priority. Foreign or stale selections must fail.
+   Name/hostname resolution ignores revoked records when a non-revoked match
+   exists; multiple non-revoked matches still fail as ambiguous. A revoked
+   exact ID always fails, even if another device has the same name.
 3. `_effective_device_profile` intersects server permission, account grant,
    local Agent ceiling and OAuth ceiling. `auth.whoami` reports this result,
    while execution enforces it using `allowed(profile, tool)`.

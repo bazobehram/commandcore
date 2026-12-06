@@ -96,3 +96,61 @@ def test_enrollment_token_is_cli_safe(tmp_path):
     token = db.create_enrollment_token("owner", 60)["token"]
     assert token.startswith("ccenr_")
     assert not token.startswith("-")
+
+
+@pytest.mark.parametrize(
+    "resolver_name", ["resolve_device", "resolve_accessible_device"]
+)
+def test_revoked_name_does_not_shadow_reenrolled_device(tmp_path, resolver_name):
+    db = Database(str(tmp_path / "db.sqlite3"))
+    resolve = getattr(db, resolver_name)
+    retired = _device(db)["device_id"]
+    assert db.revoke_device("owner-a", retired)
+    with pytest.raises(PermissionError, match="device_revoked"):
+        resolve("owner-a", "test")
+
+    current = _device(db)["device_id"]
+    foreign = _device(db, owner="owner-b")["device_id"]
+    assert resolve("owner-a", "test")["id"] == current
+    assert resolve("owner-a", current)["id"] == current
+    with pytest.raises(PermissionError, match="device_revoked"):
+        resolve("owner-a", retired)
+    with pytest.raises(KeyError, match="device_not_found"):
+        resolve("owner-a", foreign)
+    with pytest.raises(KeyError, match="device_not_found"):
+        resolve("owner-a", "missing")
+
+    duplicate = _device(db)["device_id"]
+    with pytest.raises(ValueError, match="ambiguous_device_name"):
+        resolve("owner-a", "test")
+    assert resolve("owner-a", duplicate)["id"] == duplicate
+    assert db.revoke_device("owner-a", current)
+    assert db.revoke_device("owner-a", duplicate)
+    with pytest.raises(PermissionError, match="device_revoked"):
+        resolve("owner-a", "test")
+
+
+def test_granted_name_resolution_ignores_retired_but_preserves_grant_ceiling(tmp_path):
+    db = Database(str(tmp_path / "db.sqlite3"))
+    retired = _device(db)["device_id"]
+    assert db.upsert_device_grant("owner-a", retired, "reader", "READ_ONLY", "owner-a")
+    assert db.revoke_device("owner-a", retired)
+    current = _device(db)["device_id"]
+    assert db.upsert_device_grant("owner-a", current, "reader", "READ_ONLY", "owner-a")
+    ungranted = _device(db)["device_id"]
+
+    selected = db.resolve_accessible_device("reader", "test")
+    assert selected["id"] == current
+    assert selected["access_max_permission_profile"] == "READ_ONLY"
+    with pytest.raises(PermissionError, match="device_revoked"):
+        db.resolve_accessible_device("reader", retired)
+    with pytest.raises(KeyError, match="device_not_found"):
+        db.resolve_accessible_device("reader", ungranted)
+    with pytest.raises(KeyError, match="device_not_found"):
+        db.resolve_device("reader", current)
+
+    assert db.upsert_device_grant(
+        "owner-a", ungranted, "reader", "READ_ONLY", "owner-a"
+    )
+    with pytest.raises(ValueError, match="ambiguous_device_name"):
+        db.resolve_accessible_device("reader", "test")
