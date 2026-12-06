@@ -280,10 +280,15 @@
        </div>
        @if(installPlatform()==='linux'){
          <p class="platform-intro">Install the signed CommandCore Agent on your Linux device as a regular user. Enrollment requires your explicit approval.</p>
-         <div class="setup-step"><span class="step-index">01</span><div><strong>Install the Agent</strong><p>Run this on the new Linux machine in its terminal as your regular user.</p>
-           @if(installChecked()&&(helperAvailable()||standardAvailable())){
-             <div class="command-copy"><code>{{cmd(helperAvailable()?'full':'standard')}}</code><button type="button" (click)="copy(cmd(helperAvailable()?'full':'standard'))">Copy</button></div>
-             <p class="installer-note">{{helperAvailable()?'This installer prepares Full Control locally. Choose the device permission in the panel after enrollment.':'Connect with the signed Agent. Full Control preparation is not yet published; this installation supports Standard permissions only.'}}</p>
+         <label class="check-label"><input type="checkbox" [checked]="migratePrivate()" (change)="migratePrivate.set($any($event.target).checked)"/> This Linux account already runs a Private CommandCore Agent</label>
+         <div class="setup-step"><span class="step-index">01</span><div><strong>Install the Agent</strong><p>{{migratePrivate()?'Run this as the same normal Linux user. Your existing Private Agent, identity and service stay intact.':'Run this on the new Linux machine in its terminal as your regular user.'}}</p>
+           @if(installChecked()&&(migratePrivate()?standardAvailable():(helperAvailable()||standardAvailable()))){
+             <div class="command-copy"><code>{{migratePrivate()?cmd('migrate'):cmd(helperAvailable()?'full':'standard')}}</code><button type="button" (click)="copy(migratePrivate()?cmd('migrate'):cmd(helperAvailable()?'full':'standard'))">Copy</button></div>
+             @if(migratePrivate()){
+               <p class="installer-note">Safe migration stage: this creates a separate Public Agent, local identity and user service without stopping or overwriting Private. It begins with Standard permission. Full Control on an already-installed Private machine requires a separate reviewed, signed local helper upgrade. Do not remove Private until the new connection is tested.</p>
+             } @else {
+               <p class="installer-note">{{helperAvailable()?'This installer prepares Full Control locally. Choose the device permission in the panel after enrollment.':'Connect with the signed Agent. Full Control preparation is not yet published; this installation supports Standard permissions only.'}}</p>
+             }
            } @else {
              <p class="installer-note" role="status">{{!installChecked()?'Checking signed installer…':'Signed installation is not available yet.'}}</p>
            }
