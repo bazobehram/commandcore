@@ -1,0 +1,96 @@
+//! Non-elevating Windows helper endpoint. No network listener or executor.
+//! A caller must supply locally trusted owner configuration and key bytes.
+//! Service installation, key ACL validation and execution remain separate gates.
+use crate::{
+    windows_helper_auth::{sign_probe_reply, WindowsProbeGate, MAX_FRAME},
+    windows_helper_pipe::{peer_matches, WindowsAccountSid},
+};
+use std::{
+    io,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::windows::named_pipe::NamedPipeServer,
+    time::{timeout, Duration},
+};
+use tokio_util::sync::CancellationToken;
+use windows_sys::Win32::Foundation::ERROR_PIPE_NOT_CONNECTED;
+
+pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Bound memory before reading, rather than checking an unbounded read_line.
+pub(crate) async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
+    let mut frame = Vec::new();
+    let mut bounded = BufReader::new(reader.take(MAX_FRAME as u64 + 1));
+    bounded.read_until(b'\n', &mut frame).await?;
+    if frame.is_empty() || frame.len() > MAX_FRAME || frame.last() != Some(&b'\n') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid probe frame",
+        ));
+    }
+    Ok(frame)
+}
+
+/// Reuse a single first-instance pipe and one replay cache across connections.
+/// Cancellation closes a waiting/active connection without waiting for a peer.
+pub async fn serve_probe_pipe(
+    mut pipe: NamedPipeServer,
+    owner: WindowsAccountSid,
+    secret: &[u8],
+    stop: CancellationToken,
+) -> io::Result<()> {
+    if crate::helper::normalized_helper_secret(secret).len() < 32 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid probe key",
+        ));
+    }
+    let mut gate = WindowsProbeGate::default();
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => return Ok(()),
+            result = pipe.connect() => result?,
+        }
+        let one = async {
+            let frame = read_frame(&mut pipe).await?;
+            // Synchronous token check immediately after read; do not await
+            // while impersonating a client.
+            if !peer_matches(&pipe, &owner)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "peer denied",
+                ));
+            }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_secs();
+            gate.authenticate_probe(&frame, secret, now)
+                .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "probe denied"))?;
+            let reply = sign_probe_reply(&frame, secret).map_err(io::Error::other)?;
+            pipe.write_all(&reply).await?;
+            pipe.flush().await?;
+            // The client closes after reading its single response. Wait for
+            // that close before disconnecting, which can discard unread bytes.
+            // No additional request can execute on this connection.
+            let mut unused = [0u8; 1];
+            let _ = pipe.read(&mut unused).await;
+            Ok::<(), io::Error>(())
+        };
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => return Ok(()),
+            _ = timeout(IO_TIMEOUT, one) => {}
+        }
+        // Any malformed, unauthenticated, timed-out or extra request simply
+        // closes the connection; no secret/error detail is returned.
+        match pipe.disconnect() {
+            Ok(()) => (),
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_NOT_CONNECTED as i32) => (),
+            Err(e) => return Err(e),
+        }
+    }
+}

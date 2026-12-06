@@ -10,7 +10,7 @@ use serde_json::json;
 use sha2::Sha256;
 use std::collections::HashMap;
 
-const MAX_FRAME: usize = 4096;
+pub(crate) const MAX_FRAME: usize = 4096;
 const REPLAY_SECONDS: u64 = 60;
 const MAX_NONCES: usize = 4096;
 
@@ -103,6 +103,83 @@ impl WindowsProbeGate {
     }
 }
 
+const REPLY_DOMAIN: &[u8] = b"commandcore-windows-probe-response-v1\n";
+
+fn reply_payload(request_id: &str, nonce: &str) -> serde_json::Value {
+    json!({
+        "type": "probe",
+        "available": false,
+        "max_permission_profile": "STANDARD",
+        "helper_version": env!("CARGO_PKG_VERSION"),
+        "request_id": request_id,
+        "nonce": nonce,
+    })
+}
+
+fn reply_mac(payload: &serde_json::Value, secret: &[u8]) -> Result<Hmac<Sha256>, &'static str> {
+    let secret = normalized_helper_secret(secret);
+    if secret.len() < 32 {
+        return Err("invalid_key");
+    }
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret).map_err(|_| "invalid_key")?;
+    mac.update(REPLY_DOMAIN);
+    mac.update(&canonical_bytes(payload).map_err(|_| "invalid_reply")?);
+    Ok(mac)
+}
+
+/// Called only after the same request passed peer and replay authentication.
+pub(crate) fn sign_probe_reply(frame: &[u8], secret: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let request: ProbeRequest = serde_json::from_slice(frame).map_err(|_| "invalid_request")?;
+    let mut payload = reply_payload(&request.request_id, &request.nonce);
+    payload["mac"] = json!(hex::encode(
+        reply_mac(&payload, secret)?.finalize().into_bytes()
+    ));
+    let mut bytes = serde_json::to_vec(&payload).map_err(|_| "invalid_reply")?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProbeReply {
+    #[serde(rename = "type")]
+    kind: String,
+    available: bool,
+    max_permission_profile: String,
+    helper_version: String,
+    request_id: String,
+    nonce: String,
+    mac: String,
+}
+
+/// Response authentication is symmetric key possession, not attestation of a
+/// signed SYSTEM service. Even a valid reply must never advertise elevation.
+pub(crate) fn verify_probe_reply(
+    frame: &[u8],
+    request: &serde_json::Value,
+    secret: &[u8],
+) -> Result<serde_json::Value, &'static str> {
+    if frame.is_empty() || frame.len() > MAX_FRAME {
+        return Err("invalid_reply");
+    }
+    let reply: ProbeReply = serde_json::from_slice(frame).map_err(|_| "invalid_reply")?;
+    if reply.kind != "probe"
+        || reply.available
+        || reply.max_permission_profile != "STANDARD"
+        || reply.helper_version != env!("CARGO_PKG_VERSION")
+        || Some(reply.request_id.as_str()) != request["request_id"].as_str()
+        || Some(reply.nonce.as_str()) != request["nonce"].as_str()
+        || reply.mac.len() != 64
+    {
+        return Err("invalid_reply");
+    }
+    let payload = reply_payload(&reply.request_id, &reply.nonce);
+    let signature = hex::decode(&reply.mac).map_err(|_| "invalid_reply")?;
+    reply_mac(&payload, secret)?
+        .verify_slice(&signature)
+        .map_err(|_| "invalid_reply")?;
+    Ok(payload)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +207,35 @@ mod tests {
 
     fn nonce(n: usize) -> String {
         format!("{n:032}")
+    }
+
+    #[test]
+    fn windows_helper_probe_reply_is_bound_and_cannot_advertise_elevation() {
+        let request = signed("probe", NOW, &nonce(1));
+        let reply = sign_probe_reply(&frame(&request), KEY).unwrap();
+        let verified = verify_probe_reply(&reply, &request, KEY).unwrap();
+        assert_eq!(verified["available"], false);
+        assert_eq!(verified["max_permission_profile"], "STANDARD");
+        assert!(verify_probe_reply(&reply, &signed("probe", NOW, &nonce(2)), KEY).is_err());
+        assert!(verify_probe_reply(&reply, &request, &[7; 32]).is_err());
+        let original: Value = serde_json::from_slice(&reply).unwrap();
+        for (field, value) in [
+            ("available", json!(true)),
+            ("max_permission_profile", json!("FULL_CONTROL")),
+            ("helper_version", json!("untrusted")),
+            ("mac", json!("0".repeat(64))),
+        ] {
+            let mut altered = original.clone();
+            altered[field] = value;
+            assert!(verify_probe_reply(&frame(&altered), &request, KEY).is_err());
+        }
+        let duplicate = format!(
+            r#"{{"available":false,{}"#,
+            serde_json::to_string(&original)
+                .unwrap()
+                .trim_start_matches('{')
+        );
+        assert!(verify_probe_reply(duplicate.as_bytes(), &request, KEY).is_err());
     }
 
     #[test]

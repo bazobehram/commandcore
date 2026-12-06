@@ -223,62 +223,31 @@ impl HelperClient {
         }
     }
 
-    // Experimental transport only. The released Windows Agent remains fail-closed
-    // because the feature is disabled in the default signed build. A hardened,
-    // elevated Windows helper service, named-pipe DACL, secret ACL and owner-job
-    // authentication must be separately implemented and accepted before enablement.
+    // Experimental probe-only transport. Never accepts a response claiming elevation.
     #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
-    async fn request(&self, payload: Value, output: Option<&OutputSink>) -> Result<Value> {
-        use tokio::{
-            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-            time::{timeout, Duration},
+    async fn request(&self, payload: Value, _output: Option<&OutputSink>) -> Result<Value> {
+        use crate::{
+            windows_helper_auth::verify_probe_reply,
+            windows_helper_server::{read_frame, IO_TIMEOUT},
         };
+        use tokio::{io::AsyncWriteExt, time::timeout};
+        if payload.get("action").and_then(Value::as_str) != Some("probe") {
+            return Err(anyhow!("Windows helper supports experimental probes only"));
+        }
         validate_windows_pipe(&self.socket_path)?;
-        let stream = crate::windows_helper_pipe::connect_probe_pipe(&self.socket_path)
+        let mut stream = crate::windows_helper_pipe::connect_probe_pipe(&self.socket_path)
             .context("connect to local Windows helper pipe")?;
+        let secret = fs::read(&self.secret_path)?;
         let signed = self.signed(payload)?;
-        let (read_half, mut write_half) = tokio::io::split(stream);
         let mut encoded = serde_json::to_vec(&signed)?;
         encoded.push(b'\n');
-        write_half.write_all(&encoded).await?;
-        write_half.flush().await?;
-        let mut reader = BufReader::new(read_half);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let count = timeout(Duration::from_secs(3605), reader.read_line(&mut line)).await??;
-            if count == 0 {
-                return Err(anyhow!("Windows helper pipe closed without a final result"));
-            }
-            if line.len() > 32 * 1024 * 1024 {
-                return Err(anyhow!("Windows helper response exceeded max frame"));
-            }
-            let msg: Value = serde_json::from_str(&line)?;
-            match msg.get("type").and_then(Value::as_str).unwrap_or("") {
-                "output" => {
-                    if let Some(sink) = output {
-                        sink.send(
-                            msg.get("stream")
-                                .and_then(Value::as_str)
-                                .unwrap_or("stdout"),
-                            msg.get("data").and_then(Value::as_str).unwrap_or(""),
-                        )
-                        .await;
-                    }
-                }
-                "result" => {
-                    return Ok(msg.get("outcome").cloned().unwrap_or_else(
-                        || json!({"status":"error","error":"invalid_helper_result"}),
-                    ))
-                }
-                "probe" => return Ok(msg),
-                "error" => {
-                    return Ok(json!({"status":"error","error":
-                        msg.get("error").and_then(Value::as_str).unwrap_or("helper_error")}))
-                }
-                _ => {}
-            }
-        }
+        let frame = timeout(IO_TIMEOUT, async {
+            stream.write_all(&encoded).await?;
+            stream.flush().await?;
+            read_frame(&mut stream).await
+        })
+        .await??;
+        verify_probe_reply(&frame, &signed, &secret).map_err(|e| anyhow!(e))
     }
 
     #[cfg(not(any(unix, all(windows, feature = "windows-helper-ipc-experimental"))))]
@@ -477,70 +446,84 @@ mod tests {
     #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
     #[tokio::test]
     async fn windows_named_pipe_ipc_roundtrip_is_hmac_signed_but_cannot_elevate() {
-        use tokio::{
-            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-            time::{timeout, Duration},
+        use crate::windows_helper_pipe::{
+            connect_probe_pipe, create_probe_pipe, current_test_account,
         };
+        use crate::windows_helper_server::{read_frame, serve_probe_pipe};
+        use tokio::{
+            io::AsyncWriteExt,
+            time::{sleep, timeout, Duration},
+        };
+        use tokio_util::sync::CancellationToken;
         let root = tempfile::tempdir().unwrap();
         let secret = root.path().join("test-only-helper.key");
         let key = b"0123456789abcdef0123456789abcdef";
         fs::write(&secret, key).unwrap();
-        let pipe = format!(
+        let pipe = PathBuf::from(format!(
             r"\\.\pipe\CommandCoreTest_{}",
             uuid::Uuid::new_v4().simple()
-        );
-        validate_windows_pipe(std::path::Path::new(&pipe)).unwrap();
-        let owner = crate::windows_helper_pipe::current_test_account().unwrap();
-        let mut server =
-            crate::windows_helper_pipe::create_probe_pipe(std::path::Path::new(&pipe), &owner)
-                .unwrap();
-        let job = tokio::spawn(async move {
-            server.connect().await.unwrap();
-            let mut line = String::new();
-            {
-                let mut reader = BufReader::new(&mut server);
-                reader.read_line(&mut line).await.unwrap();
-            }
-            assert!(crate::windows_helper_pipe::peer_matches(&server, &owner).unwrap());
-            let signed: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(signed["action"], "probe");
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs();
-            let mut gate = crate::windows_helper_auth::WindowsProbeGate::default();
-            assert_eq!(gate.authenticate_probe(line.as_bytes(), key, now), Ok(()));
-            assert_eq!(
-                gate.authenticate_probe(line.as_bytes(), key, now),
-                Err("replayed_nonce")
-            );
-            assert!(signed["request_id"].as_str().unwrap().len() >= 32);
-            assert!(signed["nonce"].as_str().unwrap().len() >= 32);
-            assert!(signed["timestamp"].as_u64().is_some());
-            let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-            mac.update(&canonical_bytes(&signed).unwrap());
-            assert_eq!(
-                signed["mac"].as_str().unwrap(),
-                hex::encode(mac.finalize().into_bytes())
-            );
-            server.write_all(b"{\"type\":\"probe\",\"available\":false,\"fixture\":\"signed_windows_named_pipe\"}\n")
-                .await
-                .unwrap();
-            server.flush().await.unwrap();
+        ));
+        let owner = current_test_account().unwrap();
+        let server = create_probe_pipe(&pipe, &owner).unwrap();
+        let stop = CancellationToken::new();
+        let job = tokio::spawn({
+            let stop = stop.clone();
+            async move { serve_probe_pipe(server, owner, key, stop).await }
         });
         let client = HelperClient {
-            socket_path: std::path::PathBuf::from(pipe),
+            socket_path: pipe.clone(),
             secret_path: secret,
         };
-        let reply = timeout(
-            Duration::from_secs(10),
-            client.request(json!({"action":"probe"}), None),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(reply["fixture"], "signed_windows_named_pipe");
+        let reply = client
+            .request(json!({"action":"probe"}), None)
+            .await
+            .unwrap();
         assert_eq!(reply["available"], false);
-        job.await.unwrap();
+        assert_eq!(reply["max_permission_profile"], "STANDARD");
+        assert_eq!(reply["helper_version"], env!("CARGO_PKG_VERSION"));
+        assert!(client
+            .request(json!({"action":"execute"}), None)
+            .await
+            .is_err());
+        let signed = client.signed(json!({"action":"probe"})).unwrap();
+        let mut bytes = serde_json::to_vec(&signed).unwrap();
+        bytes.push(b'\n');
+        async fn connect(
+            path: &std::path::Path,
+        ) -> tokio::net::windows::named_pipe::NamedPipeClient {
+            timeout(Duration::from_secs(3), async {
+                loop {
+                    match connect_probe_pipe(path) {
+                        Ok(p) => return p,
+                        Err(_) => sleep(Duration::from_millis(20)).await,
+                    }
+                }
+            })
+            .await
+            .unwrap()
+        }
+        let mut first = connect(&pipe).await;
+        first.write_all(&bytes).await.unwrap();
+        assert!(timeout(Duration::from_secs(3), read_frame(&mut first))
+            .await
+            .unwrap()
+            .is_ok());
+        drop(first);
+        let mut replay = connect(&pipe).await;
+        replay.write_all(&bytes).await.unwrap();
+        assert!(timeout(Duration::from_secs(3), read_frame(&mut replay))
+            .await
+            .unwrap()
+            .is_err());
+        drop(replay);
+        let mut stalled = connect(&pipe).await;
+        stalled.write_all(b"{").await.unwrap();
+        stop.cancel();
+        timeout(Duration::from_secs(3), job)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        drop(stalled);
     }
 }
