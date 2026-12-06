@@ -320,67 +320,9 @@ jobs:
       - name: Prepare isolated pinned Windows Rust toolchain
         shell: pwsh
         run: |
-          # Hosted images can contain a partially installed pinned toolchain.
-          # Keep the exact repository pin, but avoid modifying the shared cache.
           $env:RUSTUP_HOME = Join-Path $env:RUNNER_TEMP ('cc-rustup-' + [Guid]::NewGuid().ToString('N'))
           "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
-          $match = [regex]::Match((Get-Content rust-toolchain.toml -Raw), '(?m)^channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*          cargo fmt --manifest-path agent/rust/Cargo.toml --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo clippy --locked --manifest-path agent/rust/Cargo.toml --all-targets --all-features -- -D warnings
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path agent/rust/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --release --locked --manifest-path agent/rust/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Experimental Windows named-pipe helper transport safety fixture
-        run: cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-ipc-experimental windows_named_pipe
-      - name: Disposable actual Windows SCM helper probe lifecycle
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          cargo build --locked --manifest-path agent/rust/Cargo.toml --example windows_helper_probe_service --features windows-helper-ipc-experimental
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/windows_probe_service_smoke.ps1 -Executable ./agent/rust/target/debug/examples/windows_helper_probe_service.exe -ConfirmDisposableRunner
-      - name: Native release verification and pinned installer packaging
-        env:
-          COMMANDCORE_NATIVE_VERIFIER: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe
-        run: python scripts/native_release_smoke.py
-      - name: Real signed Windows installer in disposable standard user
-        env:
-          COMMANDCORE_NATIVE_VERIFIER: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe
-        run: python scripts/windows_signed_installer_smoke.py
-      - name: Native Windows runtime core and disconnect acceptance
-        env:
-          COMMANDCORE_ENROLLMENT_AGENT_BIN: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe
-        run: python scripts/enrollment_smoke.py
-      - name: Enrollment and core reconnect acceptance
-        run: python scripts/enrollment_smoke.py
-      - name: Enrollment authorization tests
-        run: python -m pytest tests/test_enrollment_v1.py tests/test_onboarding_routes.py tests/test_agent_cli.py tests/test_security_sessions.py -q
-
-  security:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.13'
-      - run: pip install -r requirements-dev.txt pip-audit
-      - name: Source and history secret scan
-        run: python scripts/secret_scan.py --history
-      - name: Python dependency audit
-        run: pip-audit -r requirements-server.lock
-      - name: Locked server container build
-        run: docker build --tag commandcore-ci:locked .
-      - name: Rust dependency audit
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        run: |
-          cargo install cargo-audit --locked
-          cargo audit --file agent/rust/Cargo.lock
-)
+          $match = [regex]::Match((Get-Content rust-toolchain.toml -Raw), '(?m)^channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$')
           if (-not $match.Success) { throw 'Expected an exact Rust toolchain version' }
           $toolchain = $match.Groups[1].Value + '-x86_64-pc-windows-msvc'
           rustup toolchain install $toolchain --profile minimal --component rustfmt --component clippy
