@@ -98,7 +98,7 @@ pub(crate) fn normalized_helper_secret(raw: &[u8]) -> &[u8] {
 }
 
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
-fn validate_windows_pipe(path: &std::path::Path) -> Result<()> {
+pub(crate) fn validate_windows_pipe(path: &std::path::Path) -> Result<()> {
     const PREFIX: &str = r"\\.\pipe\";
     const RELEASE_PIPE: &str = r"\\.\pipe\CommandCorePrivilegedHelperV1";
     let name = path
@@ -231,12 +231,10 @@ impl HelperClient {
     async fn request(&self, payload: Value, output: Option<&OutputSink>) -> Result<Value> {
         use tokio::{
             io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-            net::windows::named_pipe::ClientOptions,
             time::{timeout, Duration},
         };
         validate_windows_pipe(&self.socket_path)?;
-        let stream = ClientOptions::new()
-            .open(&self.socket_path)
+        let stream = crate::windows_helper_pipe::connect_probe_pipe(&self.socket_path)
             .context("connect to local Windows helper pipe")?;
         let signed = self.signed(payload)?;
         let (read_half, mut write_half) = tokio::io::split(stream);
@@ -481,7 +479,6 @@ mod tests {
     async fn windows_named_pipe_ipc_roundtrip_is_hmac_signed_but_cannot_elevate() {
         use tokio::{
             io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-            net::windows::named_pipe::ServerOptions,
             time::{timeout, Duration},
         };
         let root = tempfile::tempdir().unwrap();
@@ -493,17 +490,18 @@ mod tests {
             uuid::Uuid::new_v4().simple()
         );
         validate_windows_pipe(std::path::Path::new(&pipe)).unwrap();
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .reject_remote_clients(true)
-            .create(&pipe)
-            .unwrap();
+        let owner = crate::windows_helper_pipe::current_test_account().unwrap();
+        let mut server =
+            crate::windows_helper_pipe::create_probe_pipe(std::path::Path::new(&pipe), &owner)
+                .unwrap();
         let job = tokio::spawn(async move {
             server.connect().await.unwrap();
-            let (rx, mut tx) = tokio::io::split(server);
-            let mut reader = BufReader::new(rx);
             let mut line = String::new();
-            reader.read_line(&mut line).await.unwrap();
+            {
+                let mut reader = BufReader::new(&mut server);
+                reader.read_line(&mut line).await.unwrap();
+            }
+            assert!(crate::windows_helper_pipe::peer_matches(&server, &owner).unwrap());
             let signed: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(signed["action"], "probe");
             let now = SystemTime::now()
@@ -525,10 +523,10 @@ mod tests {
                 signed["mac"].as_str().unwrap(),
                 hex::encode(mac.finalize().into_bytes())
             );
-            tx.write_all(b"{\"type\":\"probe\",\"available\":false,\"fixture\":\"signed_windows_named_pipe\"}\n")
+            server.write_all(b"{\"type\":\"probe\",\"available\":false,\"fixture\":\"signed_windows_named_pipe\"}\n")
                 .await
                 .unwrap();
-            tx.flush().await.unwrap();
+            server.flush().await.unwrap();
         });
         let client = HelperClient {
             socket_path: std::path::PathBuf::from(pipe),

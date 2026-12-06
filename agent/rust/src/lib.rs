@@ -22,6 +22,8 @@ pub mod release;
 pub mod state;
 #[cfg(any(test, all(windows, feature = "windows-helper-ipc-experimental")))]
 pub mod windows_helper_auth;
+#[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+pub mod windows_helper_pipe;
 
 pub use protocol::{
     auth_message, public_key_b64, rotation_confirm_message, rotation_prepare_message, sign_b64,

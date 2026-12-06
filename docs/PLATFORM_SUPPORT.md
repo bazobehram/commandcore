@@ -12,8 +12,13 @@ otherwise, and Windows helper execution remains unavailable. This is
 transport scaffolding, not a Windows privileged service. The experimental
 probe gate checks strict signed request shape, freshness, bounded nonce replay
 state and HMAC verification, rejects execution/cancellation, and is exercised
-by the local-only first-instance pipe fixture. It does not establish an OS peer
-identity, protected DACL, service installation or elevated execution. Before support, an
+by the local-only first-instance pipe fixture. The authentication gate alone
+does not establish an OS peer identity or protected DACL. A separate
+experimental pipe module now constructs an explicit SYSTEM/Administrators/owner
+SID DACL, opens the client with individual rights (no pipe-instance creation),
+and checks the connected user token synchronously after reading a request. CI
+fixtures exercise a local pipe, signed probe and kernel peer identity; this is not verified
+service installation or signed-server authentication. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.
