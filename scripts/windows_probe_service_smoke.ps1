@@ -34,7 +34,7 @@ function Wait-State([string]$state) {
     }
 }
 $accounts = [System.Collections.Generic.List[object]]::new()
-$description = 'Disposable CommandCore SCM probe fixture ' + $name
+$description = 'CC probe ' + $name.Substring('CommandCoreProbeFixture-'.Length)
 function New-FixtureAccount {
     $user = 'cc' + [Guid]::NewGuid().ToString('N').Substring(0,10)
     if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) { throw 'Account collision' }
