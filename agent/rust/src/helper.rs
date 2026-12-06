@@ -245,7 +245,9 @@ impl HelperClient {
         let mut stream = crate::windows_helper_pipe::connect_probe_pipe(&self.socket_path)
             .context("probe_connect")?;
         let secret = fs::read(&self.secret_path).context("probe_key")?;
-        let signed = self.signed(json!({"action":"probe"})).context("probe_sign")?;
+        let signed = self
+            .signed(json!({"action":"probe"}))
+            .context("probe_sign")?;
         let mut encoded = serde_json::to_vec(&signed)?;
         encoded.push(b'\n');
         let frame = timeout(IO_TIMEOUT, async {
