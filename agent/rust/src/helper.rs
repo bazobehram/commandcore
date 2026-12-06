@@ -285,9 +285,9 @@ impl HelperClient {
         #[cfg(windows)]
         {
             let _ = (execution_id, tool, arguments, output, owner_job);
-            return Err(anyhow!(
+            Err(anyhow!(
                 "Windows privileged helper operations require an accepted elevated service"
-            ));
+            ))
         }
         #[cfg(not(windows))]
         {
@@ -468,7 +468,8 @@ mod tests {
         let stop = CancellationToken::new();
         let job = tokio::spawn({
             let stop = stop.clone();
-            async move { serve_probe_pipe(server, owner, key, stop).await }
+            let path = pipe.clone();
+            async move { serve_probe_pipe(server, &path, owner, key, stop).await }
         });
         let client = HelperClient {
             socket_path: pipe.clone(),

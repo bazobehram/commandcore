@@ -19,10 +19,15 @@ SID DACL, opens the client with individual rights (no pipe-instance creation),
 and checks the connected user token synchronously after reading a request. CI
 fixtures exercise a local pipe, signed probe and kernel peer identity; this is not verified
 service installation or signed-server authentication. The experimental probe
-endpoint reuses one local pipe and replay cache across connections, enforces
+endpoint continuously reserves its local pipe namespace and reuses a replay
+cache across fresh connection handles, enforces
 bounded frames and deadlines, and authenticates a reply bound to the original
 request. The only positive response is STANDARD and unavailable; no elevated
-operation or service installation is enabled. Before support, an
+operation or production service installation is enabled. An opt-in CI-only
+example exercises actual LocalSystem Service Control Manager registration,
+start/stop/restart and authenticated probes on a disposable Windows runner,
+with a temporary administrator/SYSTEM-only directory. This is not a signed
+production service or a standard-user privilege acceptance test. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.

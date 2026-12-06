@@ -6,9 +6,9 @@ publish = false
 license = "AGPL-3.0-or-later"
 description = "CommandCore native Rust Agent candidate"
 
-# Experimental Windows native named-pipe client transport ONLY. Disabled in
-# shipped binaries. This does not provide an elevated Windows helper service,
-# Windows ACL validation, signing, installer or Full Control acceptance.
+# Experimental Windows local probe transport and disposable SCM fixture.
+# Disabled in shipped binaries; no signed production helper, elevated job
+# execution, production key/policy ACL validation or Full Control acceptance.
 [features]
 default = []
 windows-helper-ipc-experimental = ["dep:windows-sys"]
@@ -44,7 +44,11 @@ uuid = { version = "1", features = ["v4"] }
 walkdir = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Services"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[[example]]
+name = "windows_helper_probe_service"
+required-features = ["windows-helper-ipc-experimental"]

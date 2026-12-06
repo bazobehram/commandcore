@@ -113,6 +113,22 @@ fn local_path(path: &Path) -> io::Result<()> {
 /// Open the first, local-only pipe instance with an explicit protected DACL.
 /// The SID must come from independently trusted local owner configuration.
 pub fn create_probe_pipe(path: &Path, owner: &WindowsAccountSid) -> io::Result<NamedPipeServer> {
+    create_pipe_instance(path, owner, true)
+}
+
+/// The current instance must remain alive until the replacement is created.
+pub(crate) fn create_next_probe_pipe(
+    path: &Path,
+    owner: &WindowsAccountSid,
+) -> io::Result<NamedPipeServer> {
+    create_pipe_instance(path, owner, false)
+}
+
+fn create_pipe_instance(
+    path: &Path,
+    owner: &WindowsAccountSid,
+    first: bool,
+) -> io::Result<NamedPipeServer> {
     local_path(path)?;
     let mut descriptor = null_mut();
     let sddl = wide(&owner.pipe_dacl());
@@ -138,9 +154,9 @@ pub fn create_probe_pipe(path: &Path, owner: &WindowsAccountSid) -> io::Result<N
     // No handle inheritance; the kernel copies the security descriptor.
     unsafe {
         ServerOptions::new()
-            .first_pipe_instance(true)
+            .first_pipe_instance(first)
             .reject_remote_clients(true)
-            .max_instances(1)
+            .max_instances(2)
             .create_with_security_attributes_raw(
                 path,
                 (&mut attrs as *mut SECURITY_ATTRIBUTES).cast(),
@@ -278,6 +294,22 @@ pub fn peer_matches(pipe: &NamedPipeServer, owner: &WindowsAccountSid) -> io::Re
         return Err(denied("unidentifiable Windows pipe peer"));
     }
     with_user_sid(&token, |sid| Ok(unsafe { EqualSid(sid, expected.0) } != 0))
+}
+
+/// Check the actual process token, not an environment-provided account name.
+pub fn current_process_is_local_system() -> io::Result<bool> {
+    use windows_sys::Win32::{
+        Security::{IsWellKnownSid, WinLocalSystemSid},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let mut handle = null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let token = unsafe { OwnedHandle::from_raw_handle(handle) };
+    with_user_sid(&token, |sid| {
+        Ok(unsafe { IsWellKnownSid(sid, WinLocalSystemSid) } != 0)
+    })
 }
 
 #[cfg(test)]

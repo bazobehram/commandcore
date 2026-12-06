@@ -3,10 +3,11 @@
 //! Service installation, key ACL validation and execution remain separate gates.
 use crate::{
     windows_helper_auth::{sign_probe_reply, WindowsProbeGate, MAX_FRAME},
-    windows_helper_pipe::{peer_matches, WindowsAccountSid},
+    windows_helper_pipe::{create_next_probe_pipe, peer_matches, WindowsAccountSid},
 };
 use std::{
     io,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -15,7 +16,6 @@ use tokio::{
     time::{timeout, Duration},
 };
 use tokio_util::sync::CancellationToken;
-use windows_sys::Win32::Foundation::ERROR_PIPE_NOT_CONNECTED;
 
 pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -33,10 +33,13 @@ pub(crate) async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> io::Res
     Ok(frame)
 }
 
-/// Reuse a single first-instance pipe and one replay cache across connections.
+/// Keep the first-instance namespace continuously reserved and reuse one replay cache.
+/// Each connection gets a fresh overlapped handle, rather than resetting an
+/// already-used Tokio named pipe registration.
 /// Cancellation closes a waiting/active connection without waiting for a peer.
 pub async fn serve_probe_pipe(
     mut pipe: NamedPipeServer,
+    path: &Path,
     owner: WindowsAccountSid,
     secret: &[u8],
     stop: CancellationToken,
@@ -80,17 +83,23 @@ pub async fn serve_probe_pipe(
             let _ = pipe.read(&mut unused).await;
             Ok::<(), io::Error>(())
         };
-        tokio::select! {
+        let outcome = tokio::select! {
             biased;
             _ = stop.cancelled() => return Ok(()),
-            _ = timeout(IO_TIMEOUT, one) => {}
+            result = timeout(IO_TIMEOUT, one) => result,
+        };
+        #[cfg(test)]
+        if let Ok(Err(error)) = &outcome {
+            eprintln!(
+                "probe fixture rejected connection: {:?}, OS {:?}",
+                error.kind(),
+                error.raw_os_error()
+            );
         }
-        // Any malformed, unauthenticated, timed-out or extra request simply
-        // closes the connection; no secret/error detail is returned.
-        match pipe.disconnect() {
-            Ok(()) => (),
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_NOT_CONNECTED as i32) => (),
-            Err(e) => return Err(e),
-        }
+        let _ = outcome;
+        // Create a listening replacement BEFORE releasing the current instance.
+        // The owner DACL excludes FILE_CREATE_PIPE_INSTANCE, so clients cannot
+        // create competing server handles. No unreserved namespace gap.
+        pipe = create_next_probe_pipe(path, &owner)?;
     }
 }
