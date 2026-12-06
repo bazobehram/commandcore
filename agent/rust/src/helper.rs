@@ -313,6 +313,15 @@ impl HelperClient {
         output: &OutputSink,
         owner_job: Option<Value>,
     ) -> Result<Value> {
+        #[cfg(windows)]
+        {
+            let _ = (execution_id, tool, arguments, output, owner_job);
+            return Err(anyhow!(
+                "Windows privileged helper operations require an accepted elevated service"
+            ));
+        }
+        #[cfg(not(windows))]
+        {
         let mut payload = json!({
             "action":"execute",
             "execution_id":execution_id,
@@ -324,6 +333,7 @@ impl HelperClient {
             payload["owner_job"] = envelope;
         }
         self.request(payload, Some(output)).await
+        }
     }
 
     pub async fn cancel(&self, execution_id: &str) -> Result<Value> {
@@ -340,7 +350,10 @@ pub async fn runtime_capabilities(version: &str) -> Value {
     } else {
         json!({"available":false})
     };
-    let helper_ok = policy.configured_max == PermissionProfile::FullControl
+    // No independently accepted Windows elevated helper service exists yet.
+    // A local test pipe cannot promote the network Agent's permission ceiling.
+    let helper_ok = !cfg!(windows)
+        && policy.configured_max == PermissionProfile::FullControl
         && probe
             .get("available")
             .and_then(Value::as_bool)
@@ -439,5 +452,81 @@ mod tests {
             hex::encode(mac.finalize().into_bytes()),
             v["hmac_sha256_hex"].as_str().unwrap()
         );
+    }
+
+    #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+    #[test]
+    fn windows_named_pipe_endpoint_rejects_remote_and_nested_names() {
+        for path in [
+            r"\\remote\pipe\CommandCorePrivilegedHelperV1",
+            r"\\.\pipe\..\CommandCorePrivilegedHelperV1",
+            r"\\.\pipe\CommandCore\subpipe",
+            r"\\.\pipe\",
+            r"\\.\pipe\CommandCore/path",
+            r"\\.\pipe\CommandCore?name",
+            r"C:\Windows\Temp\helper.sock",
+        ] {
+            assert!(validate_windows_pipe(std::path::Path::new(path)).is_err());
+        }
+        assert!(validate_windows_pipe(std::path::Path::new(
+            r"\\.\pipe\CommandCorePrivilegedHelperV1"
+        ))
+        .is_ok());
+    }
+
+    #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+    #[tokio::test]
+    async fn windows_named_pipe_ipc_roundtrip_is_hmac_signed_but_cannot_elevate() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::windows::named_pipe::ServerOptions,
+            time::{timeout, Duration},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let secret = root.path().join("test-only-helper.key");
+        let key = b"0123456789abcdef0123456789abcdef";
+        fs::write(&secret, key).unwrap();
+        let pipe = format!(
+            r"\\.\pipe\CommandCoreTest_{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        validate_windows_pipe(std::path::Path::new(&pipe)).unwrap();
+        let server = ServerOptions::new().create(&pipe).unwrap();
+        let job = tokio::spawn(async move {
+            server.connect().await.unwrap();
+            let (rx, mut tx) = tokio::io::split(server);
+            let mut reader = BufReader::new(rx);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let signed: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(signed["action"], "probe");
+            assert!(signed["request_id"].as_str().unwrap().len() >= 32);
+            assert!(signed["nonce"].as_str().unwrap().len() >= 32);
+            assert!(signed["timestamp"].as_u64().is_some());
+            let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
+            mac.update(&canonical_bytes(&signed).unwrap());
+            assert_eq!(
+                signed["mac"].as_str().unwrap(),
+                hex::encode(mac.finalize().into_bytes())
+            );
+            tx.write_all(b"{\"type\":\"probe\",\"available\":false,\"fixture\":\"signed_windows_named_pipe\"}\n")
+                .await
+                .unwrap();
+            tx.flush().await.unwrap();
+        });
+        let client = HelperClient {
+            socket_path: std::path::PathBuf::from(pipe),
+            secret_path: secret,
+        };
+        let reply = timeout(
+            Duration::from_secs(10),
+            client.request(json!({"action":"probe"}), None),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(reply["fixture"], "signed_windows_named_pipe");
+        assert_eq!(reply["available"], false);
+        job.await.unwrap();
     }
 }
