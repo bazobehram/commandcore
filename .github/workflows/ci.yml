@@ -324,6 +324,8 @@ jobs:
           cargo clippy --locked --manifest-path agent/rust/Cargo.toml --all-targets --all-features -- -D warnings
           cargo test --locked --manifest-path agent/rust/Cargo.toml
           cargo build --release --locked --manifest-path agent/rust/Cargo.toml
+      - name: Experimental Windows named-pipe helper transport safety fixture
+        run: cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-ipc-experimental windows_named_pipe
       - name: Native release verification and pinned installer packaging
         env:
           COMMANDCORE_NATIVE_VERIFIER: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe
