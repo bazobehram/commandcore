@@ -97,7 +97,6 @@ fn normalized_helper_secret(raw: &[u8]) -> &[u8] {
     &raw[start..end]
 }
 
-
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 fn validate_windows_pipe(path: &std::path::Path) -> Result<()> {
     const PREFIX: &str = r"\\.\pipe\";
@@ -261,9 +260,12 @@ impl HelperClient {
                 "output" => {
                     if let Some(sink) = output {
                         sink.send(
-                            msg.get("stream").and_then(Value::as_str).unwrap_or("stdout"),
+                            msg.get("stream")
+                                .and_then(Value::as_str)
+                                .unwrap_or("stdout"),
                             msg.get("data").and_then(Value::as_str).unwrap_or(""),
-                        ).await;
+                        )
+                        .await;
                     }
                 }
                 "result" => {
@@ -322,17 +324,17 @@ impl HelperClient {
         }
         #[cfg(not(windows))]
         {
-        let mut payload = json!({
-            "action":"execute",
-            "execution_id":execution_id,
-            "permission_profile":"FULL_CONTROL",
-            "tool":tool,
-            "arguments":arguments,
-        });
-        if let Some(envelope) = owner_job {
-            payload["owner_job"] = envelope;
-        }
-        self.request(payload, Some(output)).await
+            let mut payload = json!({
+                "action":"execute",
+                "execution_id":execution_id,
+                "permission_profile":"FULL_CONTROL",
+                "tool":tool,
+                "arguments":arguments,
+            });
+            if let Some(envelope) = owner_job {
+                payload["owner_job"] = envelope;
+            }
+            self.request(payload, Some(output)).await
         }
     }
 
