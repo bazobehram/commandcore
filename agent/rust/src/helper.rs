@@ -469,7 +469,7 @@ mod tests {
         let job = tokio::spawn({
             let stop = stop.clone();
             let path = pipe.clone();
-            async move { serve_probe_pipe(server, &path, owner, key, stop).await }
+            async move { serve_probe_pipe(server, &path, owner, key, stop, || Ok(())).await }
         });
         let client = HelperClient {
             socket_path: pipe.clone(),

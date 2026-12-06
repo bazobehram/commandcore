@@ -96,6 +96,13 @@ try {
     [Security.Cryptography.RandomNumberGenerator]::Fill($key)
     [IO.File]::WriteAllBytes((Join-Path $root 'helper.key'),$key)
     [Array]::Clear($key,0,$key.Length)
+    $policy = Join-Path $root 'probe-policy.json'
+    $enabled = '{"schema_version":1,"remote_probes_enabled":true}'
+    [IO.File]::WriteAllText($policy,$enabled,[Text.Encoding]::ASCII)
+    foreach ($file in @('owner.sid','helper.key','probe-policy.json')) {
+        & $icacls (Join-Path $root $file) '/setowner' '*S-1-5-32-544' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Fixture protected file ownership setup failed' }
+    }
     foreach ($account in @($owner,$foreign)) {
         # No inherited write access: only traverse/read the fixture root and run
         # the two protected executables/scripts. The foreign key is denied.
@@ -118,6 +125,26 @@ try {
     Grant-Read (Join-Path $root 'helper.key') $foreign.Sid 'R'
     Invoke-Worker $foreign 'foreign-pipe-denied'
     Write-Host 'PASS: foreign standard user with test key denied by kernel pipe ACL'
+    & $icacls (Join-Path $root 'helper.key') '/remove:g' ('*' + $foreign.Sid) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to revoke disposable foreign key access' }
+    # The service stays running. Admission rechecks protected files per probe.
+    foreach ($disabled in @('{"schema_version":1,"remote_probes_enabled":false}', '{}', '{"schema_version":1,"remote_probes_enabled":"true"}')) {
+        [IO.File]::WriteAllText($policy,$disabled,[Text.Encoding]::ASCII)
+        Invoke-Worker $owner 'owner-stopped'
+    }
+    [IO.File]::WriteAllText($policy,$enabled,[Text.Encoding]::ASCII)
+    Invoke-Worker $owner 'owner-running'
+    Grant-Read $policy $owner.Sid 'M'
+    try {
+        # The worker's file-write checks target owner.sid/key/exe; this test
+        # changes only the policy DACL, and the worker never writes the policy.
+        Invoke-Worker $owner 'owner-stopped'
+    } finally {
+        & $icacls $policy '/remove:g' ('*' + $owner.Sid) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Policy ACL restore failed' }
+    }
+    Invoke-Worker $owner 'owner-running'
+    Write-Host 'PASS: live policy pause, malformed policy and untrusted policy ACL deny; restore succeeds'
     Stop-Service -Name $name
     Wait-State 'Stopped'
     Invoke-Worker $owner 'owner-stopped'

@@ -43,6 +43,7 @@ pub async fn serve_probe_pipe(
     owner: WindowsAccountSid,
     secret: &[u8],
     stop: CancellationToken,
+    mut authorize: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     if crate::helper::normalized_helper_secret(secret).len() < 32 {
         return Err(io::Error::new(
@@ -73,6 +74,7 @@ pub async fn serve_probe_pipe(
                 .as_secs();
             gate.authenticate_probe(&frame, secret, now)
                 .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "probe denied"))?;
+            authorize()?;
             let reply = sign_probe_reply(&frame, secret).map_err(io::Error::other)?;
             pipe.write_all(&reply).await?;
             pipe.flush().await?;

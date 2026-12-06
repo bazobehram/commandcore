@@ -31,7 +31,13 @@ runs the authenticated probe under two actual disposable standard-user
 tokens, tests denial of executable/key/policy writes, verifies foreign key
 read denial and independently tests kernel pipe ACL denial even when the
 foreign fixture receives the disposable key. This is not a signed production
-service or elevated-job acceptance test. Before support, an
+service or elevated-job acceptance test. The SCM fixture also validates its
+administrator-owned directory and the owner/key/policy handles, rejects
+reparse points, hard-linked files, nonstandard ACLs and unauthorized writes,
+and rechecks the explicit local probe opt-in and unchanged key per request.
+The disposable service tests live pause and invalid policy/ACL denial. This
+fixture assumes a trusted Program Files parent; it is not a general production
+installation or filesystem trust validator. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.

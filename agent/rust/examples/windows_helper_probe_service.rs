@@ -4,14 +4,13 @@
 mod fixture {
     use commandcore_agent_rust::{
         helper::HelperClient,
-        windows_helper_pipe::{
-            create_probe_pipe, current_process_is_local_system, WindowsAccountSid,
-        },
+        windows_helper_config::ProtectedProbeFixture,
+        windows_helper_pipe::{create_probe_pipe, current_process_is_local_system},
         windows_helper_server::serve_probe_pipe,
     };
     use std::{
         ffi::c_void,
-        fs, io,
+        io,
         path::PathBuf,
         ptr::{null, null_mut},
         sync::OnceLock,
@@ -119,21 +118,23 @@ mod fixture {
             return Err(denied());
         }
         let root = fixture_root()?;
-        // The CI driver creates a protected directory and grants read-only
-        // access to the disposable user. This is not a production key/policy
-        // ACL validator.
-        let owner = WindowsAccountSid::parse(fs::read_to_string(root.join("owner.sid"))?.trim())?;
-        let secret = fs::read(root.join("helper.key"))?;
-        if secret.len() != 48 {
-            return Err(denied());
-        }
+        let fixture = ProtectedProbeFixture::open(&root)?;
+        let owner = fixture.owner()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         runtime.block_on(async {
             let pipe = create_probe_pipe(&PathBuf::from(PIPE), &owner)?;
             status(handle, SERVICE_RUNNING, 0)?;
-            serve_probe_pipe(pipe, &PathBuf::from(PIPE), owner, &secret, stop).await
+            serve_probe_pipe(
+                pipe,
+                &PathBuf::from(PIPE),
+                owner,
+                fixture.secret(),
+                stop,
+                || fixture.check(),
+            )
+            .await
         })
     }
 
