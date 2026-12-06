@@ -86,6 +86,44 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+  it('offers a separate signed Public Agent without overwriting an existing Private Linux identity', async () => {
+    stubApi(loggedInApi);
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    component.overlay.set('add');
+    component.installPlatform.set('linux');
+    component.installChecked.set(true);
+    component.helperAvailable.set(true);
+    component.standardAvailable.set(true);
+    fixture.detectChanges();
+
+    const normalCommand = component.cmd('full');
+    const migrateCommand = component.cmd('migrate');
+    expect(normalCommand).toContain('/install/linux-ready');
+    expect(migrateCommand).toContain('/install/linux-standard-ready');
+    expect(migrateCommand).not.toContain('/install/linux-ready');
+    expect(migrateCommand).toContain('COMMANDCORE_AGENT_SERVICE_NAME=commandcore-agent-public.service');
+    expect(migrateCommand).toContain('XDG_CONFIG_HOME="$HOME/.config/commandcore-public"');
+    expect(migrateCommand).toContain('XDG_DATA_HOME="$HOME/.local/share/commandcore-public"');
+    expect(migrateCommand).toContain('COMMANDCORE_SYSTEMD_CONFIG_HOME="$HOME/.config"');
+    expect(migrateCommand).toContain('COMMANDCORE_AGENT_BIN_DIR="$HOME/.local/share/commandcore-public/bin"');
+    expect(migrateCommand).not.toContain('--upgrade');
+    expect(migrateCommand).not.toContain('sudo');
+    expect(migrateCommand).not.toContain('rm -');
+
+    const choice: HTMLInputElement = fixture.nativeElement.querySelector('.sheet[aria-label="Add device"] .check-label input[type="checkbox"]');
+    expect(choice).not.toBeNull();
+    choice.click();
+    fixture.detectChanges();
+    expect(component.migratePrivate()).toBe(true);
+    expect(fixture.nativeElement.querySelector('.sheet[aria-label="Add device"] .command-copy code')?.textContent).toContain('commandcore-agent-public.service');
+    expect(fixture.nativeElement.querySelector('.sheet[aria-label="Add device"] .installer-note')?.textContent).toContain('separate reviewed');
+    component.standardAvailable.set(false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.sheet[aria-label="Add device"] .command-copy')).toBeNull();
+    fixture.destroy();
+  });
+
   it('changes managed device permissions across Read Only, Standard and Full Control in one panel flow', async () => {
     const routes: Record<string, Reply> = { ...loggedInApi };
     let profile = 'STANDARD';
