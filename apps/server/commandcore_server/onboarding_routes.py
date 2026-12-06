@@ -98,7 +98,7 @@ class DecisionFields(BaseModel):
     code: str = Field(min_length=9, max_length=9)
     approve: bool
     grant_to_me: bool = False
-    initial_permission: Literal["STANDARD", "FULL_CONTROL"] = "STANDARD"
+    initial_permission: Literal["READ_ONLY", "STANDARD", "FULL_CONTROL"] = "STANDARD"
 
 
 class Decision(Review, DecisionFields):

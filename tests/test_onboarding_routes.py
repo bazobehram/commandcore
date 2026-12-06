@@ -760,3 +760,87 @@ def test_first_party_panel_can_manage_without_oauth_scopes(panel):
         == 200
     )
     assert db.get_device(device_id)["permission_profile"] == "STANDARD"
+
+
+@pytest.mark.parametrize("dashboard", [False, True])
+@pytest.mark.parametrize("ceiling", ["READ_ONLY", "STANDARD"])
+def test_initial_read_only_is_policy_not_local_ceiling(panel, dashboard, ceiling):
+    client, db, _, agents = panel
+    item = begin(client, ceiling=ceiling)
+    assert (
+        client.post(
+            "/api/enrollment/review",
+            headers=operator(),
+            json={"view_token": item["view_token"]},
+        ).status_code
+        == 200
+    )
+    decision = dict(
+        code=item["verification_code"],
+        approve=True,
+        grant_to_me=True,
+        initial_permission="READ_ONLY",
+    )
+    path = "/api/enrollment/decision"
+    if dashboard:
+        path = f"/api/enrollment/pending/{item['id']}/decision"
+    else:
+        decision["view_token"] = item["view_token"]
+    assert (
+        client.post(path, headers=operator("stranger"), json=decision).status_code
+        == 400
+    )
+    assert client.post(path, headers=operator(), json=decision).status_code == 200
+    claim = client.post(
+        "/api/enrollment/poll",
+        json={
+            "poll_token": item["poll_token"],
+            "proof": item["proof"],
+        },
+    ).json()
+    did = claim["device_id"]
+    assert claim["permission_ceiling"] == ceiling
+    assert db.get_device(did)["permission_profile"] == "READ_ONLY"
+    assert db.get_device(did)["capabilities"]["local_max_permission_profile"] == ceiling
+    assert (
+        db.get_accessible_device("operator", did)["access_max_permission_profile"]
+        == "READ_ONLY"
+    )
+    assert db.get_accessible_device("stranger", did) is None
+    healthy = {
+        "local_max_permission_profile": "FULL_CONTROL",
+        "privileged_helper": True,
+    }
+    db.mark_online(
+        did,
+        ip="127.0.0.1",
+        agent_version="test",
+        capabilities=healthy,
+        agent_protocol_version="1",
+    )
+    db.update_runtime_capabilities(did, healthy)
+    agents.online_ids = [did]
+    assert db.get_device(did)["permission_profile"] == "READ_ONLY"
+    assert (
+        db.get_accessible_device("operator", did)["access_max_permission_profile"]
+        == "READ_ONLY"
+    )
+    path = f"/api/managed-devices/{did}/my-permission"
+    previous = "READ_ONLY"
+    for profile in ("STANDARD", "FULL_CONTROL", "READ_ONLY", "FULL_CONTROL"):
+        response = client.put(
+            path,
+            headers=operator(),
+            json={
+                "profile": profile,
+                "expected_profile": previous,
+                "expected_grant": previous,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert db.get_device(did)["permission_profile"] == profile
+        assert (
+            db.get_accessible_device("operator", did)["access_max_permission_profile"]
+            == profile
+        )
+        previous = profile

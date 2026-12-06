@@ -315,12 +315,14 @@ class Database:
         ]
         if not matches:
             raise KeyError("device_not_found")
+        # Match devices.list: retired identities must not shadow live names.
+        # Exact IDs still take precedence, including revoked IDs (deny).
+        matches = [d for d in matches if not d["revoked_at"]]
+        if not matches:
+            raise PermissionError("device_revoked")
         if len(matches) > 1:
             raise ValueError("ambiguous_device_name")
-        device = matches[0]
-        if device["revoked_at"]:
-            raise PermissionError("device_revoked")
-        return device
+        return matches[0]
 
     def upsert_device_grant(
         self,
@@ -389,12 +391,13 @@ class Database:
                 ).fetchall()
         if not exact:
             raise KeyError("device_not_found")
+        exact = [row for row in exact if not row["revoked_at"]]
+        if not exact:
+            raise PermissionError("device_revoked")
         if len(exact) > 1:
             raise ValueError("ambiguous_device_name")
         device = self._device(exact[0])
         assert device is not None
-        if device["revoked_at"]:
-            raise PermissionError("device_revoked")
         return device
 
     def update_device_metadata(

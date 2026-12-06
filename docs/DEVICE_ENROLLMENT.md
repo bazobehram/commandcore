@@ -13,7 +13,14 @@ path; ordinary onboarding needs no token copy, public-key paste or database edit
 5. An authenticated STANDARD-scoped operator reviews the specific identity.
    The first reviewer binds the enrollment to that principal.
 6. Approval/rejection checks that reviewer, the code, expiry and pending state.
-   The unchecked initial-grant choice is recorded explicitly and audited.
+   The initial-grant choice and requested device permission are recorded and
+   audited. The reviewer may choose READ_ONLY, STANDARD or FULL_CONTROL.
+   READ_ONLY starts both device policy and any self-grant at READ_ONLY without
+   reducing the local ceiling. STANDARD never exceeds the local ceiling.
+   FULL_CONTROL requires explicit self-grant approval and starts at STANDARD
+   (or READ_ONLY if locally capped); promotion requires a healthy locally
+   approved helper. Later device permission changes remain bounded by the local
+   ceiling and do not require re-enrollment.
 7. Agent signs `commandcore-enroll-claim-v1\n{id}\n{poll-token}`. One transaction
    creates identity/manager/optional grant and consumes both server-side hashes.
 8. Server stores only the locally generated credential's SHA-256 hash. The raw
@@ -29,8 +36,8 @@ require same-origin evidence; OAuth login uses state + PKCE S256.
 
 Expired/rejected enrollments need a new attempt after removing only the local
 pending-enrollment file, retaining any established identity. Replays and duplicate
-public identities fail. Review by another principal fails. New enrollment permits
-READ_ONLY/STANDARD only; FULL_CONTROL setup is a separate local operation.
+public identities fail. Review by another principal fails. The Agent initially advertises READ_ONLY/STANDARD only; FULL_CONTROL setup
+requires independent local approval and a healthy privileged helper.
 
 If a claim response is lost, rerun the same enrollment command. New Python and
 Rust agents retain the device ID, credential and private key in protected pending
