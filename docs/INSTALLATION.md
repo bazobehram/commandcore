@@ -142,3 +142,57 @@ or configure signed updates. Keep the terminal open while evaluating. Preserve
 the device identity; do not overwrite it to troubleshoot authentication. Use
 `commandcore-agent status` to inspect the enrolled configuration. For a managed
 installation, complete the signed feed and platform lifecycle acceptance first.
+
+
+## Bringing an existing Private Linux Agent onto Public without overwriting it
+
+A machine already running CommandCore for one controller is **not** a fresh
+installation. The normal Public one-command flow uses the same default
+\`~/.config/commandcore/agent.json\`, managed Agent location and
+\`commandcore-agent.service\` as the existing Agent. Do **not** run it unmodified
+in that same Linux user account.
+
+On the Public Workspace Add Device screen, select **Linux** and then
+**This Linux account already runs a Private CommandCore Agent**. The generated
+single command uses the *already published, signed Standard Agent installer*,
+but places Public data under dedicated XDG directories, uses
+\`commandcore-agent-public.service\`, and installs a separate executable link.
+This is a coexistence stage, not identity migration. It still requires the
+ordinary code-based enrollment approval through the real Public account.
+
+For clarity, the command has this structure (use the one copied by your own
+Public Workspace, not a command copied from another operator):
+
+~~~bash
+XDG_CONFIG_HOME="$HOME/.config/commandcore-public" \
+XDG_DATA_HOME="$HOME/.local/share/commandcore-public" \
+COMMANDCORE_SYSTEMD_CONFIG_HOME="$HOME/.config" \
+COMMANDCORE_AGENT_BIN_DIR="$HOME/.local/share/commandcore-public/bin" \
+COMMANDCORE_AGENT_SERVICE_NAME=commandcore-agent-public.service \
+bash -o pipefail -c 'curl -fsSL https://commandcore.app/install/linux-standard-ready | bash'
+~~~
+
+The current Private identity and its service must remain online while the new
+Public identity is approved and tested. The Public grant begins at **STANDARD**,
+with the normal server and local ceilings enforced. The **machine-wide**
+privileged helper cannot be duplicated under a new XDG path. If the existing
+Private helper is an older signed version, **do not overwrite, stop, reconfigure,
+or auto-upgrade it** as part of this onboarding command. Full Control requires
+a separately reviewed, locally approved signed helper upgrade with an explicit
+rollback plan, followed by a live Public permission change in the panel. This
+coexistence command deliberately does not claim Full Control.
+
+After approving the new device, verify the separate Public Agent is online and
+perform an allowed harmless operation. Test the panel's permission transitions,
+taking care never to exceed the local helper ceiling. Only after signed helper
+readiness, Public Full Control and actual permissions are verified may you
+disable the old Private user service. Reversibility is preserved by retaining
+the old Private Agent identity and managed service unchanged during staging.
+Do not remove those files or turn off the Private controller merely because a
+Public install command exited successfully.
+
+**No production cutover is automatic.** A separate reviewer must confirm the
+actual device, account, helper version and lifecycle evidence. Windows remains
+Preview until a disposable interactive Windows 11 x64 VM passes the independent
+logon/reboot/rollback/uninstall acceptance gate and a signed Windows release
+feed is intentionally published.
