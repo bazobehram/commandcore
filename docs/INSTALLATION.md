@@ -148,15 +148,15 @@ installation, complete the signed feed and platform lifecycle acceptance first.
 
 A machine already running CommandCore for one controller is **not** a fresh
 installation. The normal Public one-command flow uses the same default
-\`~/.config/commandcore/agent.json\`, managed Agent location and
-\`commandcore-agent.service\` as the existing Agent. Do **not** run it unmodified
+`~/.config/commandcore/agent.json`, managed Agent location and
+`commandcore-agent.service` as the existing Agent. Do **not** run it unmodified
 in that same Linux user account.
 
 On the Public Workspace Add Device screen, select **Linux** and then
 **This Linux account already runs a Private CommandCore Agent**. The generated
 single command uses the *already published, signed Standard Agent installer*,
 but places Public data under dedicated XDG directories, uses
-\`commandcore-agent-public.service\`, and installs a separate executable link.
+`commandcore-agent-public.service`, and installs a separate executable link.
 This is a coexistence stage, not identity migration. It still requires the
 ordinary code-based enrollment approval through the real Public account.
 
