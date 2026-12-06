@@ -6,6 +6,13 @@ publish = false
 license = "AGPL-3.0-or-later"
 description = "CommandCore native Rust Agent candidate"
 
+# Experimental Windows native named-pipe client transport ONLY. Disabled in
+# shipped binaries. This does not provide an elevated Windows helper service,
+# Windows ACL validation, signing, installer or Full Control acceptance.
+[features]
+default = []
+windows-helper-ipc-experimental = []
+
 [[bin]]
 name = "commandcore-agent-rust"
 path = "src/main.rs"
