@@ -33,15 +33,37 @@ function Wait-State([string]$state) {
         $controller.Dispose()
     }
 }
-function Invoke-Probe([bool]$expected) {
-    # The separate process verifies the signed response rather than just a pipe connection.
-    $p = Start-Process -FilePath $exe -ArgumentList '--probe' -PassThru -NoNewWindow
+$accounts = [System.Collections.Generic.List[object]]::new()
+$description = 'Disposable CommandCore SCM probe fixture ' + $name
+function New-FixtureAccount {
+    $user = 'cc' + [Guid]::NewGuid().ToString('N').Substring(0,10)
+    if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) { throw 'Account collision' }
+    $password = ConvertTo-SecureString ('aA1!' + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    $created = New-LocalUser -Name $user -Password $password -AccountNeverExpires -Description $description
+    $record = [pscustomobject]@{
+        Name=$user; Sid=$created.SID.Value
+        Credential=[pscredential]::new("$env:COMPUTERNAME\$user",$password)
+    }
+    $accounts.Add($record)
+    return $record
+}
+function Grant-Read([string]$path,[string]$sid,[string]$rights) {
+    & $icacls $path '/grant:r' ('*' + $sid + ':' + $rights) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Fixture read ACL creation failed' }
+}
+function Invoke-Worker($account,[string]$mode) {
+    $worker = Join-Path $root 'probe-worker.ps1'
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $worker +
+        '" -FixtureRoot "' + $root + '" -ExpectedSid "' + $account.Sid + '" -Mode ' + $mode
+    $p = Start-Process -FilePath $powershell -ArgumentList $arguments -Credential $account.Credential -LoadUserProfile -PassThru -ErrorAction Stop
     try {
-        if (-not $p.WaitForExit(10000)) {
+        if (-not $p.WaitForExit(60000)) {
             $p.Kill()
-            throw 'Probe client timed out'
+            $p.WaitForExit()
+            throw 'Standard-user probe worker timed out'
         }
-        if (($p.ExitCode -eq 0) -ne $expected) { throw 'Unexpected probe result' }
+        if ($p.ExitCode -ne 0) { throw ('Standard-user probe failed: ' + $mode + ' exit=' + $p.ExitCode) }
     } finally {
         $p.Dispose()
     }
@@ -65,28 +87,47 @@ try {
             throw 'Unexpected fixture access rule'
         }
     }
+    $owner = New-FixtureAccount
+    $foreign = New-FixtureAccount
     Copy-Item -LiteralPath $Executable -Destination $exe
-    [IO.File]::WriteAllText((Join-Path $root 'owner.sid'),$identity.User.Value,[Text.Encoding]::ASCII)
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows_probe_service_worker.ps1') -Destination (Join-Path $root 'probe-worker.ps1')
+    [IO.File]::WriteAllText((Join-Path $root 'owner.sid'),$owner.Sid,[Text.Encoding]::ASCII)
     $key = [byte[]]::new(48)
     [Security.Cryptography.RandomNumberGenerator]::Fill($key)
     [IO.File]::WriteAllBytes((Join-Path $root 'helper.key'),$key)
     [Array]::Clear($key,0,$key.Length)
+    foreach ($account in @($owner,$foreign)) {
+        # No inherited write access: only traverse/read the fixture root and run
+        # the two protected executables/scripts. The foreign key is denied.
+        Grant-Read $root $account.Sid 'RX'
+        Grant-Read $exe $account.Sid 'RX'
+        Grant-Read (Join-Path $root 'probe-worker.ps1') $account.Sid 'RX'
+    }
+    Grant-Read (Join-Path $root 'helper.key') $owner.Sid 'R'
     $controller = New-Service -Name $name -BinaryPathName $binaryPath -StartupType Manual
     $controller.Dispose()
     Assert-Owned (Get-Fixture)
     Start-Service -Name $name
     Wait-State 'Running'
-    Invoke-Probe $true
-    Write-Host 'PASS: actual LocalSystem SCM service and authenticated probe'
+    Invoke-Worker $owner 'owner-running'
+    Write-Host 'PASS: standard-user signed probe to actual LocalSystem service; executable/key writes denied'
+    Invoke-Worker $foreign 'foreign-no-key'
+    Write-Host 'PASS: foreign standard user cannot read fixture key'
+    # Deliberately share this disposable test key with the other account to
+    # independently exercise OS pipe access, not just key possession.
+    Grant-Read (Join-Path $root 'helper.key') $foreign.Sid 'R'
+    Invoke-Worker $foreign 'foreign-pipe-denied'
+    Write-Host 'PASS: foreign standard user with test key denied by kernel pipe ACL'
     Stop-Service -Name $name
     Wait-State 'Stopped'
-    Invoke-Probe $false
-    Write-Host 'PASS: stopped service cannot answer'
+    Invoke-Worker $owner 'owner-stopped'
+    Write-Host 'PASS: stopped service cannot answer standard user'
     Start-Service -Name $name
     Wait-State 'Running'
-    Invoke-Probe $true
-    Write-Host 'PASS: SCM restart and authenticated probe'
+    Invoke-Worker $owner 'owner-running'
+    Write-Host 'PASS: SCM restart and authenticated standard-user probe'
 } finally {
+    try {
     $service = Get-Fixture
     if ($service) {
         Assert-Owned $service
@@ -107,6 +148,23 @@ try {
         Remove-Item -LiteralPath $root -Recurse -Force
         if (Test-Path -LiteralPath $root) { throw 'Fixture directory still exists' }
     }
-    $identity.Dispose()
+    } finally {
+        foreach ($account in $accounts) {
+            $local = Get-LocalUser -SID ([Security.Principal.SecurityIdentifier]::new($account.Sid)) -ErrorAction SilentlyContinue
+            if ($local) {
+                if ($local.Name -cne $account.Name -or $local.Description -cne $description) {
+                    throw 'Refusing to remove an unrelated account'
+                }
+                $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$($account.Sid)'"
+                if ($profile) {
+                    if ($profile.Loaded -or $profile.Special) { throw 'Fixture profile still loaded or special' }
+                    Remove-CimInstance -InputObject $profile
+                }
+                Remove-LocalUser -SID $local.SID
+                if (Get-LocalUser -SID $local.SID -ErrorAction SilentlyContinue) { throw 'Fixture account still exists' }
+            }
+        }
+        $identity.Dispose()
+    }
 }
-Write-Host 'PASS: SCM fixture removed'
+Write-Host 'PASS: SCM fixture and test accounts removed'

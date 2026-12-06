@@ -26,8 +26,12 @@ request. The only positive response is STANDARD and unavailable; no elevated
 operation or production service installation is enabled. An opt-in CI-only
 example exercises actual LocalSystem Service Control Manager registration,
 start/stop/restart and authenticated probes on a disposable Windows runner,
-with a temporary administrator/SYSTEM-only directory. This is not a signed
-production service or a standard-user privilege acceptance test. Before support, an
+with a temporary administrator/SYSTEM-writable directory. The next gate
+runs the authenticated probe under two actual disposable standard-user
+tokens, tests denial of executable/key/policy writes, verifies foreign key
+read denial and independently tests kernel pipe ACL denial even when the
+foreign fixture receives the disposable key. This is not a signed production
+service or elevated-job acceptance test. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.

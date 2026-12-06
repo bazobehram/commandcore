@@ -332,6 +332,7 @@ jobs:
       - name: Experimental Windows named-pipe helper transport safety fixture
         run: cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-ipc-experimental windows_named_pipe
       - name: Disposable actual Windows SCM helper probe lifecycle
+        timeout-minutes: 8
         shell: pwsh
         run: |
           cargo build --locked --manifest-path agent/rust/Cargo.toml --example windows_helper_probe_service --features windows-helper-ipc-experimental

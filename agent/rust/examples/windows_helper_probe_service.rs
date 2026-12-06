@@ -119,9 +119,9 @@ mod fixture {
             return Err(denied());
         }
         let root = fixture_root()?;
-        // The CI driver creates an admin/SYSTEM-only, non-inherited directory
-        // before copying the executable and fixture files. This is not a
-        // production key/policy ACL validator.
+        // The CI driver creates a protected directory and grants read-only
+        // access to the disposable user. This is not a production key/policy
+        // ACL validator.
         let owner = WindowsAccountSid::parse(fs::read_to_string(root.join("owner.sid"))?.trim())?;
         let secret = fs::read(root.join("helper.key"))?;
         if secret.len() != 48 {
@@ -140,6 +140,17 @@ mod fixture {
     pub fn run() -> io::Result<()> {
         let root = fixture_root()?;
         let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.len() == 1 && args[0] == "--pipe-denied" {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            return runtime.block_on(async {
+                match commandcore_agent_rust::windows_helper_pipe::connect_probe_pipe(
+                    &PathBuf::from(PIPE),
+                ) {
+                    Err(error) if error.raw_os_error() == Some(5) => Ok(()),
+                    _ => Err(denied()),
+                }
+            });
+        }
         if args.len() == 1 && args[0] == "--probe" {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
