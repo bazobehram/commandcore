@@ -56,7 +56,7 @@ function Invoke-Worker($account,[string]$mode) {
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $worker +
         '" -FixtureRoot "' + $root + '" -ExpectedSid "' + $account.Sid + '" -Mode ' + $mode
-    $p = Start-Process -FilePath $powershell -ArgumentList $arguments -Credential $account.Credential -LoadUserProfile -PassThru -ErrorAction Stop
+    $p = Start-Process -FilePath $powershell -ArgumentList $arguments -Credential $account.Credential -LoadUserProfile -WorkingDirectory $root -PassThru -ErrorAction Stop
     try {
         if (-not $p.WaitForExit(60000)) {
             $p.Kill()
@@ -156,6 +156,11 @@ try {
                     throw 'Refusing to remove an unrelated account'
                 }
                 $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$($account.Sid)'"
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                while ($profile -and $profile.Loaded -and [DateTime]::UtcNow -lt $deadline) {
+                    Start-Sleep -Milliseconds 200
+                    $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$($account.Sid)'"
+                }
                 if ($profile) {
                     if ($profile.Loaded -or $profile.Special) { throw 'Fixture profile still loaded or special' }
                     Remove-CimInstance -InputObject $profile

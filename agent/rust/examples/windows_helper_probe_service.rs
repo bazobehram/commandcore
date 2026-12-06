@@ -141,7 +141,9 @@ mod fixture {
         let root = fixture_root()?;
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         if args.len() == 1 && args[0] == "--pipe-denied" {
-            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
             return runtime.block_on(async {
                 match commandcore_agent_rust::windows_helper_pipe::connect_probe_pipe(
                     &PathBuf::from(PIPE),
