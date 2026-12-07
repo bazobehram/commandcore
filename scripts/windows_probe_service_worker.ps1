@@ -21,6 +21,8 @@ try {
     $key = Join-Path $FixtureRoot 'helper.key'
     Assert-AccessDenied { [IO.File]::Open($exe,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite).Dispose() }
     Assert-AccessDenied { [IO.File]::Open($key,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite).Dispose() }
+    $protectedJobFile = Join-Path $FixtureRoot 'job-fixture.txt'
+    Assert-AccessDenied { [IO.File]::OpenRead($protectedJobFile).Dispose() }
     $policy = Join-Path $FixtureRoot 'owner.sid'
     Assert-AccessDenied { [IO.File]::Open($policy,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite).Dispose() }
     if ($Mode -eq 'foreign-no-key') {
@@ -57,6 +59,7 @@ try {
         if ($identityCode -eq 0) { exit 16 }
         exit $identityCode
     }
+    if ((Invoke-NativeFixture '--job-fixture-check') -ne 44) { exit 17 }
     $actual = Invoke-NativeFixture $arg
     $expected = if ($Mode -eq 'owner-stopped') { 1 } elseif ($Mode -eq 'owner-policy-denied') { 27 } elseif ($Mode -eq 'wrong-service') { 34 } else { 0 }
     if ($actual -ne $expected) {

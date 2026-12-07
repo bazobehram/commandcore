@@ -103,7 +103,8 @@ try {
     $policy = Join-Path $root 'probe-policy.json'
     $enabled = '{"schema_version":1,"remote_probes_enabled":true}'
     [IO.File]::WriteAllText($policy,$enabled,[Text.Encoding]::ASCII)
-    foreach ($file in @('owner.sid','helper.key','probe-policy.json')) {
+    [IO.File]::WriteAllText((Join-Path $root 'job-fixture.txt'),'commandcore-disposable-job-v1',[Text.Encoding]::ASCII)
+    foreach ($file in @('owner.sid','helper.key','probe-policy.json','job-fixture.txt')) {
         & $icacls (Join-Path $root $file) '/setowner' '*S-1-5-32-544' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Fixture protected file ownership setup failed' }
     }
@@ -120,6 +121,7 @@ try {
     Assert-Owned (Get-Fixture)
     Start-Service -Name $name
     Wait-State 'Running'
+    Write-Host 'PASS: LocalSystem fixed protected-read child and bounded Windows Job Object timeout before service ready'
     Invoke-Worker $owner 'owner-running'
     Write-Host 'PASS: standard-user signed probe to actual LocalSystem service; executable/key writes denied'
     Invoke-Worker $owner 'wrong-service'

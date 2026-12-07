@@ -25,6 +25,8 @@ pub mod windows_helper_auth;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 pub mod windows_helper_config;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+pub mod windows_helper_job;
+#[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 pub mod windows_helper_pipe;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 pub mod windows_helper_scm;
