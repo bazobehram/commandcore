@@ -684,7 +684,7 @@ const linuxCommands=[
 ];
 const windowsCommands=[
     ['install','Install CommandCore on Windows PowerShell',
-        "$setup = Join-Path $env:TEMP 'commandcore-install.ps1'; Invoke-WebRequest -UseBasicParsing -Uri '"+location.origin+"/install/windows' -OutFile $setup; & $setup"],
+        "$setup = Join-Path $env:TEMP ('commandcore-install-' + [Guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri '"+location.origin+"/install/windows-standard-ready' -OutFile $setup; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup"],
     ['status','Check Agent connection',
         "& ((Get-Content (Join-Path $env:LOCALAPPDATA 'CommandCore\\Agent\\active.json') -Raw | ConvertFrom-Json).binary) status"],
     ['service','Check scheduled Agent task',"Get-ScheduledTask -TaskName 'CommandCore Agent'"]
@@ -711,25 +711,16 @@ function detectInstallOS(){
 }
 let selectedInstallOS=null,installSelectionSerial=0;
 async function verifyInstallAvailability(os,status,installCopy,serial){
-    const url=os==='linux'?'/install/linux-ready':'/install/windows';
+    const url=os==='linux'?'/install/linux-ready':'/install/windows-standard-ready';
     try{
-        const response=await fetch(url,{method:os==='linux'?'HEAD':'GET',cache:'no-store',credentials:'same-origin'});
+        const response=await fetch(url,{method:'HEAD',cache:'no-store',credentials:'same-origin',redirect:'error'});
         if(serial!==installSelectionSerial||!status.isConnected)return;
         if(!response.ok)throw Error('Installer not published');
-        if(os==='windows'){
-            const body=await response.text();
-            // The Windows installer is a template until public release tooling
-            // substitutes all trust pins. Never enable a copyable unsafe template.
-            if(body.length>65536||body.includes('__COMMANDCORE_')||
-               body.includes('commandcore.example.com')||
-               !body.includes('ReleasePublicKey')||!body.includes('VerifierSha256'))
-                throw Error('Signed Windows release is not yet packaged');
-            if(serial!==installSelectionSerial||!status.isConnected)return;
-        }
         status.textContent=os==='linux'?
             'Signed Linux installer is ready. Run as your normal user, approve enrollment and (for Full Control) the local OS administrator request.':
             'Packaged Windows Agent installer is available. Run in Windows PowerShell, approve enrollment, then confirm the connected capabilities.';
-        if(installCopy)installCopy.disabled=false;
+        if(installCopy){installCopy.disabled=false;installCopy.closest('.onboard-command').hidden=false;}
+        if(os==='windows'){const link=status.parentElement.querySelector('[data-windows-download]');if(link)link.hidden=false;}
     }catch(e){
         if(serial!==installSelectionSerial||!status.isConnected)return;
         status.textContent=os==='linux'?
@@ -750,6 +741,7 @@ function renderAddDevice(){
         (os?
         '<section class="onboard-section"><div class="onboard-section-head"><span class="onboard-step">01</span><div><h3>Install CommandCore</h3><p>'+(os==='linux'?'Run in the Linux terminal without sudo.':'Run in PowerShell as the intended Windows user.')+'</p></div></div>'+
         commandBlock('install',os)+
+        (os==='windows'?'<a data-windows-download hidden href="/install/windows-standard-ready" download="commandcore-install.ps1">Download Windows installer (.ps1)</a>':'')+
         '<p id="ccInstallerReadyStatus" class="onboard-notice" role="status">Checking signed installer availability…</p></section>'+
         '<section class="onboard-section"><div class="onboard-section-head"><span class="onboard-step">02</span><div><h3>Approve enrollment</h3><p>Verify the code and device identity in CommandCore before granting access.</p></div></div>'+
         '<ol class="onboard-instructions"><li>Run the command on the device you are adding.</li><li>Open the enrollment link printed on that device.</li><li>Verify its code and approve the requested permission.</li><li>Check that the device is online after enrollment.</li></ol>'+
@@ -767,7 +759,7 @@ function renderAddDevice(){
     });
     if(!os)return;
     const installCopy=$('detailBody').querySelector('[data-copy-command="install"]');
-    if(installCopy)installCopy.disabled=true;
+    if(installCopy){installCopy.disabled=true;if(os==='windows')installCopy.closest('.onboard-command').hidden=true;}
     const status=$('detailBody').querySelector('#ccInstallerReadyStatus');
     if(status)verifyInstallAvailability(os,status,installCopy,serial);
     $('detailBody').querySelectorAll('[data-copy-command]').forEach(button=>{
