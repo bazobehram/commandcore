@@ -1,5 +1,6 @@
 param(
     [Parameter(Mandatory=$true)][string]$Executable,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$VerifiedSha256,
     [Parameter(Mandatory=$true)][switch]$ConfirmDisposableRunner
 )
 $ErrorActionPreference = 'Stop'
@@ -90,6 +91,9 @@ try {
     $owner = New-FixtureAccount
     $foreign = New-FixtureAccount
     Copy-Item -LiteralPath $Executable -Destination $exe
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $VerifiedSha256) {
+        throw 'Copied probe fixture does not match verified candidate digest'
+    }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows_probe_service_worker.ps1') -Destination (Join-Path $root 'probe-worker.ps1')
     [IO.File]::WriteAllText((Join-Path $root 'owner.sid'),$owner.Sid,[Text.Encoding]::ASCII)
     $key = [byte[]]::new(48)

@@ -353,7 +353,8 @@ jobs:
         run: |
           cargo build --locked --manifest-path agent/rust/Cargo.toml --example windows_helper_probe_service --features windows-helper-ipc-experimental
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/windows_probe_service_smoke.ps1 -Executable ./agent/rust/target/debug/examples/windows_helper_probe_service.exe -ConfirmDisposableRunner
+          python scripts/windows_probe_release_smoke.py --executable ./agent/rust/target/debug/examples/windows_helper_probe_service.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native release verification and pinned installer packaging
         env:
           COMMANDCORE_NATIVE_VERIFIER: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe

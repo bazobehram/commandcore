@@ -37,7 +37,10 @@ reparse points, hard-linked files, nonstandard ACLs and unauthorized writes,
 and rechecks the explicit local probe opt-in and unchanged key per request.
 The disposable service tests live pause, invalid policy/ACL denial,
 unexpected key readers and key rotation requiring a service restart. This
-fixture assumes a trusted Program Files parent; it is not a general production
+fixture uses a distinct probe-only signed candidate manifest with an ephemeral
+CI key and checks the copied binary digest before SCM registration. It is not
+accepted by the production Agent or Linux helper installers. The fixture assumes
+a trusted Program Files parent; it is not a general production
 installation or filesystem trust validator. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
