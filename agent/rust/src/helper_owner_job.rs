@@ -1,0 +1,267 @@
+//! Independent owner authorization primitives for a future privileged helper.
+//! No process launch or network dispatch. The caller must supply a locally
+//! trusted key, recipient, local policy, and a pre-provisioned protected file.
+use crate::{owner_job::verify_job, policy::PermissionProfile};
+use anyhow::{ensure, Context, Result};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::{Read, Seek, SeekFrom, Write},
+};
+
+const HEADER: &[u8] = b"commandcore-owner-job-ledger-v1\n";
+const MAX_RECORDS: usize = 16_384;
+const RECORD_BYTES: usize = 129; // two lowercase SHA256 digests plus newline
+const MAX_LEDGER: usize = HEADER.len() + MAX_RECORDS * RECORD_BYTES;
+
+/// The authorized operation is reconstructed from independently signed bytes.
+/// No interpretation of unsigned transport arguments is permitted.
+pub fn verify_helper_job(
+    request: &Value,
+    public_key: &[u8; 32],
+    device_id: &str,
+    audience: &str,
+    now: i64,
+    maximum_profile: PermissionProfile,
+) -> Result<Value> {
+    ensure!(
+        request["action"] == "execute" && request["permission_profile"] == "FULL_CONTROL",
+        "unexpected helper operation"
+    );
+    let job = verify_job(
+        &request["owner_job"],
+        public_key,
+        device_id,
+        audience,
+        now,
+        maximum_profile,
+    )?;
+    ensure!(
+        job["profile"] == "FULL_CONTROL"
+            && job["execution_id"] == request["execution_id"]
+            && job["tool"] == request["tool"]
+            && job["arguments"] == request["arguments"],
+        "signed job does not match helper request"
+    );
+    Ok(job)
+}
+
+fn identity_digest(job: &Value, field: &str) -> Result<String> {
+    let device = job["device_id"].as_str().context("device missing")?;
+    let audience = job["audience"].as_str().context("audience missing")?;
+    let value = job[field].as_str().context("identity missing")?;
+    // JSON array encodes unambiguous field boundaries; include a domain
+    // so execution IDs cannot be mistaken for nonces.
+    let bytes = serde_json::to_vec(&serde_json::json!([field, device, audience, value]))?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+
+/// Provision a ledger on a newly created, empty file only. The caller must
+/// create it exclusively in an independently protected local directory.
+pub fn initialize_new_ledger(file: &mut File) -> Result<()> {
+    file.try_lock()?;
+    let result = (|| {
+        ensure!(file.metadata()?.len() == 0, "refuse resetting ledger");
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(HEADER)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    file.unlock()?;
+    result
+}
+
+/// Consume both signed identities in one durable, exclusive transaction.
+/// Call ONLY with a result of verify_helper_job and an independently checked
+/// writable file handle. Missing, malformed, full or torn ledgers fail closed;
+/// this routine never creates, truncates, repairs or expires entries.
+pub fn consume_verified_job(file: &mut File, job: &Value, now: impl FnOnce() -> i64) -> Result<()> {
+    let nonce = identity_digest(job, "nonce")?;
+    let execution = identity_digest(job, "execution_id")?;
+    let issued = job["issued_at"].as_i64().context("missing issue time")?;
+    let expires = job["expires_at"].as_i64().context("missing expiry")?;
+    // Non-blocking OS lock prevents an unbounded wait in the helper.
+    file.try_lock()?;
+    let result = (|| {
+        ensure!(file.metadata()?.len() <= MAX_LEDGER as u64, "ledger full");
+        file.seek(SeekFrom::Start(0))?;
+        let mut contents = Vec::new();
+        (&mut *file)
+            .take((MAX_LEDGER + 1) as u64)
+            .read_to_end(&mut contents)?;
+        ensure!(contents.len() <= MAX_LEDGER, "ledger full");
+        let records = contents
+            .strip_prefix(HEADER)
+            .context("invalid ledger header")?;
+        ensure!(records.len().is_multiple_of(RECORD_BYTES), "torn ledger");
+        ensure!(records.len() / RECORD_BYTES < MAX_RECORDS, "ledger full");
+        let mut nonces = HashSet::new();
+        let mut executions = HashSet::new();
+        for record in records.as_chunks::<RECORD_BYTES>().0 {
+            ensure!(
+                record[128] == b'\n'
+                    && record[..128]
+                        .iter()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b)),
+                "invalid ledger record"
+            );
+            ensure!(
+                nonces.insert(&record[..64]) && executions.insert(&record[64..128]),
+                "duplicate ledger record"
+            );
+        }
+        ensure!(
+            !nonces.contains(nonce.as_bytes()) && !executions.contains(execution.as_bytes()),
+            "owner job already consumed"
+        );
+        let current = now();
+        ensure!(
+            0 <= issued && issued <= current && current < expires,
+            "owner job expired"
+        );
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(format!("{nonce}{execution}\n").as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    file.unlock()?;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::json;
+    use std::fs::OpenOptions;
+
+    fn signed_request(nonce: &str, execution: &str, profile: &str) -> (Value, [u8; 32]) {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let job = json!({
+            "version": 1, "device_id": "fixture-device", "audience": "fixture-controller",
+            "execution_id": execution, "nonce": nonce, "issued_at": 1000, "expires_at": 1060,
+            "profile": profile, "tool": "fs.read", "arguments": {"path":"fixture"}
+        });
+        let payload = serde_json::to_vec(&job).unwrap();
+        let mut message = crate::owner_job::DOMAIN.to_vec();
+        message.extend_from_slice(&payload);
+        let signature = key.sign(&message);
+        (
+            json!({
+                "action":"execute", "permission_profile":"FULL_CONTROL",
+                "execution_id":execution,"tool":"fs.read","arguments":{"path":"fixture"},
+                "owner_job":{"payload_b64":B64.encode(payload),"signature_b64":B64.encode(signature.to_bytes())}
+            }),
+            key.verifying_key().to_bytes(),
+        )
+    }
+
+    fn checked(request: &Value, key: &[u8; 32]) -> Result<Value> {
+        verify_helper_job(
+            request,
+            key,
+            "fixture-device",
+            "fixture-controller",
+            1020,
+            PermissionProfile::FullControl,
+        )
+    }
+
+    #[test]
+    fn helper_requires_exact_independently_signed_operation() {
+        let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
+        assert!(checked(&request, &key).is_ok());
+        for (field, value) in [
+            ("action", json!("cancel")),
+            ("permission_profile", json!("STANDARD")),
+            ("execution_id", json!("different")),
+            ("tool", json!("fs.write")),
+            ("arguments", json!({"path":"different"})),
+        ] {
+            let mut altered = request.clone();
+            altered[field] = value;
+            assert!(checked(&altered, &key).is_err());
+        }
+        assert!(checked(&request, &[9; 32]).is_err());
+        let (standard, key) = signed_request(&"a".repeat(64), "execution-1", "STANDARD");
+        assert!(checked(&standard, &key).is_err());
+        assert!(verify_helper_job(
+            &request,
+            &key,
+            "other",
+            "fixture-controller",
+            1020,
+            PermissionProfile::FullControl
+        )
+        .is_err());
+        assert!(verify_helper_job(
+            &request,
+            &key,
+            "fixture-device",
+            "fixture-controller",
+            1020,
+            PermissionProfile::Standard
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn replay_rejected_after_reopen_and_identity_substitution() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger");
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        initialize_new_ledger(&mut file).unwrap();
+        let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
+        let job = checked(&request, &key).unwrap();
+        consume_verified_job(&mut file, &job, || 1020).unwrap();
+        drop(file);
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        assert!(initialize_new_ledger(&mut file).is_err());
+        assert!(consume_verified_job(&mut file, &job, || 1021).is_err());
+        for (nonce, execution) in [("a", "execution-2"), ("b", "execution-1")] {
+            let (request, key) = signed_request(&nonce.repeat(64), execution, "FULL_CONTROL");
+            assert!(
+                consume_verified_job(&mut file, &checked(&request, &key).unwrap(), || 1021)
+                    .is_err()
+            );
+        }
+        let (request, key) = signed_request(&"b".repeat(64), "execution-2", "FULL_CONTROL");
+        let next = checked(&request, &key).unwrap();
+        assert!(consume_verified_job(&mut file, &next, || 1060).is_err());
+        consume_verified_job(&mut file, &next, || 1021).unwrap();
+    }
+
+    #[test]
+    fn invalid_or_torn_ledger_is_never_repaired() {
+        let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
+        let job = checked(&request, &key).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger");
+        for bytes in [
+            b"".as_slice(),
+            b"wrong",
+            b"commandcore-owner-job-ledger-v1\npartial",
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
+            assert!(consume_verified_job(&mut file, &job, || 1020).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+}

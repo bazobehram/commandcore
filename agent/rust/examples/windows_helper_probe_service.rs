@@ -120,6 +120,7 @@ mod fixture {
         let root = fixture_root()?;
         let fixture = ProtectedProbeFixture::open(&root)?;
         let owner = fixture.owner()?;
+        commandcore_agent_rust::windows_helper_job::verify_fixture_job_lifecycle()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -136,6 +137,33 @@ mod fixture {
             )
             .await
         })
+    }
+
+    // Fixed CI-only child actions. No remotely supplied command or path.
+    pub fn job_child_exit() -> Option<i32> {
+        let arg = std::env::args_os().nth(1)?;
+        if arg != "--job-fixture-check" && arg != "--job-fixture-wait" {
+            return None;
+        }
+        if std::env::args_os().count() != 2 || !current_process_is_local_system().unwrap_or(false) {
+            return Some(44);
+        }
+        let Ok(root) = fixture_root() else {
+            return Some(44);
+        };
+        if arg == "--job-fixture-wait" {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            return Some(45);
+        }
+        Some(
+            if std::fs::read(root.join("job-fixture.txt"))
+                .is_ok_and(|bytes| bytes == b"commandcore-disposable-job-v1")
+            {
+                42
+            } else {
+                44
+            },
+        )
     }
 
     // Emit bounded, non-secret diagnostic codes for the credential worker.
@@ -284,6 +312,10 @@ mod fixture {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if let Some(code) = fixture::job_child_exit() {
+        std::process::exit(code);
+    }
     #[cfg(windows)]
     if let Some(code) = fixture::identity_exit() {
         std::process::exit(code);

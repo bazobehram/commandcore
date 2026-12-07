@@ -44,7 +44,15 @@ client also checks the expected SCM registration, configured LocalSystem account
 image path and kernel pipe server PID before sending and after reading the
 probe. This is not loaded-image attestation or production service trust. The fixture assumes
 a trusted Program Files parent; it is not a general production
-installation or filesystem trust validator. Before support, an
+installation or filesystem trust validator. During disposable SCM startup, the
+experimental fixture also starts only its own fixed child under LocalSystem,
+assigns it to a kill-on-close Job Object before resuming, verifies a protected
+read, and terminates a deliberately waiting child on timeout. No caller-
+supplied command or remote dispatch is enabled. The separate experimental owner-job
+primitives verify independently signed recipient, profile, tool and arguments
+and consume nonce/execution identity in a bounded durable ledger before any
+future dispatch. They require an independently protected local file and are
+not wired into the live helper. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.
