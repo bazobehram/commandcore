@@ -27,6 +27,8 @@ pub mod windows_helper_config;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 pub mod windows_helper_pipe;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+pub mod windows_helper_scm;
+#[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 pub mod windows_helper_server;
 
 pub use protocol::{

@@ -164,10 +164,8 @@ mod fixture {
     }
 
     pub fn probe_exit() -> Option<i32> {
-        if !std::env::args_os()
-            .nth(1)
-            .is_some_and(|arg| arg == "--probe")
-        {
+        let arg = std::env::args_os().nth(1)?;
+        if arg != "--probe" && arg != "--wrong-service" {
             return None;
         }
         if std::env::args_os().count() != 2 {
@@ -186,8 +184,31 @@ mod fixture {
             socket_path: PIPE.into(),
             secret_path: root.join("helper.key"),
         };
+        let binary = root.join("windows_helper_probe_service.exe");
+        let Some(name) = root.file_name().and_then(|name| name.to_str()) else {
+            return Some(20);
+        };
+        let wrong = root.with_file_name(format!(
+            "CommandCoreProbeFixture-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let wrong_binary = wrong.join("windows_helper_probe_service.exe");
+        let Some(wrong_name) = wrong.file_name().and_then(|name| name.to_str()) else {
+            return Some(20);
+        };
+        let (expected_name, expected_binary) = if arg == "--wrong-service" {
+            (wrong_name, wrong_binary.as_path())
+        } else {
+            (name, binary.as_path())
+        };
         Some(
-            match runtime.block_on(client.experimental_probe_checked()) {
+            match runtime.block_on(client.experimental_probe_with_peer_check(|pipe| {
+                commandcore_agent_rust::windows_helper_scm::verify_fixture_server(
+                    pipe,
+                    expected_name,
+                    expected_binary,
+                )
+            })) {
                 Ok(reply)
                     if reply["available"] == false
                         && reply["max_permission_profile"] == "STANDARD"
@@ -207,6 +228,7 @@ mod fixture {
                         Some(231) => 30,
                         _ => 23,
                     },
+                    "probe_peer" => 34,
                     "probe_key" => 24,
                     "probe_sign" => 25,
                     "probe_timeout" => 26,

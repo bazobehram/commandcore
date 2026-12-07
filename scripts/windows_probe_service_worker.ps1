@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$FixtureRoot,
     [Parameter(Mandatory=$true)][string]$ExpectedSid,
-    [Parameter(Mandatory=$true)][ValidateSet('owner-running','owner-stopped','owner-policy-denied','foreign-no-key','foreign-pipe-denied')][string]$Mode
+    [Parameter(Mandatory=$true)][ValidateSet('owner-running','owner-stopped','owner-policy-denied','wrong-service','foreign-no-key','foreign-pipe-denied')][string]$Mode
 )
 $ErrorActionPreference = 'Stop'
 function Assert-AccessDenied([scriptblock]$operation) {
@@ -29,7 +29,7 @@ try {
     }
     $keyFile = [IO.File]::OpenRead($key)
     try { if ($keyFile.Length -ne 48) { exit 12 } } finally { $keyFile.Dispose() }
-    $arg = if ($Mode -eq 'foreign-pipe-denied') { '--pipe-denied' } else { '--probe' }
+    $arg = if ($Mode -eq 'foreign-pipe-denied') { '--pipe-denied' } elseif ($Mode -eq 'wrong-service') { '--wrong-service' } else { '--probe' }
     # A credential-launched worker need not share the runner's console or
     # interactive desktop. Start the native child without a console and keep
     # its actual signed 32-bit exit code (including Windows loader failures).
@@ -58,7 +58,7 @@ try {
         exit $identityCode
     }
     $actual = Invoke-NativeFixture $arg
-    $expected = if ($Mode -eq 'owner-stopped') { 1 } elseif ($Mode -eq 'owner-policy-denied') { 27 } else { 0 }
+    $expected = if ($Mode -eq 'owner-stopped') { 1 } elseif ($Mode -eq 'owner-policy-denied') { 27 } elseif ($Mode -eq 'wrong-service') { 34 } else { 0 }
     if ($actual -ne $expected) {
         if ($actual -eq 0) { exit 14 }
         exit $actual

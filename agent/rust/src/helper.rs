@@ -236,6 +236,16 @@ impl HelperClient {
     /// converting it into the unavailable capability response.
     #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
     pub async fn experimental_probe_checked(&self) -> Result<Value> {
+        self.experimental_probe_with_peer_check(|_| Ok(())).await
+    }
+
+    /// Experimental caller-supplied peer check on the actual connected handle.
+    /// The caller must obtain its expected identity from trusted local state.
+    #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+    pub async fn experimental_probe_with_peer_check(
+        &self,
+        verify_peer: impl Fn(&tokio::net::windows::named_pipe::NamedPipeClient) -> std::io::Result<()>,
+    ) -> Result<Value> {
         use crate::{
             windows_helper_auth::verify_probe_reply,
             windows_helper_server::{read_frame, IO_TIMEOUT},
@@ -244,6 +254,7 @@ impl HelperClient {
         validate_windows_pipe(&self.socket_path).context("probe_endpoint")?;
         let mut stream = crate::windows_helper_pipe::connect_probe_pipe(&self.socket_path)
             .context("probe_connect")?;
+        verify_peer(&stream).context("probe_peer")?;
         let secret = fs::read(&self.secret_path).context("probe_key")?;
         let signed = self
             .signed(json!({"action":"probe"}))
@@ -258,6 +269,7 @@ impl HelperClient {
         .await
         .context("probe_timeout")?
         .context("probe_io")?;
+        verify_peer(&stream).context("probe_peer")?;
         verify_probe_reply(&frame, &signed, &secret)
             .map_err(|e| anyhow!(e))
             .context("probe_reply")
