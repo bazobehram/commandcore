@@ -81,6 +81,10 @@ The main-only `unsigned-windows-native-candidate.yml` workflow provides the
 exact tested, provenance-attested default Windows x64 Agent and unsigned
 review metadata. It deliberately does not sign or publish a release, create
 the acceptance record, or enable the experimental elevated helper.
+`prepare_windows_release_review.py` creates a source-pinned unsigned manifest
+for the independent Windows release namespace from that verified candidate
+and the externally reviewed release public key. It never signs or approves
+the artifact; the existing offline signing-custody process remains required.
 
 
 Disposable Windows signed-installer CI additionally verifies negative safety paths:
