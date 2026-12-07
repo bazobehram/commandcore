@@ -28,7 +28,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE,
-        FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     },
     System::SystemServices::ACCESS_ALLOWED_ACE_TYPE,
 };
@@ -165,8 +165,17 @@ fn check_acl(file: &File, protected: bool, readers: Readers<'_>) -> io::Result<(
 }
 
 fn open_checked(path: &Path, directory: bool, readers: Readers<'_>) -> io::Result<File> {
+    open_checked_access(path, directory, readers, FILE_GENERIC_READ)
+}
+
+fn open_checked_access(
+    path: &Path,
+    directory: bool,
+    readers: Readers<'_>,
+    access: u32,
+) -> io::Result<File> {
     let file = OpenOptions::new()
-        .access_mode(FILE_GENERIC_READ)
+        .access_mode(access)
         .share_mode(if directory {
             FILE_SHARE_READ | FILE_SHARE_WRITE
         } else {
@@ -250,6 +259,70 @@ impl ProtectedProbeFixture {
         };
         fixture.check()?;
         Ok(fixture)
+    }
+
+    /// Disposable startup acceptance only. The administrator provisions an
+    /// independently signed fixed marker-read request and a fresh ledger.
+    /// The fixed clock below is solely a CI vector clock, not live admission.
+    /// Returns true only for the first authorized fixture invocation.
+    pub fn verify_fixture_owner_admission(&self) -> io::Result<bool> {
+        use crate::{
+            helper_owner_job::{consume_verified_job, verify_helper_job},
+            policy::PermissionProfile,
+        };
+        self.check()?;
+        let public: [u8; 32] = read_bounded(
+            &self.root,
+            "owner-job-public.bin",
+            32,
+            Readers::PrivilegedOnly,
+        )?
+        .try_into()
+        .map_err(|_| denied())?;
+        let request = read_bounded(
+            &self.root,
+            "owner-job-request.json",
+            8192,
+            Readers::PrivilegedOnly,
+        )?;
+        let request: serde_json::Value = serde_json::from_slice(&request).map_err(|_| denied())?;
+        let job = verify_helper_job(
+            &request,
+            &public,
+            "fixture-device",
+            "fixture-controller",
+            1020,
+            PermissionProfile::FullControl,
+        )
+        .map_err(|_| denied())?;
+        // This test cannot turn signed data into caller-selected operations.
+        if job["tool"] != "fs.read"
+            || job["arguments"] != serde_json::json!({"path":"job-fixture.txt"})
+        {
+            return Err(denied());
+        }
+        let mode = read_bounded(
+            &self.root,
+            "owner-job-mode.txt",
+            16,
+            Readers::PrivilegedOnly,
+        )?;
+        let mut ledger = open_checked_access(
+            &self.root.join("owner-job-ledger.txt"),
+            false,
+            Readers::PrivilegedOnly,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+        )?;
+        match (
+            mode.as_slice(),
+            consume_verified_job(&mut ledger, &job, || 1020),
+        ) {
+            (b"fresh", Ok(())) => Ok(true),
+            (b"replay", Err(error)) if error.to_string() == "owner job already consumed" => {
+                Ok(false)
+            }
+            _ => Err(denied()),
+        }
     }
 
     pub fn owner(&self) -> io::Result<WindowsAccountSid> {

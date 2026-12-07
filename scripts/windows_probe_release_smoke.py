@@ -62,6 +62,41 @@ def main() -> None:
             "PASS: actual compiled Windows probe fixture signed and verified with ephemeral CI key",
             flush=True,
         )
+        # A separate ephemeral owner key signs only the fixed acceptance vector.
+        # No private owner key is copied into the SCM fixture.
+        owner_key = Ed25519PrivateKey.generate()
+        job = {
+            "version": 1,
+            "device_id": "fixture-device",
+            "audience": "fixture-controller",
+            "execution_id": "fixture-read-once",
+            "nonce": os.urandom(32).hex(),
+            "issued_at": 1000,
+            "expires_at": 1060,
+            "profile": "FULL_CONTROL",
+            "tool": "fs.read",
+            "arguments": {"path": "job-fixture.txt"},
+        }
+        payload = canonical(job)
+        request = {
+            "action": "execute",
+            "permission_profile": "FULL_CONTROL",
+            "execution_id": job["execution_id"],
+            "tool": job["tool"],
+            "arguments": job["arguments"],
+            "owner_job": {
+                "payload_b64": base64.b64encode(payload).decode(),
+                "signature_b64": base64.b64encode(
+                    owner_key.sign(b"commandcore-owner-job-v1\0" + payload)
+                ).decode(),
+            },
+        }
+        owner_public = stage / "owner-job-public.bin"
+        owner_request = stage / "owner-job-request.json"
+        owner_public.write_bytes(
+            owner_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        )
+        owner_request.write_bytes(canonical(request))
         subprocess.run(
             [
                 "pwsh",
@@ -73,6 +108,10 @@ def main() -> None:
                 str(artifact),
                 "-VerifiedSha256",
                 checked["sha256"],
+                "-OwnerJobPublicKeyFile",
+                str(owner_public),
+                "-OwnerJobRequestFile",
+                str(owner_request),
                 "-ConfirmDisposableRunner",
             ],
             check=True,

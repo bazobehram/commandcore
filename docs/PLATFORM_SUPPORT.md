@@ -52,7 +52,10 @@ supplied command or remote dispatch is enabled. The separate experimental owner-
 primitives verify independently signed recipient, profile, tool and arguments
 and consume nonce/execution identity in a bounded durable ledger before any
 future dispatch. They require an independently protected local file and are
-not wired into the live helper. Before support, an
+not wired into live remote dispatch. The disposable SCM startup test uses
+a separate ephemeral owner key and fixed-clock signed marker-read vector,
+administrator-only request/key/mode/ledger files, and a real restart to
+confirm a consumed operation is rejected without repeating its child action. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.

@@ -120,7 +120,9 @@ mod fixture {
         let root = fixture_root()?;
         let fixture = ProtectedProbeFixture::open(&root)?;
         let owner = fixture.owner()?;
-        commandcore_agent_rust::windows_helper_job::verify_fixture_job_lifecycle()?;
+        if fixture.verify_fixture_owner_admission()? {
+            commandcore_agent_rust::windows_helper_job::verify_fixture_job_lifecycle()?;
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;

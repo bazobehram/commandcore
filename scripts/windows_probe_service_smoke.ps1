@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$VerifiedSha256,
+    [Parameter(Mandatory=$true)][string]$OwnerJobPublicKeyFile,
+    [Parameter(Mandatory=$true)][string]$OwnerJobRequestFile,
     [Parameter(Mandatory=$true)][switch]$ConfirmDisposableRunner
 )
 $ErrorActionPreference = 'Stop'
@@ -104,7 +106,13 @@ try {
     $enabled = '{"schema_version":1,"remote_probes_enabled":true}'
     [IO.File]::WriteAllText($policy,$enabled,[Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $root 'job-fixture.txt'),'commandcore-disposable-job-v1',[Text.Encoding]::ASCII)
-    foreach ($file in @('owner.sid','helper.key','probe-policy.json','job-fixture.txt')) {
+    Copy-Item -LiteralPath $OwnerJobPublicKeyFile -Destination (Join-Path $root 'owner-job-public.bin')
+    Copy-Item -LiteralPath $OwnerJobRequestFile -Destination (Join-Path $root 'owner-job-request.json')
+    $ledger = Join-Path $root 'owner-job-ledger.txt'
+    $mode = Join-Path $root 'owner-job-mode.txt'
+    [IO.File]::WriteAllText($ledger,"commandcore-owner-job-ledger-v1`n",[Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText($mode,'fresh',[Text.Encoding]::ASCII)
+    foreach ($file in @('owner.sid','helper.key','probe-policy.json','job-fixture.txt','owner-job-public.bin','owner-job-request.json','owner-job-ledger.txt','owner-job-mode.txt')) {
         & $icacls (Join-Path $root $file) '/setowner' '*S-1-5-32-544' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Fixture protected file ownership setup failed' }
     }
@@ -121,6 +129,9 @@ try {
     Assert-Owned (Get-Fixture)
     Start-Service -Name $name
     Wait-State 'Running'
+    $consumed = [IO.File]::ReadAllText($ledger,[Text.Encoding]::ASCII)
+    if ($consumed -cnotmatch '\Acommandcore-owner-job-ledger-v1\n[0-9a-f]{128}\n\z') { throw 'Expected exactly one durably consumed owner job' }
+    Write-Host 'PASS: independent signed fixed job durably consumed before protected child lifecycle'
     Write-Host 'PASS: LocalSystem fixed protected-read child and bounded Windows Job Object timeout before service ready'
     Invoke-Worker $owner 'owner-running'
     Write-Host 'PASS: standard-user signed probe to actual LocalSystem service; executable/key writes denied'
@@ -185,9 +196,12 @@ try {
     Wait-State 'Stopped'
     Invoke-Worker $owner 'owner-stopped'
     Write-Host 'PASS: stopped service cannot answer standard user'
+    [IO.File]::WriteAllText($mode,'replay',[Text.Encoding]::ASCII)
     Start-Service -Name $name
     Wait-State 'Running'
     Invoke-Worker $owner 'owner-running'
+    if ([IO.File]::ReadAllText($ledger,[Text.Encoding]::ASCII) -cne $consumed) { throw 'Replayed job changed durable ledger' }
+    Write-Host 'PASS: independently signed consumed job rejected across real SCM restart'
     Write-Host 'PASS: SCM restart and authenticated standard-user probe using rotated key'
 } finally {
     try {
