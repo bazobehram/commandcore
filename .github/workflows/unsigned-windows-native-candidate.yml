@@ -1,0 +1,112 @@
+name: Unsigned Windows x86_64 Agent review candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/unsigned-windows-native-candidate.yml'
+      - 'scripts/package_unsigned_windows_candidate.py'
+      - 'tests/test_package_unsigned_windows_candidate.py'
+      - 'scripts/verify_windows_helper_probe_release.py'
+      - 'scripts/verify_native_agent_release.py'
+      - 'install/windows.ps1'
+      - 'scripts/package_installers.py'
+      - 'scripts/windows_signed_installer*.py'
+      - 'scripts/windows_signed_installer*.ps1'
+      - 'scripts/enrollment_smoke.py'
+      - 'apps/server/commandcore_server/distribution.py'
+      - 'rust-toolchain.toml'
+      - 'VERSION'
+      - 'agent/rust/Cargo.toml'
+      - 'agent/rust/Cargo.lock'
+      - 'agent/rust/src/**'
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-windows-candidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Validate exact source and package version
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) { throw 'Source mismatch' }
+          python -c "import pathlib,tomllib; assert pathlib.Path('VERSION').read_text().strip() == tomllib.loads(pathlib.Path('agent/rust/Cargo.toml').read_text())['package']['version']"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare isolated pinned Windows Rust toolchain
+        shell: pwsh
+        run: |
+          $env:RUSTUP_HOME = Join-Path $env:RUNNER_TEMP ('cc-rustup-' + [Guid]::NewGuid().ToString('N'))
+          "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
+          $match = [regex]::Match((Get-Content rust-toolchain.toml -Raw), '(?m)^channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$')
+          if (-not $match.Success) { throw 'Expected an exact Rust toolchain version' }
+          $toolchain = $match.Groups[1].Value + '-x86_64-pc-windows-msvc'
+          rustup toolchain install $toolchain --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+      - name: Locked default Agent build (no experimental helper)
+        shell: pwsh
+        run: |
+          cargo test --locked --no-default-features --manifest-path agent/rust/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked --no-default-features --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -r requirements-dev.txt -e . -e ./agent
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real native signed-install and core enrollment acceptance
+        shell: pwsh
+        env:
+          COMMANDCORE_NATIVE_VERIFIER: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe
+          COMMANDCORE_ENROLLMENT_AGENT_BIN: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe
+        run: |
+          python scripts/native_release_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/windows_signed_installer_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/enrollment_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package and verify the exact tested unsigned Agent
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          python scripts/package_unsigned_windows_candidate.py prepare --binary agent/rust/target/release/commandcore-agent-rust.exe --output dist/unsigned-windows-candidate --source-sha $env:GITHUB_SHA --version $version --cargo-lock agent/rust/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/package_unsigned_windows_candidate.py verify --output dist/unsigned-windows-candidate --source-sha $env:GITHUB_SHA --version $version --cargo-lock agent/rust/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Attest exact native Windows binary and build metadata
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            dist/unsigned-windows-candidate/commandcore-agent-windows-x86_64.exe
+            dist/unsigned-windows-candidate/UNSIGNED_BUILD_METADATA.json
+          create-storage-record: false
+      - name: Verify native Windows build provenance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($file in @('dist/unsigned-windows-candidate/commandcore-agent-windows-x86_64.exe','dist/unsigned-windows-candidate/UNSIGNED_BUILD_METADATA.json')) {
+            gh attestation verify $file --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/unsigned-windows-native-candidate.yml" --source-ref refs/heads/main --source-digest $env:GITHUB_SHA --deny-self-hosted-runners
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Output 'NATIVE_BUILD_PROVENANCE=VERIFIED; RELEASE_SIGNATURE=NOT_PERFORMED'
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: unsigned-windows-x86_64-agent-review-candidate
+          path: dist/unsigned-windows-candidate/
+          if-no-files-found: error
+          retention-days: 14

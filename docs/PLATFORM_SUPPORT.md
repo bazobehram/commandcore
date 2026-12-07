@@ -75,6 +75,11 @@ record is operator-controlled evidence, not remote attestation; never create
 it merely because hosted CI passes. The Windows Standard gate verifies the
 signature, same-origin URLs, exact artifact digest, installer pins and
 acceptance-record digest. It does not enable or advertise FULL_CONTROL.
+The main-only `unsigned-windows-native-candidate.yml` workflow provides the
+exact tested, provenance-attested default Windows x64 Agent and unsigned
+review metadata. It deliberately does not sign or publish a release, create
+the acceptance record, or enable the experimental elevated helper.
+
 
 Disposable Windows signed-installer CI additionally verifies negative safety paths:
 normal-user repeat installation and attempted `-Upgrade` without the existing
