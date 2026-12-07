@@ -147,6 +147,30 @@ try {
     }
     Invoke-Worker $owner 'owner-running'
     Write-Host 'PASS: live policy pause, malformed policy and untrusted policy ACL deny; restore succeeds'
+    # A live service must reject an unexpected additional key reader even
+    # when the selected user's signed request is otherwise valid.
+    Grant-Read (Join-Path $root 'helper.key') $foreign.Sid 'R'
+    try {
+        Wait-State 'Running'
+        Invoke-Worker $owner 'owner-policy-denied'
+    } finally {
+        & $icacls (Join-Path $root 'helper.key') '/remove:g' ('*' + $foreign.Sid) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Key ACL restore failed' }
+    }
+    Invoke-Worker $owner 'owner-running'
+    Write-Host 'PASS: live unexpected key reader denies owner probe; ACL restore succeeds'
+    # Rotate only this disposable fixture's key. The live instance retains the
+    # old key and must refuse the new one until the explicit service restart.
+    $nextKey = [byte[]]::new(48)
+    [Security.Cryptography.RandomNumberGenerator]::Fill($nextKey)
+    try {
+        [IO.File]::WriteAllBytes((Join-Path $root 'helper.key'),$nextKey)
+    } finally {
+        [Array]::Clear($nextKey,0,$nextKey.Length)
+    }
+    Wait-State 'Running'
+    Invoke-Worker $owner 'owner-policy-denied'
+    Write-Host 'PASS: rotated key not accepted by existing service instance'
     Stop-Service -Name $name
     Wait-State 'Stopped'
     Invoke-Worker $owner 'owner-stopped'
@@ -154,7 +178,7 @@ try {
     Start-Service -Name $name
     Wait-State 'Running'
     Invoke-Worker $owner 'owner-running'
-    Write-Host 'PASS: SCM restart and authenticated standard-user probe'
+    Write-Host 'PASS: SCM restart and authenticated standard-user probe using rotated key'
 } finally {
     try {
     $service = Get-Fixture

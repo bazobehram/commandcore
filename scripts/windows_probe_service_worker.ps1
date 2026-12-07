@@ -30,15 +30,39 @@ try {
     $keyFile = [IO.File]::OpenRead($key)
     try { if ($keyFile.Length -ne 48) { exit 12 } } finally { $keyFile.Dispose() }
     $arg = if ($Mode -eq 'foreign-pipe-denied') { '--pipe-denied' } else { '--probe' }
-    $process = Start-Process -FilePath $exe -ArgumentList $arg -PassThru -NoNewWindow
-    try {
-        if (-not $process.WaitForExit(10000)) { $process.Kill(); $process.WaitForExit(); exit 13 }
-        $expected = if ($Mode -eq 'owner-stopped') { 1 } elseif ($Mode -eq 'owner-policy-denied') { 27 } else { 0 }
-        if ($process.ExitCode -ne $expected) {
-            if ($process.ExitCode -ge 20 -and $process.ExitCode -le 31) { exit $process.ExitCode }
-            exit 14
-        }
-    } finally { $process.Dispose() }
+    # A credential-launched worker need not share the runner's console or
+    # interactive desktop. Start the native child without a console and keep
+    # its actual signed 32-bit exit code (including Windows loader failures).
+    function Invoke-NativeFixture([string]$argument) {
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = $exe
+        $info.Arguments = $argument
+        $info.WorkingDirectory = $FixtureRoot
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $process = [Diagnostics.Process]::Start($info)
+        try {
+            if (-not $process.WaitForExit(10000)) {
+                $process.Kill()
+                $process.WaitForExit()
+                return 13
+            }
+            return [int]$process.ExitCode
+        } finally { $process.Dispose() }
+    }
+    # Distinguish an executable/loader failure from an IPC failure before
+    # contacting the service. The native fixture independently checks its SID.
+    $identityCode = Invoke-NativeFixture ('--check-user ' + $ExpectedSid)
+    if ($identityCode -ne 42) {
+        if ($identityCode -eq 0) { exit 16 }
+        exit $identityCode
+    }
+    $actual = Invoke-NativeFixture $arg
+    $expected = if ($Mode -eq 'owner-stopped') { 1 } elseif ($Mode -eq 'owner-policy-denied') { 27 } else { 0 }
+    if ($actual -ne $expected) {
+        if ($actual -eq 0) { exit 14 }
+        exit $actual
+    }
     exit 0
 } catch {
     # Never output the fixture key, password, or the exception's command text.

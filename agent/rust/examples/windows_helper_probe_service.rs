@@ -139,6 +139,30 @@ mod fixture {
     }
 
     // Emit bounded, non-secret diagnostic codes for the credential worker.
+    pub fn identity_exit() -> Option<i32> {
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.first().is_none_or(|arg| arg != "--check-user") {
+            return None;
+        }
+        if args.len() != 2 {
+            return Some(32);
+        }
+        let Some(expected) = args[1].to_str() else {
+            return Some(32);
+        };
+        Some(
+            if commandcore_agent_rust::windows_helper_pipe::current_process_matches_account(
+                expected,
+            )
+            .unwrap_or(false)
+            {
+                42
+            } else {
+                33
+            },
+        )
+    }
+
     pub fn probe_exit() -> Option<i32> {
         if !std::env::args_os()
             .nth(1)
@@ -238,6 +262,10 @@ mod fixture {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if let Some(code) = fixture::identity_exit() {
+        std::process::exit(code);
+    }
     #[cfg(windows)]
     if let Some(code) = fixture::probe_exit() {
         std::process::exit(code);
