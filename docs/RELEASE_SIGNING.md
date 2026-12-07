@@ -82,6 +82,13 @@ reviewed manifest digest, then verifies the candidate again before signing.
 It creates the verified acceptance-only feed in a new output directory. Never
 run this wrapper on an enrolled machine or public CI runner. The externally
 held release key is not exported or copied into the output.
+For an already provisioned, non-enrolled offline Linux PEM signing
+workstation, use `sign_windows_agent_review_offline.py` instead of DPAPI.
+The existing key must match the independently trusted native release public
+key and fingerprint. Run as the dedicated non-root local signer, verify CI
+provenance first and confirm the exact manifest digest at the operator
+console. No private key migration is required; the same acceptance-only
+feed is verified before output. This is not automatic approval.
 `stage_windows_signed_review.py` independently reconstructs the reviewed
 manifest, checks its exact signature and binary, then prepares the separate
 Windows versioned feed and pinned installer for isolated acceptance. It
