@@ -509,6 +509,7 @@ describe('Workspace component: authenticated session lifecycle', () => {
     const component = fixture.componentInstance;
 
     component.openAdd('windows');
+    await vi.waitFor(() => expect(component.windowsInstallChecked()).toBe(true));
     fixture.detectChanges();
     expect(component.installPlatform()).toBe('windows');
     expect(fixture.nativeElement.querySelector('.platform-preview')?.textContent).toContain('Preview');
@@ -520,6 +521,28 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(component.installPlatform()).toBe('linux');
     expect(fixture.nativeElement.querySelectorAll('.command-copy')).toHaveLength(0);
     expect(linux.getAttribute('aria-pressed')).toBe('true');
+    fixture.destroy();
+  });
+
+  it('offers the Windows command and download only after the reviewed Standard readiness gate passes', async () => {
+    const routes: Record<string, Reply> = {...loggedInApi, 'HEAD /install/windows-standard-ready': {status: 200}};
+    stubApi(routes);
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    component.openAdd('windows');
+    await vi.waitFor(() => expect(component.windowsInstallChecked()).toBe(true));
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelectorAll('.command-copy')).toHaveLength(1);
+    expect(host.querySelector('.command-copy code')?.textContent).toContain('/install/windows-standard-ready');
+    expect(host.querySelector('a[download="commandcore-install.ps1"]')?.getAttribute('href')).toBe('/install/windows-standard-ready');
+    expect(host.querySelector('.platform-intro')?.textContent).toContain('Standard permission');
+    routes['HEAD /install/windows-standard-ready'] = {status: 503};
+    await component.checkWindowsInstall();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.command-copy')).toHaveLength(0);
+    expect(host.querySelector('a[download]')).toBeNull();
+    expect(host.querySelector('.platform-preview')?.textContent).toContain('Preview');
     fixture.destroy();
   });
 

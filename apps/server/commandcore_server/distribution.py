@@ -153,6 +153,159 @@ def _standard_linux_script(root: Path, public_base_url: str) -> str:
     )
 
 
+def _standard_windows_script(root: Path, public_base_url: str) -> str:
+    """Serve only a reviewed Windows Standard release, independently of Linux.
+
+    Publication is an operator decision after real interactive VM acceptance.
+    This gate checks exact reviewed public pins; a CI artifact alone is not
+    acceptance. The installer verifies the downloaded executable again.
+    """
+    config = json.loads(
+        _read_published(root, "windows-standard-onboarding.json", 8192),
+        object_pairs_hook=_unique_object,
+    )
+    if (
+        not isinstance(config, dict)
+        or set(config)
+        != {
+            "schema_version",
+            "server_url",
+            "version",
+            "source_commit_sha",
+            "agent_public_key_b64",
+            "installer_sha256",
+            "manifest_sha256",
+            "acceptance_evidence_sha256",
+        }
+        or type(config["schema_version"]) is not int
+        or config["schema_version"] != 1
+    ):
+        raise ValueError("invalid Windows onboarding pins")
+    origin = config["server_url"]
+    parsed = urlsplit(origin)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.port not in (None, 443)
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or any(ord(c) <= 32 or ord(c) == 127 for c in origin)
+        or origin != public_base_url.rstrip("/")
+    ):
+        raise ValueError("Windows release origin mismatch")
+    version = config["version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?", version):
+        raise ValueError("invalid Windows version")
+    if not re.fullmatch(r"[a-f0-9]{40}", config["source_commit_sha"]):
+        raise ValueError("invalid reviewed source")
+    for field in ("installer_sha256", "manifest_sha256", "acceptance_evidence_sha256"):
+        if not re.fullmatch(r"[a-f0-9]{64}", config[field]):
+            raise ValueError("invalid Windows release digest")
+    evidence = _read_published(root, "windows-standard-acceptance.json", 65536)
+    if hashlib.sha256(evidence).hexdigest() != config["acceptance_evidence_sha256"]:
+        raise ValueError("Windows acceptance record pin mismatch")
+    record = json.loads(evidence, object_pairs_hook=_unique_object)
+    if record != {
+        "schema_version": 1,
+        "status": "accepted",
+        "platform": "windows",
+        "architecture": "x86_64",
+        "permission_ceiling": "STANDARD",
+        "version": version,
+        "source_commit_sha": config["source_commit_sha"],
+        "manifest_sha256": config["manifest_sha256"],
+        "installer_sha256": config["installer_sha256"],
+        "checks": [
+            "interactive_install",
+            "enrollment",
+            "logon_startup",
+            "reconnect",
+            "signed_update",
+            "rollback",
+            "uninstall",
+        ],
+    }:
+        raise ValueError("Windows interactive acceptance record required")
+    public = base64.b64decode(config["agent_public_key_b64"], validate=True)
+    if len(public) != 32:
+        raise ValueError("invalid Windows release key")
+    raw = _read_published(root, f"{version}/manifest.json", 1048576)
+    if hashlib.sha256(raw).hexdigest() != config["manifest_sha256"]:
+        raise ValueError("Windows manifest pin mismatch")
+    manifest = json.loads(raw, object_pairs_hook=_unique_object)
+    if (
+        manifest.get("schema_version") != 1
+        or manifest.get("product") != "commandcore-agent"
+        or manifest.get("version") != version
+        or manifest.get("source_commit_sha") != config["source_commit_sha"]
+        or manifest.get("signing_key_id") != hashlib.sha256(public).hexdigest()[:16]
+    ):
+        raise ValueError("invalid Windows release identity")
+    signature = base64.b64decode(manifest["signature"], validate=True)
+    Ed25519PublicKey.from_public_bytes(public).verify(
+        signature,
+        json.dumps(
+            {k: v for k, v in manifest.items() if k != "signature"},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode(),
+    )
+    artifacts = manifest["artifacts"]
+    if not isinstance(artifacts, list) or len(artifacts) != 1:
+        raise ValueError("separate Windows-only manifest required")
+    item = artifacts[0]
+    name = "commandcore-agent-windows-x86_64.exe"
+    relative = f"{version}/{name}"
+    artifact_url = f"{origin}/releases/agent/{relative}"
+    artifact = root / relative
+    if (
+        item.get("platform") != "windows"
+        or item.get("architecture") != "x86_64"
+        or item.get("kind") != "executable"
+        or item.get("filename") != name
+        or item.get("implementation", "rust") != "rust"
+        or item.get("url") != artifact_url
+        or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])
+        or type(item["size"]) is not int
+        or not 0 < item["size"] <= 134217728
+        or artifact.resolve() != artifact
+        or not artifact.is_file()
+        or artifact.stat().st_size != item["size"]
+    ):
+        raise ValueError("invalid or missing Windows executable")
+    digest = hashlib.sha256()
+    count = 0
+    with artifact.open("rb") as stream:
+        while chunk := stream.read(1048576):
+            count += len(chunk)
+            if count > item["size"]:
+                raise ValueError("Windows executable size changed")
+            digest.update(chunk)
+    if count != item["size"] or digest.hexdigest() != item["sha256"]:
+        raise ValueError("Windows executable pin mismatch")
+    script = _read_published(root, "windows.ps1", 65536)
+    if hashlib.sha256(script).hexdigest() != config["installer_sha256"]:
+        raise ValueError("Windows installer pin mismatch")
+    body = script.decode("utf-8")
+    manifest_url = f"{origin}/releases/agent/{version}/manifest.json"
+    pins = (
+        f"[string]$Server = '{origin}'",
+        f"[string]$ManifestUrl = '{manifest_url}'",
+        f"[string]$ReleasePublicKey = '{config['agent_public_key_b64']}'",
+        f"[string]$VerifierUrl = '{artifact_url}'",
+        f"[string]$VerifierSha256 = '{item['sha256']}'",
+    )
+    if "__COMMANDCORE_" in body.replace("StartsWith('__COMMANDCORE_')", "") or any(
+        body.count(pin) != 1 for pin in pins
+    ):
+        raise ValueError("unpackaged Windows installer")
+    return body
+
+
 def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, str]:
     """Validate the same-origin signed helper inventory for every advertised target."""
     origin = data["server_url"].rstrip("/")
@@ -459,6 +612,38 @@ def install_distribution_routes(
     @app.head("/install/windows", include_in_schema=False)
     def windows_installer():
         return published("windows.ps1", "text/plain")
+
+    @app.api_route(
+        "/install/windows-standard-ready",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    def windows_standard_ready():
+        try:
+            if root is None:
+                raise ValueError("unpublished")
+            content = _standard_windows_script(root, public_base_url)
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            UnicodeError,
+            InvalidSignature,
+        ):
+            raise HTTPException(
+                503, "Signed Windows Standard installer is not ready"
+            ) from None
+        return Response(
+            content=content,
+            media_type="text/plain",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+                "Content-Disposition": 'attachment; filename="commandcore-install.ps1"',
+            },
+        )
 
     @app.get("/install/uninstall-windows", include_in_schema=False)
     @app.head("/install/uninstall-windows", include_in_schema=False)

@@ -59,7 +59,27 @@ startup, enrollment, reconnect or upgrade. It refuses Windows 10, Server,
 ARM64, 32-bit PowerShell and physical hosts before its Task Scheduler changes;
 CI exercises these denials without a desktop VM. A successful platform check
 does not prove a virtual machine's identity or substitute for observed
-sign-out/sign-in and reboot. Windows remains Preview.
+sign-out/sign-in and reboot. Windows remains Preview. The Add Device panel checks
+`HEAD /install/windows-standard-ready` and displays a one-command PowerShell
+installation and a downloadable `.ps1` only when that gate succeeds. The
+same endpoint refuses an unreviewed or missing release. It is independent of
+the Linux readiness endpoints.
+
+The feed operator must publish the packaged `windows.ps1`, the independently
+signed Windows-only versioned manifest and x64 executable, and the reviewed
+`windows-standard-onboarding.json` pins together with the matching
+`windows-standard-acceptance.json` record. The record binds the exact source,
+version, manifest and installer digests and all interactive install, enrollment,
+logon startup, reconnect, signed update, rollback and uninstall checks. The
+record is operator-controlled evidence, not remote attestation; never create
+it merely because hosted CI passes. The Windows Standard gate verifies the
+signature, same-origin URLs, exact artifact digest, installer pins and
+acceptance-record digest. It does not enable or advertise FULL_CONTROL.
+The main-only `unsigned-windows-native-candidate.yml` workflow provides the
+exact tested, provenance-attested default Windows x64 Agent and unsigned
+review metadata. It deliberately does not sign or publish a release, create
+the acceptance record, or enable the experimental elevated helper.
+
 
 Disposable Windows signed-installer CI additionally verifies negative safety paths:
 normal-user repeat installation and attempted `-Upgrade` without the existing

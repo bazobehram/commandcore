@@ -109,6 +109,13 @@ def package(
             raise ValueError("manifest_requires_https")
     windows = (root / "install/windows.ps1").read_text(encoding="utf-8")
     if manifest_url:
+        origin = urlsplit(manifest_url)
+        server_origin = f"{origin.scheme}://{origin.netloc}"
+        windows = windows.replace(
+            "[string]$Server = 'https://commandcore.example.com'",
+            "[string]$Server = '" + server_origin.replace("'", "''") + "'",
+            1,
+        )
         windows = windows.replace(
             "[string]$ManifestUrl = ''",
             "[string]$ManifestUrl = '" + manifest_url.replace("'", "''") + "'",
