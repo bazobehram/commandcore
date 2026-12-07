@@ -66,7 +66,9 @@ same endpoint refuses an unreviewed or missing release. It is independent of
 the Linux readiness endpoints.
 
 The feed operator must publish the packaged `windows.ps1`, the independently
-signed Windows-only versioned manifest and x64 executable, and the reviewed
+signed Windows-only versioned manifest and x64 executable under
+`windows/<version>/` (served at `/releases/windows-agent/<version>/`),
+and the reviewed
 `windows-standard-onboarding.json` pins together with the matching
 `windows-standard-acceptance.json` record. The record binds the exact source,
 version, manifest and installer digests and all interactive install, enrollment,
@@ -79,6 +81,10 @@ The main-only `unsigned-windows-native-candidate.yml` workflow provides the
 exact tested, provenance-attested default Windows x64 Agent and unsigned
 review metadata. It deliberately does not sign or publish a release, create
 the acceptance record, or enable the experimental elevated helper.
+`prepare_windows_release_review.py` creates a source-pinned unsigned manifest
+for the independent Windows release namespace from that verified candidate
+and the externally reviewed release public key. It never signs or approves
+the artifact; the existing offline signing-custody process remains required.
 
 
 Disposable Windows signed-installer CI additionally verifies negative safety paths:

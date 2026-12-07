@@ -232,7 +232,7 @@ def _standard_windows_script(root: Path, public_base_url: str) -> str:
     public = base64.b64decode(config["agent_public_key_b64"], validate=True)
     if len(public) != 32:
         raise ValueError("invalid Windows release key")
-    raw = _read_published(root, f"{version}/manifest.json", 1048576)
+    raw = _read_published(root, f"windows/{version}/manifest.json", 1048576)
     if hashlib.sha256(raw).hexdigest() != config["manifest_sha256"]:
         raise ValueError("Windows manifest pin mismatch")
     manifest = json.loads(raw, object_pairs_hook=_unique_object)
@@ -260,8 +260,8 @@ def _standard_windows_script(root: Path, public_base_url: str) -> str:
     item = artifacts[0]
     name = "commandcore-agent-windows-x86_64.exe"
     relative = f"{version}/{name}"
-    artifact_url = f"{origin}/releases/agent/{relative}"
-    artifact = root / relative
+    artifact_url = f"{origin}/releases/windows-agent/{relative}"
+    artifact = root / "windows" / relative
     if (
         item.get("platform") != "windows"
         or item.get("architecture") != "x86_64"
@@ -291,7 +291,7 @@ def _standard_windows_script(root: Path, public_base_url: str) -> str:
     if hashlib.sha256(script).hexdigest() != config["installer_sha256"]:
         raise ValueError("Windows installer pin mismatch")
     body = script.decode("utf-8")
-    manifest_url = f"{origin}/releases/agent/{version}/manifest.json"
+    manifest_url = f"{origin}/releases/windows-agent/{version}/manifest.json"
     pins = (
         f"[string]$Server = '{origin}'",
         f"[string]$ManifestUrl = '{manifest_url}'",
@@ -671,6 +671,24 @@ def install_distribution_routes(
         }:
             raise HTTPException(404, "Unknown artifact")
         return published(f"{version}/{filename}", "application/octet-stream", True)
+
+    @app.api_route(
+        "/releases/windows-agent/{version}/{filename}",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    def windows_version_file(version: str, filename: str):
+        # Independent immutable platform namespace: a Windows manifest must
+        # never replace the same-version Linux manifest.
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?", version):
+            raise HTTPException(404, "Unknown Windows release")
+        if filename == "manifest.json":
+            media = "application/json"
+        elif filename == "commandcore-agent-windows-x86_64.exe":
+            media = "application/octet-stream"
+        else:
+            raise HTTPException(404, "Unknown Windows artifact")
+        return published(f"windows/{version}/{filename}", media, True)
 
     @app.api_route(
         "/releases/helper/{release_id}/{filename}",
