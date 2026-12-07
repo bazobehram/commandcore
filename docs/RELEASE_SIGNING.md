@@ -69,6 +69,20 @@ is performed. Keep the signer isolated; transfer only approved signed artifacts.
 The original PEM-based offline signer remains available. Never substitute a
 private QA key for the official public release key.
 
+### Windows x64 native Agent review handoff
+
+Verify the main-only unsigned Windows candidate's GitHub provenance first.
+Use `prepare_windows_release_review.py` with the reviewed source SHA, lock,
+version, HTTPS origin and independently trusted release public key. The
+existing isolated Agent release signer signs only that reviewed manifest.
+`stage_windows_signed_review.py` independently reconstructs the reviewed
+manifest, checks its exact signature and binary, then prepares the separate
+Windows versioned feed and pinned installer for isolated acceptance. It
+refuses overwrite and produces a `SIGNED_NOT_ACCEPTED` receipt, **not** the
+readiness config or interactive acceptance record. Never publish these files
+on the live distribution root before actual interactive Windows acceptance.
+No privileged helper or FULL_CONTROL is included in this handoff.
+
 ## Bootstrap limitation
 
 Embedding a public verification key in an installer protects subsequent manifest
