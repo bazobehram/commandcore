@@ -9,7 +9,42 @@ local Windows named pipe. The Windows CI fixture validates local-only pipe
 address rules, signature parity and a non-elevating roundtrip. The runtime
 always caps Windows access at STANDARD even when a local fixture reports
 otherwise, and Windows helper execution remains unavailable. This is
-transport scaffolding, not a Windows privileged service. Before support, an
+transport scaffolding, not a Windows privileged service. The experimental
+probe gate checks strict signed request shape, freshness, bounded nonce replay
+state and HMAC verification, rejects execution/cancellation, and is exercised
+by the local-only first-instance pipe fixture. The authentication gate alone
+does not establish an OS peer identity or protected DACL. A separate
+experimental pipe module now constructs an explicit SYSTEM/Administrators/owner
+SID DACL, opens the client with individual rights (no pipe-instance creation),
+and checks the connected user token synchronously after reading a request. CI
+fixtures exercise a local pipe, signed probe and kernel peer identity; this is not verified
+service installation or signed-server authentication. The experimental probe
+endpoint continuously reserves its local pipe namespace and reuses a replay
+cache across fresh connection handles, enforces
+bounded frames and deadlines, and authenticates a reply bound to the original
+request. The only positive response is STANDARD and unavailable; no elevated
+operation or production service installation is enabled. An opt-in CI-only
+example exercises actual LocalSystem Service Control Manager registration,
+start/stop/restart and authenticated probes on a disposable Windows runner,
+with a temporary administrator/SYSTEM-writable directory. The next gate
+runs the authenticated probe under two actual disposable standard-user
+tokens, tests denial of executable/key/policy writes, verifies foreign key
+read denial and independently tests kernel pipe ACL denial even when the
+foreign fixture receives the disposable key. This is not a signed production
+service or elevated-job acceptance test. The SCM fixture also validates its
+administrator-owned directory and the owner/key/policy handles, rejects
+reparse points, hard-linked files, nonstandard ACLs and unauthorized writes,
+and rechecks the explicit local probe opt-in and unchanged key per request.
+The disposable service tests live pause, invalid policy/ACL denial,
+unexpected key readers and key rotation requiring a service restart. This
+fixture uses a distinct probe-only signed candidate manifest with an ephemeral
+CI key and checks the copied binary digest before SCM registration. It is not
+accepted by the production Agent or Linux helper installers. The disposable
+client also checks the expected SCM registration, configured LocalSystem account,
+image path and kernel pipe server PID before sending and after reading the
+probe. This is not loaded-image attestation or production service trust. The fixture assumes
+a trusted Program Files parent; it is not a general production
+installation or filesystem trust validator. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.
