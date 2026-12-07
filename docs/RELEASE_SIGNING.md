@@ -75,6 +75,13 @@ Verify the main-only unsigned Windows candidate's GitHub provenance first.
 Use `prepare_windows_release_review.py` with the reviewed source SHA, lock,
 version, HTTPS origin and independently trusted release public key. The
 existing isolated Agent release signer signs only that reviewed manifest.
+On the isolated Windows operator workstation, `sign_windows_agent_review.py`
+uses the existing DPAPI vault, checks the independently expected public-key
+fingerprint, requires the operator to type a challenge containing the exact
+reviewed manifest digest, then verifies the candidate again before signing.
+It creates the verified acceptance-only feed in a new output directory. Never
+run this wrapper on an enrolled machine or public CI runner. The externally
+held release key is not exported or copied into the output.
 `stage_windows_signed_review.py` independently reconstructs the reviewed
 manifest, checks its exact signature and binary, then prepares the separate
 Windows versioned feed and pinned installer for isolated acceptance. It
