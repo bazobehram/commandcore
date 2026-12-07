@@ -33,8 +33,8 @@ def publish(root, mutation=None):
     key = Ed25519PrivateKey.generate()
     raw = key.public_key().public_bytes_raw()
     public = base64.b64encode(raw).decode()
-    release = root / VERSION
-    release.mkdir()
+    release = root / "windows" / VERSION
+    release.mkdir(parents=True)
     artifact = release / NAME
     artifact.write_bytes(b"disposable fixture only")
     manifest = {
@@ -49,7 +49,7 @@ def publish(root, mutation=None):
                 "architecture": "x86_64",
                 "kind": "executable",
                 "filename": NAME,
-                "url": f"{ORIGIN}/releases/agent/{VERSION}/{NAME}",
+                "url": f"{ORIGIN}/releases/windows-agent/{VERSION}/{NAME}",
                 "size": artifact.stat().st_size,
                 "sha256": digest(artifact),
             },
@@ -66,7 +66,7 @@ def publish(root, mutation=None):
         release / "manifest.json",
         public,
         output,
-        f"{ORIGIN}/releases/agent/{VERSION}/manifest.json",
+        f"{ORIGIN}/releases/windows-agent/{VERSION}/manifest.json",
     )
     (root / "windows.ps1").write_bytes((output / "windows.ps1").read_bytes())
     config = {
@@ -134,8 +134,8 @@ def test_packaged_download_requires_accepted_pins(tmp_path):
         "windows.ps1",
         "windows-standard-acceptance.json",
         "windows-standard-onboarding.json",
-        f"{VERSION}/manifest.json",
-        f"{VERSION}/{NAME}",
+        f"windows/{VERSION}/manifest.json",
+        f"windows/{VERSION}/{NAME}",
     ],
 )
 def test_missing_reviewed_file_denies_download(tmp_path, name):
@@ -151,8 +151,8 @@ def test_missing_reviewed_file_denies_download(tmp_path, name):
     [
         "windows.ps1",
         "windows-standard-acceptance.json",
-        f"{VERSION}/manifest.json",
-        f"{VERSION}/{NAME}",
+        f"windows/{VERSION}/manifest.json",
+        f"windows/{VERSION}/{NAME}",
     ],
 )
 def test_tampered_reviewed_file_denies_download(tmp_path, name):
@@ -194,3 +194,46 @@ def test_unreviewed_raw_windows_script_never_ready(tmp_path):
     (tmp_path / "windows.ps1").write_text("Write-Output unreviewed")
     with client(tmp_path) as c:
         assert c.head("/install/windows-standard-ready").status_code == 503
+
+
+def test_same_version_linux_and_windows_manifests_do_not_collide(tmp_path):
+    # Real signed Linux fixture remains available after publishing Windows.
+    from test_standard_install_distribution import publish as publish_linux
+
+    publish_linux(tmp_path)
+    original = (
+        (tmp_path / VERSION / "manifest.json")
+        if (tmp_path / VERSION / "manifest.json").exists()
+        else tmp_path / "manifest.json"
+    )
+    linux_manifest = original.read_bytes()
+    (tmp_path / VERSION / "manifest.json").write_bytes(linux_manifest)
+    publish(tmp_path)
+    with client(tmp_path) as c:
+        assert c.head("/install/linux-standard-ready").status_code == 200
+        assert c.head("/install/windows-standard-ready").status_code == 200
+        linux = c.get(f"/releases/agent/{VERSION}/manifest.json")
+        windows = c.get(f"/releases/windows-agent/{VERSION}/manifest.json")
+        assert linux.content == linux_manifest
+        assert (
+            windows.content
+            == (tmp_path / "windows" / VERSION / "manifest.json").read_bytes()
+        )
+        assert linux.content != windows.content
+        assert (
+            c.get(f"/releases/windows-agent/{VERSION}/{NAME}").content
+            == (tmp_path / "windows" / VERSION / NAME).read_bytes()
+        )
+        assert (
+            c.get(
+                f"/releases/windows-agent/{VERSION}/commandcore-agent-linux-x86_64"
+            ).status_code
+            == 404
+        )
+        assert (
+            c.get(
+                f"/releases/windows-agent/{VERSION}/windows-standard-acceptance.json"
+            ).status_code
+            == 404
+        )
+        assert c.get(f"/releases/agent/{VERSION}/{NAME}").status_code == 404

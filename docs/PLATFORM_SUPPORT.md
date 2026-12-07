@@ -66,7 +66,9 @@ same endpoint refuses an unreviewed or missing release. It is independent of
 the Linux readiness endpoints.
 
 The feed operator must publish the packaged `windows.ps1`, the independently
-signed Windows-only versioned manifest and x64 executable, and the reviewed
+signed Windows-only versioned manifest and x64 executable under
+`windows/<version>/` (served at `/releases/windows-agent/<version>/`),
+and the reviewed
 `windows-standard-onboarding.json` pins together with the matching
 `windows-standard-acceptance.json` record. The record binds the exact source,
 version, manifest and installer digests and all interactive install, enrollment,
