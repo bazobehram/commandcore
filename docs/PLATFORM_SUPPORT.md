@@ -48,7 +48,11 @@ installation or filesystem trust validator. During disposable SCM startup, the
 experimental fixture also starts only its own fixed child under LocalSystem,
 assigns it to a kill-on-close Job Object before resuming, verifies a protected
 read, and terminates a deliberately waiting child on timeout. No caller-
-supplied command or remote dispatch is enabled. Before support, an
+supplied command or remote dispatch is enabled. The separate experimental owner-job
+primitives verify independently signed recipient, profile, tool and arguments
+and consume nonce/execution identity in a bounded durable ledger before any
+future dispatch. They require an independently protected local file and are
+not wired into the live helper. Before support, an
 independently signed elevated Windows service, strict named-pipe DACL,
 client/peer identity verification, secret ACL and lifecycle/revocation must
 be reviewed, implemented and tested on real disposable Windows 11 x64 VMs.

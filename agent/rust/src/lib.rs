@@ -10,6 +10,8 @@ pub mod enrollment;
 pub mod executor;
 pub mod health;
 pub mod helper;
+#[cfg(any(test, all(windows, feature = "windows-helper-ipc-experimental")))]
+pub mod helper_owner_job;
 #[cfg(target_os = "linux")]
 pub mod jobs;
 pub mod local_ui;
