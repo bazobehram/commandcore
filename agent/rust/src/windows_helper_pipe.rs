@@ -312,6 +312,19 @@ pub fn current_process_is_local_system() -> io::Result<bool> {
     })
 }
 
+/// Test the current native process token against an explicit account SID.
+/// No privilege or policy changes are performed.
+pub fn current_process_matches_account(expected: &str) -> io::Result<bool> {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let expected = WindowsAccountSid::parse(expected)?.binary()?;
+    let mut handle = null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let token = unsafe { OwnedHandle::from_raw_handle(handle) };
+    with_user_sid(&token, |sid| Ok(unsafe { EqualSid(sid, expected.0) } != 0))
+}
+
 #[cfg(test)]
 pub(crate) fn current_test_account() -> io::Result<WindowsAccountSid> {
     use windows_sys::Win32::{
