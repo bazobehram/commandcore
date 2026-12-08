@@ -11,9 +11,9 @@ description = "CommandCore native Rust Agent candidate"
 # Disabled in shipped binaries; no signed production helper, elevated job
 # execution, production key/policy ACL validation or Full Control acceptance.
 [features]
-default = []
+default = ["windows-helper-ipc-experimental"]
 windows-helper-ipc-experimental = ["dep:windows-sys"]
-# Separate, non-elevating diagnostic service candidate. Never a default feature.
+# Separate Windows helper SCM service binary (supports both CommandCorePrivilegedHelper and diagnostic candidate).
 windows-helper-service-candidate = ["windows-helper-ipc-experimental"]
 
 [[bin]]
@@ -61,3 +61,7 @@ tempfile = "3"
 [[example]]
 name = "windows_helper_probe_service"
 required-features = ["windows-helper-ipc-experimental"]
+
+[[example]]
+name = "windows_helper_candidate_probe"
+required-features = ["windows-helper-service-candidate"]

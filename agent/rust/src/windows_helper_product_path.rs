@@ -1,8 +1,7 @@
 //! Conservative, fixed product path boundary. Used only by the opt-in diagnostic service candidate.
 //!
 //! All handles stay open without delete sharing. The system volume root and
-//! `CommandCore` must already satisfy the same restrictive ACL rules as the
-//! product directory; no attempt is made to repair system ACLs.
+//! `CommandCore` must already satisfy restrictive ACL rules; no attempt is made to repair system ACLs.
 use crate::windows_helper_config::{check_acl, Readers};
 use std::{
     fs::{File, OpenOptions},
@@ -46,7 +45,7 @@ fn drive_root(volume: &[u16]) -> io::Result<PathBuf> {
     ))
 }
 
-fn system_volume() -> io::Result<PathBuf> {
+pub(crate) fn system_volume() -> io::Result<PathBuf> {
     let mut windows = [0u16; 32768];
     let n =
         unsafe { GetSystemWindowsDirectoryW(windows.as_mut_ptr(), windows.len() as u32) } as usize;
@@ -93,8 +92,23 @@ fn open_component(path: &Path, directory: bool, protected: bool) -> io::Result<F
             return Err(denied());
         }
     }
-    check_acl(&file, protected, Readers::NonPrivilegedReadExecute)?;
+    check_acl(
+        &file,
+        protected,
+        if directory && !protected {
+            Readers::VolumeRoot
+        } else {
+            Readers::NonPrivilegedReadExecute
+        },
+    )?;
     Ok(file)
+}
+
+/// Read-only preflight of the fixed system-volume root, before provisioning.
+pub(crate) fn checked_product_directory() -> io::Result<PathBuf> {
+    let volume = system_volume()?;
+    let _root = open_component(&volume, true, false)?;
+    Ok(volume.join("CommandCore").join("Helper"))
 }
 
 /// Pins the system-volume root, both product directories, and the fixed executable.
@@ -165,7 +179,7 @@ impl ProtectedProductPath {
         {
             return Err(denied());
         }
-        check_acl(&self.root, false, Readers::NonPrivilegedReadExecute)?;
+        check_acl(&self.root, false, Readers::VolumeRoot)?;
         check_acl(&self.parent, true, Readers::NonPrivilegedReadExecute)?;
         check_acl(&self.directory, true, Readers::NonPrivilegedReadExecute)?;
         check_acl(&self.executable, false, Readers::NonPrivilegedReadExecute)

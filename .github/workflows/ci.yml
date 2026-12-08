@@ -240,6 +240,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           foreach ($file in @(
             'install/windows.ps1',
+            'scripts/windows_candidate_service_smoke.ps1',
             'scripts/windows_signed_installer_driver.ps1',
             'scripts/windows_signed_installer_worker.ps1',
             'scripts/windows_upgrade_rollback_probe.ps1',
@@ -316,6 +317,40 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Read-only candidate system-volume ACL observation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows') {
+            throw 'Hosted Windows test required'
+          }
+          function Classify-Sid([Security.Principal.SecurityIdentifier]$sid) {
+            switch ($sid.Value) {
+              'S-1-5-18' { 'SYSTEM' }
+              'S-1-5-32-544' { 'Administrators' }
+              'S-1-5-32-545' { 'Users' }
+              'S-1-5-11' { 'AuthenticatedUsers' }
+              'S-1-1-0' { 'Everyone' }
+              'S-1-3-0' { 'CreatorOwner' }
+              'S-1-3-4' { 'OwnerRights' }
+              'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' { 'TrustedInstaller' }
+              default { 'Other' }
+            }
+          }
+          $drive = (Get-CimInstance Win32_OperatingSystem).SystemDrive
+          if ($drive -cnotmatch '^[A-Za-z]:$') { throw 'Unexpected system drive' }
+          $acl = Get-Acl -LiteralPath ($drive + '\')
+          $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.Sddl)
+          Write-Host ('CC_VOLUME_OWNER=' + (Classify-Sid $raw.Owner))
+          if ($null -eq $raw.DiscretionaryAcl) { throw 'Unexpected missing volume DACL' }
+          if ($raw.DiscretionaryAcl.Count -gt 128) { throw 'Unexpected volume ACL size' }
+          foreach ($ace in $raw.DiscretionaryAcl) {
+            if ($ace -is [Security.AccessControl.KnownAce]) {
+              Write-Host ('CC_VOLUME_ACE type={0} flags=0x{1:X2} mask=0x{2:X8} principal={3}' -f $ace.AceType,[int]$ace.AceFlags,$ace.AccessMask,(Classify-Sid $ace.SecurityIdentifier))
+            } else {
+              Write-Host ('CC_VOLUME_ACE unsupported-type={0} flags=0x{1:X2}' -f $ace.AceType,[int]$ace.AceFlags)
+            }
+          }
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
@@ -358,6 +393,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --lib rejects_non_drive_roots
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Disposable actual Windows diagnostic candidate SCM lifecycle
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --lib volume_root_ace_mask_and_flags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --example windows_helper_candidate_probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/windows_candidate_service_smoke.ps1 -Executable ./agent/rust/target/debug/commandcore-windows-helper-service.exe -Client ./agent/rust/target/debug/examples/windows_helper_candidate_probe.exe -ConfirmDisposableRunner
       - name: Experimental Windows named-pipe helper transport safety fixture
         run: cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-ipc-experimental windows_named_pipe
       - name: Experimental Windows helper verified admission type boundary

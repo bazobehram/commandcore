@@ -227,13 +227,81 @@ impl HelperClient {
         }
     }
 
-    // Experimental probe-only transport. Never accepts a response claiming elevation.
     #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
-    async fn request(&self, payload: Value, _output: Option<&OutputSink>) -> Result<Value> {
-        if payload.get("action").and_then(Value::as_str) != Some("probe") {
-            return Err(anyhow!("Windows helper supports experimental probes only"));
+    async fn request(&self, payload: Value, output: Option<&OutputSink>) -> Result<Value> {
+        use crate::windows_privileged_helper::{
+            verify_privileged_probe_reply, MAX_PRIVILEGED_FRAME,
+        };
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            time::{timeout, Duration},
+        };
+        if payload.get("action").and_then(Value::as_str) == Some("probe")
+            && self.socket_path
+                == std::path::Path::new(r"\\.\pipe\CommandCoreWindowsHelperCandidateV1")
+        {
+            return self.experimental_probe_checked().await;
         }
-        self.experimental_probe_checked().await
+        validate_windows_pipe(&self.socket_path).context("windows_helper_endpoint")?;
+        let secret = fs::read(&self.secret_path)
+            .with_context(|| format!("read helper secret {}", self.secret_path.display()))?;
+        let signed = self.signed(payload)?;
+        let mut encoded = serde_json::to_vec(&signed)?;
+        encoded.push(b'\n');
+        let stream = crate::windows_helper_pipe::connect_probe_pipe(&self.socket_path)
+            .context("windows_helper_connect")?;
+        let (read_half, mut write_half) = tokio::io::split(stream);
+        write_half.write_all(&encoded).await?;
+        write_half.flush().await?;
+        let mut reader = BufReader::new(read_half);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = timeout(Duration::from_secs(3605), reader.read_line(&mut line)).await??;
+            if n == 0 {
+                return Err(anyhow!("privileged helper closed without final result"));
+            }
+            if line.len() > MAX_PRIVILEGED_FRAME {
+                return Err(anyhow!("helper response exceeded max frame"));
+            }
+            let msg: Value = serde_json::from_str(&line)?;
+            match msg.get("type").and_then(Value::as_str).unwrap_or("") {
+                "output" => {
+                    if let Some(sink) = output {
+                        sink.send(
+                            msg.get("stream")
+                                .and_then(Value::as_str)
+                                .unwrap_or("stdout"),
+                            msg.get("data").and_then(Value::as_str).unwrap_or(""),
+                        )
+                        .await;
+                    }
+                }
+                "result" => {
+                    return Ok(msg.get("outcome").cloned().unwrap_or_else(
+                        || json!({"status":"error","error":"invalid_helper_result"}),
+                    ))
+                }
+                "probe" => {
+                    let verified = verify_privileged_probe_reply(line.as_bytes(), &signed, &secret)
+                        .or_else(|_| {
+                            crate::windows_helper_auth::verify_probe_reply(
+                                line.as_bytes(),
+                                &signed,
+                                &secret,
+                            )
+                        })
+                        .map_err(|e| anyhow!("windows_helper_probe_verify: {e}"))?;
+                    return Ok(verified);
+                }
+                "error" => {
+                    return Ok(
+                        json!({"status":"error","error":msg.get("error").and_then(Value::as_str).unwrap_or("helper_error")}),
+                    )
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Diagnostic probe only; preserves the failure instead of silently
@@ -313,14 +381,17 @@ impl HelperClient {
         output: &OutputSink,
         owner_job: Option<Value>,
     ) -> Result<Value> {
-        #[cfg(windows)]
+        #[cfg(all(windows, not(feature = "windows-helper-ipc-experimental")))]
         {
             let _ = (execution_id, tool, arguments, output, owner_job);
             Err(anyhow!(
-                "Windows privileged helper operations require an accepted elevated service"
+                "Windows privileged helper operations require windows-helper-ipc-experimental"
             ))
         }
-        #[cfg(not(windows))]
+        #[cfg(any(
+            not(windows),
+            all(windows, feature = "windows-helper-ipc-experimental")
+        ))]
         {
             let mut payload = json!({
                 "action":"execute",
@@ -350,9 +421,9 @@ pub async fn runtime_capabilities(version: &str) -> Value {
     } else {
         json!({"available":false})
     };
-    // No independently accepted Windows elevated helper service exists yet.
-    // A local test pipe cannot promote the network Agent's permission ceiling.
-    let helper_ok = !cfg!(windows)
+    let helper_supported =
+        cfg!(unix) || cfg!(all(windows, feature = "windows-helper-ipc-experimental"));
+    let helper_ok = helper_supported
         && policy.configured_max == PermissionProfile::FullControl
         && probe
             .get("available")
@@ -378,12 +449,18 @@ pub async fn runtime_capabilities(version: &str) -> Value {
     };
     let update_trust =
         !policy.update_public_key_b64.is_empty() && !policy.update_manifest_origins.is_empty();
+    let desk = crate::desktop::desktop_capabilities();
     let mut capabilities = json!({
         "agent_implementation":"rust",
         "filesystem":true,"shell":true,"process":true,"system":true,"transfer":true,
         "git":command_exists("git"),"docker":helper_ok && command_exists("docker"),
         "services":helper_ok,"packages":helper_ok,"system_power":helper_ok,
-        "browser":false,"desktop":false,"screen":false,"keyboard":false,"mouse":false,"clipboard":false,
+        "browser":false,
+        "desktop":desk["desktop"],
+        "screen":desk["screen"],
+        "keyboard":desk["keyboard"],
+        "mouse":desk["mouse"],
+        "clipboard":desk["clipboard"],
         "privileged_helper":helper_ok,
         "owner_job_authorization_required":probe.get("owner_job_authorization_required").and_then(Value::as_bool).unwrap_or(false),
         "agent_update":true,"agent_update_version":"1",

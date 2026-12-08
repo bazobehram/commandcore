@@ -23,7 +23,7 @@ use windows_sys::Win32::{
     System::Services::*,
 };
 
-const SERVICE: &str = "CommandCoreWindowsHelperCandidate";
+pub(crate) const SERVICE: &str = "CommandCoreWindowsHelperCandidate";
 const PIPE: &str = r"\\.\pipe\CommandCoreWindowsHelperCandidateV1";
 static STOP: OnceLock<CancellationToken> = OnceLock::new();
 
@@ -98,6 +98,58 @@ unsafe extern "system" fn service_main(argc: u32, argv: *mut *mut u16) {
     );
 }
 
+fn configure_candidate_process(
+    owner: &crate::windows_helper_pipe::WindowsAccountSid,
+) -> io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
+            SetKernelObjectSecurity, DACL_SECURITY_INFORMATION,
+        },
+        System::Threading::{
+            GetCurrentProcess, PROCESS_ALL_ACCESS, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE,
+        },
+    };
+    if !current_process_is_local_system()? {
+        return Err(denied());
+    }
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+    let sddl: Vec<u16> = format!(
+        "D:P(A;;0x{PROCESS_ALL_ACCESS:08X};;;SY)(A;;0x{PROCESS_ALL_ACCESS:08X};;;BA)(A;;0x{access:08X};;;{})",
+        owner.as_str()
+    )
+    .encode_utf16()
+    .chain([0])
+    .collect();
+    let mut descriptor = null_mut();
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // Only the current candidate process object, not its token, service
+    // registration, executable or any other process. Never a NULL DACL.
+    let result = unsafe {
+        SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, descriptor)
+    };
+    let error = io::Error::last_os_error();
+    unsafe { LocalFree(descriptor) };
+    if result == 0 {
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn serve(handle: SERVICE_STATUS_HANDLE, stop: CancellationToken) -> io::Result<()> {
     status(handle, SERVICE_START_PENDING, 0)?;
     if !current_process_is_local_system()? {
@@ -105,6 +157,7 @@ fn serve(handle: SERVICE_STATUS_HANDLE, stop: CancellationToken) -> io::Result<(
     }
     let mut config = ProtectedDiagnosticService::open()?;
     let owner = config.owner()?;
+    configure_candidate_process(&owner)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -140,14 +193,53 @@ fn serve(handle: SERVICE_STATUS_HANDLE, stop: CancellationToken) -> io::Result<(
     })
 }
 
+unsafe extern "system" fn privileged_service_main(argc: u32, argv: *mut *mut u16) {
+    if argc != 1 || argv.is_null() || unsafe { (*argv).is_null() } {
+        return;
+    }
+    let expected: Vec<u16> = crate::windows_privileged_helper::PRIVILEGED_SERVICE_NAME
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let name = unsafe { *argv };
+    for (i, word) in expected.iter().enumerate() {
+        if unsafe { *name.add(i) } != *word {
+            return;
+        }
+    }
+    let stop = CancellationToken::new();
+    if STOP.set(stop.clone()).is_err() {
+        return;
+    }
+    let handle = unsafe { RegisterServiceCtrlHandlerExW(name, Some(control), null()) };
+    if handle.is_null() {
+        return;
+    }
+    let result = crate::windows_privileged_helper::service::serve(handle, stop);
+    let _ = status(handle, SERVICE_STOP_PENDING, 0);
+    let _ = status(
+        handle,
+        SERVICE_STOPPED,
+        if result.is_ok() { 0 } else { ERROR_GEN_FAILURE },
+    );
+}
+
 pub fn run() -> io::Result<()> {
     if std::env::args_os().len() != 1 || !current_process_is_local_system()? {
         return Err(denied());
     }
-    let mut name: Vec<u16> = SERVICE.encode_utf16().chain([0]).collect();
+    let mut candidate_name: Vec<u16> = SERVICE.encode_utf16().chain([0]).collect();
+    let mut privileged_name: Vec<u16> = crate::windows_privileged_helper::PRIVILEGED_SERVICE_NAME
+        .encode_utf16()
+        .chain([0])
+        .collect();
     let table = [
         SERVICE_TABLE_ENTRYW {
-            lpServiceName: name.as_mut_ptr(),
+            lpServiceName: privileged_name.as_mut_ptr(),
+            lpServiceProc: Some(privileged_service_main),
+        },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: candidate_name.as_mut_ptr(),
             lpServiceProc: Some(service_main),
         },
         SERVICE_TABLE_ENTRYW {
@@ -159,4 +251,26 @@ pub fn run() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Read-only test preflight; never creates directories or changes ACLs.
+pub fn candidate_test_directory() -> io::Result<std::path::PathBuf> {
+    crate::windows_helper_product_path::checked_product_directory()
+}
+
+/// Candidate-only diagnostic probe with fixed SCM and pipe identity.
+pub async fn candidate_probe() -> anyhow::Result<serde_json::Value> {
+    let root = crate::windows_helper_product_path::system_volume()?
+        .join("CommandCore")
+        .join("Helper");
+    let client = crate::helper::HelperClient {
+        socket_path: PIPE.into(),
+        secret_path: root.join("helper.key"),
+    };
+    let mut pinned = None;
+    client
+        .experimental_probe_with_peer_check(|pipe| {
+            crate::windows_helper_scm::verify_candidate_server(pipe, &mut pinned)
+        })
+        .await
 }

@@ -10,7 +10,10 @@ param(
     [string]$VerifierSha256 = '__COMMANDCORE_VERIFIER_SHA256__',
     [switch]$NoEnroll,
     [switch]$NoTask,
-    [switch]$Upgrade
+    [switch]$Upgrade,
+    [switch]$PrepareFullControl,
+    [string]$HelperBinary = '',
+    [string]$OwnerSid = ''
 )
 $ErrorActionPreference = 'Stop'
 function Get-ReleaseFile([string]$Url, [string]$Output) {
@@ -26,6 +29,92 @@ function Get-ReleaseFile([string]$Url, [string]$Output) {
 Set-StrictMode -Version Latest
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if ($PrepareFullControl) {
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Installing the Windows Privileged Helper (-PrepareFullControl) requires an elevated Administrator session.'
+    }
+    if ([string]::IsNullOrWhiteSpace($OwnerSid)) {
+        $loggedOn = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
+        if ($loggedOn) {
+            try {
+                $OwnerSid = ([Security.Principal.NTAccount]::new($loggedOn)).Translate([Security.Principal.SecurityIdentifier]).Value
+            } catch { }
+        }
+    }
+    if ($OwnerSid -notmatch '^(S-1-5-21-|S-1-12-1-)\d+-\d+-\d+-\d+$') {
+        throw 'A valid local/domain/cloud user SID (-OwnerSid) is required for FULL_CONTROL helper setup.'
+    }
+    $installDir = Join-Path $env:ProgramFiles 'CommandCore'
+    $helperExe = Join-Path $installDir 'commandcore-windows-helper-service.exe'
+    $dataDir = Join-Path $env:ProgramData 'CommandCore'
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
+    $svcName = 'CommandCorePrivilegedHelper'
+
+    if ($HelperBinary) {
+        $resolvedHelper = (Resolve-Path -LiteralPath $HelperBinary -ErrorAction Stop).Path
+        New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+        Copy-Item -LiteralPath $resolvedHelper -Destination $helperExe -Force
+    } elseif (-not (Test-Path -LiteralPath $helperExe -PathType Leaf)) {
+        throw 'A verified commandcore-windows-helper-service.exe (-HelperBinary) is required for -PrepareFullControl.'
+    }
+    & $icacls $installDir '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to secure CommandCore helper directory ACL.' }
+    & $icacls $installDir '/setowner' '*S-1-5-32-544' | Out-Null
+
+    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+    & $icacls $dataDir '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to secure CommandCore ProgramData directory ACL.' }
+    & $icacls $dataDir '/setowner' '*S-1-5-32-544' | Out-Null
+
+    $keyPath = Join-Path $dataDir 'helper.key'
+    if (-not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try {
+            $bytes = New-Object byte[] 24
+            $rng.GetBytes($bytes)
+            $hexKey = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+            [IO.File]::WriteAllText($keyPath, $hexKey, [Text.UTF8Encoding]::new($false))
+        } finally {
+            $rng.Dispose()
+        }
+    }
+    & $icacls $keyPath '/inheritance:r' '/grant:r' '*S-1-5-18:F' '*S-1-5-32-544:F' ('*' + $OwnerSid + ':R') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to secure helper.key ACL.' }
+    & $icacls $keyPath '/setowner' '*S-1-5-32-544' | Out-Null
+
+    $policyPath = Join-Path $dataDir 'agent-policy.json'
+    $policyJson = @{
+        configured_max_permission_profile = 'FULL_CONTROL'
+        remote_jobs_enabled = $true
+        owner_sid = $OwnerSid
+    } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText($policyPath, $policyJson, [Text.UTF8Encoding]::new($false))
+    & $icacls $policyPath '/inheritance:r' '/grant:r' '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:R' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to secure agent-policy.json ACL.' }
+    & $icacls $policyPath '/setowner' '*S-1-5-32-544' | Out-Null
+
+    $existingSvc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+    if ($existingSvc) {
+        if ($existingSvc.Status -ne 'Stopped') {
+            Stop-Service -Name $svcName -Force -ErrorAction Stop
+        }
+        & $sc delete $svcName | Out-Null
+        Start-Sleep -Seconds 2
+    }
+    $binPath = '"' + $helperExe + '"'
+    New-Service -Name $svcName -BinaryPathName $binPath -DisplayName 'CommandCore Privileged Helper' -Description 'Authenticated LocalSystem privileged helper for CommandCore FULL_CONTROL' -StartupType Automatic -ErrorAction Stop | Out-Null
+    & $sc failure $svcName 'reset=' '86400' 'actions=' 'restart/5000/restart/15000/restart/60000' | Out-Null
+    Start-Service -Name $svcName -ErrorAction Stop
+    $controller = Get-Service -Name $svcName -ErrorAction Stop
+    try {
+        $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(20))
+    } finally {
+        $controller.Dispose()
+    }
+    Write-Output ('Installed and started ' + $svcName + ' for owner SID ' + $OwnerSid + '. FULL_CONTROL local capability is ready.')
+    return
+}
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run in a normal user session. Privileged helper setup is separate.'
 }
