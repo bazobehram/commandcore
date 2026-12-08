@@ -3,13 +3,16 @@
 use std::{
     io,
     mem::size_of,
-    os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
     path::Path,
     ptr::null,
 };
 use tokio::net::windows::named_pipe::NamedPipeClient;
 use windows_sys::Win32::{
-    Foundation::ERROR_INSUFFICIENT_BUFFER,
+    Foundation::{ERROR_INSUFFICIENT_BUFFER, WAIT_TIMEOUT},
     System::{
         Pipes::GetNamedPipeServerProcessId,
         Services::{
@@ -17,6 +20,10 @@ use windows_sys::Win32::{
             QueryServiceStatusEx, QUERY_SERVICE_CONFIGW, SC_HANDLE, SC_MANAGER_CONNECT,
             SC_STATUS_PROCESS_INFO, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
             SERVICE_STATUS_PROCESS, SERVICE_WIN32_OWN_PROCESS,
+        },
+        Threading::{
+            GetProcessId, OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
+            PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         },
     },
 };
@@ -120,6 +127,77 @@ fn verify_config(service: &ScHandle, expected_binary: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Keep the process object alive across both pipe checks. A PID alone is not
+// a stable identity after a process exits and Windows reuses its ID.
+pub struct FixtureServerProcess {
+    pid: u32,
+    handle: OwnedHandle,
+}
+
+impl FixtureServerProcess {
+    fn open(pid: u32) -> io::Result<Self> {
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
+        if handle.is_null() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_process_open",
+            ));
+        }
+        Ok(Self {
+            pid,
+            handle: unsafe { OwnedHandle::from_raw_handle(handle) },
+        })
+    }
+
+    fn verify_image(&self, pid: u32, expected: &Path) -> io::Result<()> {
+        let handle = self.handle.as_raw_handle();
+        if self.pid != pid
+            || unsafe { GetProcessId(handle) } != pid
+            || unsafe { WaitForSingleObject(handle, 0) } != WAIT_TIMEOUT
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_image_or_liveness",
+            ));
+        }
+        // Bounded Win32 path query; no process-memory, token modification,
+        // termination or handle duplication rights are requested.
+        let mut image = vec![0u16; 32768];
+        let mut size = image.len() as u32;
+        if unsafe {
+            QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, image.as_mut_ptr(), &mut size)
+        } == 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_image_query",
+            ));
+        }
+        if size == 0 || size as usize >= image.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_image_or_liveness",
+            ));
+        }
+        let wanted: Vec<u16> = expected.as_os_str().encode_wide().collect();
+        if image[..size as usize] != wanted
+            || unsafe { WaitForSingleObject(handle, 0) } != WAIT_TIMEOUT
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_image_or_liveness",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Bind a connected local pipe to the independently expected disposable SCM
 /// registration, including its configured account, image path and current PID.
 /// Never opens a process for modification, starts a service or changes ACLs.
@@ -127,6 +205,7 @@ pub fn verify_fixture_server(
     client: &NamedPipeClient,
     service_name: &str,
     expected_binary: &Path,
+    pinned: &mut Option<FixtureServerProcess>,
 ) -> io::Result<()> {
     let suffix = service_name
         .strip_prefix("CommandCoreProbeFixture-")
@@ -162,8 +241,39 @@ pub fn verify_fixture_server(
     if unsafe { GetNamedPipeServerProcessId(client.as_raw_handle(), &mut observed) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    if observed != expected || running_pid(&service)? != expected {
+    if observed != expected {
+        return Err(denied());
+    }
+    if pinned.is_none() {
+        *pinned = Some(FixtureServerProcess::open(expected)?);
+    }
+    pinned
+        .as_ref()
+        .ok_or_else(denied)?
+        .verify_image(expected, expected_binary)?;
+    let mut final_pid = 0;
+    if unsafe { GetNamedPipeServerProcessId(client.as_raw_handle(), &mut final_pid) } == 0
+        || final_pid != expected
+        || running_pid(&service)? != expected
+    {
         return Err(denied());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_named_pipe_loaded_image_identity() {
+        let pid = std::process::id();
+        let image = std::env::current_exe().unwrap();
+        let process = FixtureServerProcess::open(pid).unwrap();
+        assert!(process.verify_image(pid, &image).is_ok());
+        assert!(process
+            .verify_image(pid, &image.with_extension("wrong"))
+            .is_err());
+        assert!(process.verify_image(0, &image).is_err());
+    }
 }
