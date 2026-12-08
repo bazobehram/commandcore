@@ -204,6 +204,30 @@ try {
     Invoke-Worker $owner 'owner-stopped'
     Write-Host 'PASS: stopped service cannot answer standard user'
     [IO.File]::WriteAllText($mode,'replay',[Text.Encoding]::ASCII)
+    # Disposable fixture only: a restart observation must not manufacture a
+    # consumption record if the expected evidence is missing.
+    $emptyLedger = "commandcore-owner-job-ledger-v1`n"
+    [IO.File]::WriteAllText($ledger,$emptyLedger,[Text.Encoding]::ASCII)
+    try {
+        $startRejected = $false
+        try {
+            Start-Service -Name $name -ErrorAction Stop
+        } catch {
+            $startRejected = $true
+        }
+        if (-not $startRejected) { throw 'Replay without evidence unexpectedly started' }
+        Wait-State 'Stopped'
+        if ([IO.File]::ReadAllText($ledger,[Text.Encoding]::ASCII) -cne $emptyLedger) {
+            throw 'Rejected replay modified the fixture ledger'
+        }
+        Write-Host 'PASS: restart observation requires existing evidence and leaves missing record unchanged'
+    } finally {
+        # Restore only this isolated, generated fixture's previously observed
+        # record. This is test setup, never a production ledger repair.
+        Assert-Owned (Get-Fixture)
+        Wait-State 'Stopped'
+        [IO.File]::WriteAllText($ledger,$consumed,[Text.Encoding]::ASCII)
+    }
     Start-Service -Name $name
     Wait-State 'Running'
     Invoke-Worker $owner 'owner-running'

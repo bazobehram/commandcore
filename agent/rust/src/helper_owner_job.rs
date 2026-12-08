@@ -73,6 +73,64 @@ pub fn initialize_new_ledger(file: &mut File) -> Result<()> {
     result
 }
 
+// Called only under the ledger lock. Validate the entire file, including
+// uniqueness of both identities, before interpreting any individual entry.
+fn read_validated_ledger(file: &mut File) -> Result<Vec<u8>> {
+    ensure!(file.metadata()?.len() <= MAX_LEDGER as u64, "ledger full");
+    file.seek(SeekFrom::Start(0))?;
+    let mut contents = Vec::new();
+    (&mut *file)
+        .take((MAX_LEDGER + 1) as u64)
+        .read_to_end(&mut contents)?;
+    ensure!(contents.len() <= MAX_LEDGER, "ledger full");
+    let records = contents
+        .strip_prefix(HEADER)
+        .context("invalid ledger header")?;
+    ensure!(records.len().is_multiple_of(RECORD_BYTES), "torn ledger");
+    let mut nonces = HashSet::new();
+    let mut executions = HashSet::new();
+    for record in records.as_chunks::<RECORD_BYTES>().0 {
+        ensure!(
+            record[128] == b'\n'
+                && record[..128]
+                    .iter()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b)),
+            "invalid ledger record"
+        );
+        ensure!(
+            nonces.insert(&record[..64]) && executions.insert(&record[64..128]),
+            "duplicate ledger record"
+        );
+    }
+    Ok(contents)
+}
+
+/// Verify evidence of a previously consumed exact identity pair without
+/// modifying the file. This is evidence for a disposable restart fixture,
+/// not authorization to execute a job. The caller must independently verify
+/// the signed job and the protected ledger handle before invoking it.
+pub fn verify_consumed_job(file: &mut File, job: &Value) -> Result<()> {
+    let nonce = identity_digest(job, "nonce")?;
+    let execution = identity_digest(job, "execution_id")?;
+    file.try_lock()?;
+    let result = (|| {
+        let contents = read_validated_ledger(file)?;
+        let records = &contents[HEADER.len()..];
+        ensure!(
+            records
+                .as_chunks::<RECORD_BYTES>()
+                .0
+                .iter()
+                .any(|record| &record[..64] == nonce.as_bytes()
+                    && &record[64..128] == execution.as_bytes()),
+            "exact owner job not previously consumed"
+        );
+        Ok(())
+    })();
+    file.unlock()?;
+    result
+}
+
 /// Consume both signed identities in one durable, exclusive transaction.
 /// Call ONLY with a result of verify_helper_job and an independently checked
 /// writable file handle. Missing, malformed, full or torn ledgers fail closed;
@@ -85,35 +143,16 @@ pub fn consume_verified_job(file: &mut File, job: &Value, now: impl FnOnce() -> 
     // Non-blocking OS lock prevents an unbounded wait in the helper.
     file.try_lock()?;
     let result = (|| {
-        ensure!(file.metadata()?.len() <= MAX_LEDGER as u64, "ledger full");
-        file.seek(SeekFrom::Start(0))?;
-        let mut contents = Vec::new();
-        (&mut *file)
-            .take((MAX_LEDGER + 1) as u64)
-            .read_to_end(&mut contents)?;
-        ensure!(contents.len() <= MAX_LEDGER, "ledger full");
-        let records = contents
-            .strip_prefix(HEADER)
-            .context("invalid ledger header")?;
-        ensure!(records.len().is_multiple_of(RECORD_BYTES), "torn ledger");
+        let contents = read_validated_ledger(file)?;
+        let records = &contents[HEADER.len()..];
         ensure!(records.len() / RECORD_BYTES < MAX_RECORDS, "ledger full");
-        let mut nonces = HashSet::new();
-        let mut executions = HashSet::new();
-        for record in records.as_chunks::<RECORD_BYTES>().0 {
-            ensure!(
-                record[128] == b'\n'
-                    && record[..128]
-                        .iter()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b)),
-                "invalid ledger record"
-            );
-            ensure!(
-                nonces.insert(&record[..64]) && executions.insert(&record[64..128]),
-                "duplicate ledger record"
-            );
-        }
         ensure!(
-            !nonces.contains(nonce.as_bytes()) && !executions.contains(execution.as_bytes()),
+            !records
+                .as_chunks::<RECORD_BYTES>()
+                .0
+                .iter()
+                .any(|record| &record[..64] == nonce.as_bytes()
+                    || &record[64..128] == execution.as_bytes()),
             "owner job already consumed"
         );
         let current = now();
@@ -241,6 +280,110 @@ mod tests {
         let next = checked(&request, &key).unwrap();
         assert!(consume_verified_job(&mut file, &next, || 1060).is_err());
         consume_verified_job(&mut file, &next, || 1021).unwrap();
+    }
+
+    #[test]
+    fn competing_handles_cannot_consume_or_reset_a_locked_ledger() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger");
+        let mut first = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        initialize_new_ledger(&mut first).unwrap();
+        let mut second = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
+        let job = checked(&request, &key).unwrap();
+
+        // Independent file handles contend for the same OS lock.
+        first.try_lock().unwrap();
+        assert!(consume_verified_job(&mut second, &job, || 1020).is_err());
+        assert!(initialize_new_ledger(&mut second).is_err());
+        first.unlock().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), HEADER);
+        consume_verified_job(&mut second, &job, || 1020).unwrap();
+        let consumed = std::fs::read(&path).unwrap();
+        assert!(consume_verified_job(&mut first, &job, || 1020).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), consumed);
+    }
+
+    #[test]
+    fn malformed_duplicate_and_capacity_limited_ledgers_fail_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger");
+        let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
+        let job = checked(&request, &key).unwrap();
+        let record = format!("{:064x}{:064x}\n", 1, 2);
+        let repeated_nonce = format!("{:064x}{:064x}\n", 1, 3);
+        let repeated_execution = format!("{:064x}{:064x}\n", 4, 2);
+        let mut invalid_hex = record.as_bytes().to_vec();
+        invalid_hex[0] = b'G';
+        let mut invalid_terminator = record.as_bytes().to_vec();
+        invalid_terminator[128] = b' ';
+        let mut full = Vec::with_capacity(MAX_LEDGER);
+        full.extend_from_slice(HEADER);
+        for i in 0..MAX_RECORDS {
+            full.extend_from_slice(format!("{i:064x}{i:064x}\n").as_bytes());
+        }
+        assert_eq!(full.len(), MAX_LEDGER);
+        for bytes in [
+            [HEADER, invalid_hex.as_slice()].concat(),
+            [HEADER, invalid_terminator.as_slice()].concat(),
+            [HEADER, record.as_bytes(), repeated_nonce.as_bytes()].concat(),
+            [HEADER, record.as_bytes(), repeated_execution.as_bytes()].concat(),
+            full.clone(),
+            [full.as_slice(), b"x"].concat(),
+        ] {
+            std::fs::write(&path, &bytes).unwrap();
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
+            assert!(consume_verified_job(&mut file, &job, || 1020).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn restart_evidence_requires_exact_pair_and_never_consumes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger");
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        initialize_new_ledger(&mut file).unwrap();
+        let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
+        let job = checked(&request, &key).unwrap();
+        assert!(verify_consumed_job(&mut file, &job).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), HEADER);
+        consume_verified_job(&mut file, &job, || 1020).unwrap();
+        let (other, key) = signed_request(&"b".repeat(64), "execution-2", "FULL_CONTROL");
+        consume_verified_job(&mut file, &checked(&other, &key).unwrap(), || 1020).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(verify_consumed_job(&mut file, &job).is_ok());
+        for (nonce, execution) in [
+            ("a", "execution-2"),
+            ("b", "execution-1"),
+            ("c", "execution-3"),
+        ] {
+            let (request, key) = signed_request(&nonce.repeat(64), execution, "FULL_CONTROL");
+            assert!(verify_consumed_job(&mut file, &checked(&request, &key).unwrap()).is_err());
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let malformed = [before.as_slice(), b"torn"].concat();
+        std::fs::write(&path, &malformed).unwrap();
+        assert!(verify_consumed_job(&mut file, &job).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), malformed);
     }
 
     #[test]
