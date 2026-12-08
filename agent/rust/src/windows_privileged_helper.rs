@@ -583,7 +583,7 @@ pub(crate) mod service {
         }
         let config = Arc::new(ProtectedPrivilegedConfig::open()?);
         let gate = Arc::new(Mutex::new(PrivilegedHelperGate::default()));
-        let executor = Executor::new();
+        let executor = Executor::new(10 * 1024 * 1024);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .enable_all()

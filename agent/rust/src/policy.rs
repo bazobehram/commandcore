@@ -143,7 +143,7 @@ fn read_policy(path: &Path, required: bool) -> Result<Option<Value>, Box<dyn std
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
     }
-    let file = options.open(path)?;
+    let mut file = options.open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > 1_048_576 {
         return Err("invalid size".into());
@@ -156,7 +156,7 @@ fn read_policy(path: &Path, required: bool) -> Result<Option<Value>, Box<dyn std
         }
     }
     let mut bytes = Vec::new();
-    file.take(1_048_577).read_to_end(&mut bytes)?;
+    file.by_ref().take(1_048_577).read_to_end(&mut bytes)?;
     let value: Value = serde_json::from_slice(&bytes)?;
     let profile = value
         .get("configured_max_permission_profile")
