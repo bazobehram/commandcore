@@ -189,3 +189,31 @@ details.
 This is a reproducible **manual VM acceptance** harness, not a self-executing CI
 claim. CI runs only negative safety checks: code parses; the harness refuses
 every mode on GitHub-hosted Windows workers without making a task.
+
+## Actual installed Agent observations (separate from the offline task proof)
+
+Once an independently verified signed Agent has been installed and enrolled
+against the disposable isolated HTTPS controller, run
+`scripts/windows_interactive_agent_observation.ps1` from the reviewed source
+as the ordinary VM desktop user. Supply `-ExpectedOrigin`,
+`-ExpectedVersion`, `-ExpectedSha256` from independent release review, and
+`-ConfirmDisposableVM`. It accepts only localhost or literal private IPv4
+controller origins, refuses CI and physical hosts, and does not install,
+start or stop tasks, change permissions, or send network requests.
+
+Save its JSON stdout locally. Sign out and sign in without manually starting
+the task; run again with `-PreviousObservation` pointing to the first JSON
+file, or reboot and use `-RequireReboot` as well. The observation checks the
+installed binary digest, exact task identity, non-admin session/process owner,
+local enrollment endpoints, live process PID and the connection marker
+belonging to that device. It verifies a changed logon SID and task/process
+start after the first observation. No credentials or raw SIDs are emitted.
+
+These are **local observations only**; a stale disconnect marker or a
+user-modified record is possible. Separately verify the actual authenticated
+connection, same device ID, effective STANDARD permission, reconnect, signed
+upgrade, rollback and uninstall from the isolated controller and operator
+observations. Do not create the release acceptance record from this JSON or
+from CI. The script deliberately emits neither an accepted status nor a
+readiness record. This new script is in the repository source, not in the
+existing offline M3 archive.
