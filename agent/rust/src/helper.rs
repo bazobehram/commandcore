@@ -284,6 +284,13 @@ impl HelperClient {
                 }
                 "probe" => {
                     let verified = verify_privileged_probe_reply(line.as_bytes(), &signed, &secret)
+                        .or_else(|_| {
+                            crate::windows_helper_auth::verify_probe_reply(
+                                line.as_bytes(),
+                                &signed,
+                                &secret,
+                            )
+                        })
                         .map_err(|e| anyhow!("windows_helper_probe_verify: {e}"))?;
                     return Ok(verified);
                 }
