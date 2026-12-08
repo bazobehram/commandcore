@@ -4,11 +4,17 @@
 //! The eventual service must independently verify the OS pipe peer, DACL,
 //! protected key/policy files and local opt-in before using this layer.
 use crate::helper::{canonical_bytes, normalized_helper_secret};
+use crate::{
+    helper_owner_job::{consume_verified_job, verify_helper_job, VerifiedHelperJob},
+    owner_job::parse_strict,
+    policy::PermissionProfile,
+};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use sha2::Sha256;
 use std::collections::HashMap;
+use std::fs::File;
 
 pub(crate) const MAX_FRAME: usize = 4096;
 const REPLAY_SECONDS: u64 = 60;
@@ -22,6 +28,15 @@ struct ProbeRequest {
     timestamp: u64,
     nonce: String,
     mac: String,
+}
+
+/// Locally trusted admission inputs, never reconstructed from an IPC frame.
+pub struct ExecuteAdmissionTrust<'a> {
+    pub transport_secret: &'a [u8],
+    pub owner_key: &'a [u8; 32],
+    pub device_id: &'a str,
+    pub audience: &'a str,
+    pub maximum_profile: PermissionProfile,
 }
 
 #[derive(Default)]
@@ -48,58 +63,141 @@ impl WindowsProbeGate {
         if request.action != "probe" {
             return Err("unsupported_action");
         }
-        if uuid::Uuid::parse_str(&request.request_id).is_err()
-            || request.nonce.len() != 32
-            || !request.nonce.bytes().all(|b| b.is_ascii_alphanumeric())
+        let payload = json!({
+            "action": request.action, "request_id": request.request_id,
+            "timestamp": request.timestamp, "nonce": request.nonce, "mac": request.mac,
+        });
+        self.authenticate_payload(&payload, secret, now)?;
+        Ok(())
+    }
+
+    // One service-lifetime gate must be shared by probes and admissions.
+    fn authenticate_payload(
+        &mut self,
+        payload: &Value,
+        secret: &[u8],
+        now: u64,
+    ) -> Result<(), &'static str> {
+        let request_id = payload["request_id"]
+            .as_str()
+            .ok_or("invalid_request_identity")?;
+        let nonce = payload["nonce"]
+            .as_str()
+            .ok_or("invalid_request_identity")?;
+        let timestamp = payload["timestamp"].as_u64().ok_or("invalid_timestamp")?;
+        let signature = payload["mac"].as_str().ok_or("invalid_mac")?;
+        if uuid::Uuid::parse_str(request_id).is_err()
+            || nonce.len() != 32
+            || !nonce.bytes().all(|b| b.is_ascii_alphanumeric())
         {
             return Err("invalid_request_identity");
         }
-        if now.abs_diff(request.timestamp) > REPLAY_SECONDS {
+        if now.abs_diff(timestamp) > REPLAY_SECONDS {
             return Err("stale_request");
         }
         if self.last_clock.is_some_and(|last| now < last) {
             return Err("clock_regression");
         }
-        let expiry = request
-            .timestamp
+        let expiry = timestamp
             .checked_add(REPLAY_SECONDS)
             .ok_or("invalid_timestamp")?;
         let key = normalized_helper_secret(secret);
         if key.len() < 32 {
             return Err("invalid_key");
         }
-        if request.mac.len() != 64
-            || !request
-                .mac
+        if signature.len() != 64
+            || !signature
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
             return Err("invalid_mac");
         }
-        let signature = hex::decode(&request.mac).map_err(|_| "invalid_mac")?;
-        let payload = json!({
-            "action": request.action,
-            "request_id": request.request_id,
-            "timestamp": request.timestamp,
-            "nonce": request.nonce,
-        });
-        let canonical = canonical_bytes(&payload).map_err(|_| "invalid_request")?;
+        let signature = hex::decode(signature).map_err(|_| "invalid_mac")?;
+        let canonical = canonical_bytes(payload).map_err(|_| "invalid_request")?;
         let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| "invalid_key")?;
         mac.update(&canonical);
         mac.verify_slice(&signature).map_err(|_| "invalid_mac")?;
-
-        // Never evict a still-valid nonce merely because the table is full.
-        // On clock rollback, fail closed rather than reopening replay windows.
         self.last_clock = Some(now);
         self.nonces.retain(|_, expires| *expires >= now);
-        if self.nonces.contains_key(&request.nonce) {
+        if self.nonces.contains_key(nonce) {
             return Err("replayed_nonce");
         }
         if self.nonces.len() >= MAX_NONCES {
             return Err("replay_cache_full");
         }
-        self.nonces.insert(request.nonce, expiry);
+        self.nonces.insert(nonce.to_owned(), expiry);
         Ok(())
+    }
+
+    /// Experimental admission only; never dispatches or authorizes execution.
+    /// The caller must independently authenticate the pipe peer, protect the
+    /// transport secret and owner key, enforce local opt-in and policy, and
+    /// verify that `ledger` is the correct independently protected, writable,
+    /// pre-provisioned file handle. Share this gate across all connections and
+    /// probes for the service lifetime; serialize access and use a trusted clock.
+    /// An authenticated nonce is spent even if owner or ledger checks fail.
+    /// A ledger write or sync error may also leave a consumed or torn record.
+    pub fn admit_execute(
+        &mut self,
+        frame: &[u8],
+        trust: &ExecuteAdmissionTrust<'_>,
+        ledger: &mut File,
+        mut clock: impl FnMut() -> i64,
+    ) -> Result<VerifiedHelperJob, &'static str> {
+        if frame.is_empty() || frame.len() > MAX_FRAME {
+            return Err("invalid_frame");
+        }
+        let request = parse_strict(frame).map_err(|_| "invalid_request")?;
+        let fields = request.as_object().ok_or("invalid_request")?;
+        const FIELDS: [&str; 10] = [
+            "action",
+            "request_id",
+            "timestamp",
+            "nonce",
+            "mac",
+            "execution_id",
+            "permission_profile",
+            "tool",
+            "arguments",
+            "owner_job",
+        ];
+        if fields.len() != FIELDS.len()
+            || !FIELDS.iter().all(|field| fields.contains_key(*field))
+            || request["action"] != "execute"
+        {
+            return Err("invalid_request");
+        }
+        let now = clock();
+        let transport_now = u64::try_from(now).map_err(|_| "invalid_timestamp")?;
+        self.authenticate_payload(&request, trust.transport_secret, transport_now)?;
+        let job = verify_helper_job(
+            &request,
+            trust.owner_key,
+            trust.device_id,
+            trust.audience,
+            now,
+            trust.maximum_profile,
+        )
+        .map_err(|_| "invalid_owner_job")?;
+        let timestamp = request["timestamp"].as_u64().ok_or("invalid_timestamp")?;
+        consume_verified_job(ledger, &job, || {
+            let current = clock();
+            // Recheck time inside the ledger lock, including the transport
+            // validity window and regression since initial authentication.
+            if current < now {
+                return -1;
+            }
+            let Ok(current_seconds) = u64::try_from(current) else {
+                return -1;
+            };
+            self.last_clock = Some(current_seconds);
+            if current_seconds.abs_diff(timestamp) > REPLAY_SECONDS {
+                return -1;
+            }
+            current
+        })
+        .map_err(|_| "invalid_ledger")?;
+        Ok(job)
     }
 }
 
@@ -207,6 +305,294 @@ mod tests {
 
     fn nonce(n: usize) -> String {
         format!("{n:032}")
+    }
+
+    fn execute_request() -> (Value, [u8; 32]) {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let job = json!({"version":1,"device_id":"device","audience":"controller",
+            "execution_id":"execution-1","nonce":"a".repeat(64),
+            "issued_at":NOW-1,"expires_at":NOW+30,"profile":"FULL_CONTROL",
+            "tool":"fs.read","arguments":{"nested":{"path":"fixture"}}});
+        let bytes = serde_json::to_vec(&job).unwrap();
+        let mut message = crate::owner_job::DOMAIN.to_vec();
+        message.extend_from_slice(&bytes);
+        let envelope = json!({"payload_b64":STANDARD.encode(&bytes),
+            "signature_b64":STANDARD.encode(key.sign(&message).to_bytes())});
+        let mut request = json!({"action":"execute", "request_id":"00000000-0000-4000-8000-000000000008",
+            "timestamp":NOW, "nonce":nonce(1), "execution_id":"execution-1",
+            "permission_profile":"FULL_CONTROL", "tool":"fs.read",
+            "arguments":{"nested":{"path":"fixture"}}, "owner_job":envelope});
+        sign_execute(&mut request);
+        (request, key.verifying_key().to_bytes())
+    }
+
+    fn sign_execute(request: &mut Value) {
+        let mut mac = Hmac::<Sha256>::new_from_slice(KEY).unwrap();
+        mac.update(&canonical_bytes(request).unwrap());
+        request["mac"] = json!(hex::encode(mac.finalize().into_bytes()));
+    }
+
+    fn admit(
+        gate: &mut WindowsProbeGate,
+        request: &[u8],
+        key: &[u8; 32],
+        file: &mut File,
+    ) -> Result<VerifiedHelperJob, &'static str> {
+        gate.admit_execute(
+            request,
+            &ExecuteAdmissionTrust {
+                transport_secret: KEY,
+                owner_key: key,
+                device_id: "device",
+                audience: "controller",
+                maximum_profile: PermissionProfile::FullControl,
+            },
+            file,
+            || NOW as i64,
+        )
+    }
+
+    #[test]
+    fn execute_admission_requires_both_authentications_and_durable_consumption() {
+        use std::fs::OpenOptions;
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join("ledger"))
+            .unwrap();
+        crate::helper_owner_job::initialize_new_ledger(&mut file).unwrap();
+        let (request, key) = execute_request();
+        let mut bad = request.clone();
+        bad["mac"] = json!("0".repeat(64));
+        assert!(admit(
+            &mut WindowsProbeGate::default(),
+            &frame(&bad),
+            &key,
+            &mut file
+        )
+        .is_err());
+        for (field, value) in [
+            ("permission_profile", json!("STANDARD")),
+            ("arguments", json!({"nested":{"path":"other"}})),
+            ("execution_id", json!("other")),
+            ("tool", json!("fs.write")),
+        ] {
+            let mut altered = request.clone();
+            altered[field] = value;
+            sign_execute(&mut altered);
+            assert!(admit(
+                &mut WindowsProbeGate::default(),
+                &frame(&altered),
+                &key,
+                &mut file
+            )
+            .is_err());
+        }
+        assert!(admit(
+            &mut WindowsProbeGate::default(),
+            &frame(&request),
+            &[9; 32],
+            &mut file
+        )
+        .is_err());
+        assert!(WindowsProbeGate::default()
+            .admit_execute(
+                &frame(&request),
+                &ExecuteAdmissionTrust {
+                    transport_secret: KEY,
+                    owner_key: &key,
+                    device_id: "other",
+                    audience: "controller",
+                    maximum_profile: PermissionProfile::FullControl,
+                },
+                &mut file,
+                || NOW as i64
+            )
+            .is_err());
+        assert!(WindowsProbeGate::default()
+            .admit_execute(
+                &frame(&request),
+                &ExecuteAdmissionTrust {
+                    transport_secret: KEY,
+                    owner_key: &key,
+                    device_id: "device",
+                    audience: "controller",
+                    maximum_profile: PermissionProfile::Standard,
+                },
+                &mut file,
+                || NOW as i64
+            )
+            .is_err());
+        let mut gate = WindowsProbeGate::default();
+        let job = admit(&mut gate, &frame(&request), &key, &mut file).unwrap();
+        assert_eq!(job.tool(), "fs.read");
+        assert_eq!(job.arguments(), &request["arguments"]);
+        assert_eq!(
+            admit(&mut gate, &frame(&request), &key, &mut file).err(),
+            Some("replayed_nonce")
+        );
+        assert!(admit(
+            &mut WindowsProbeGate::default(),
+            &frame(&request),
+            &key,
+            &mut file
+        )
+        .is_err());
+        // Re-signing the same owner job with a fresh transport nonce must not
+        // bypass the durable ledger after a service restart.
+        let mut renewed = request.clone();
+        renewed["nonce"] = json!(nonce(2));
+        sign_execute(&mut renewed);
+        assert_eq!(
+            admit(
+                &mut WindowsProbeGate::default(),
+                &frame(&renewed),
+                &key,
+                &mut file
+            )
+            .err(),
+            Some("invalid_ledger")
+        );
+        let mut probe_gate = WindowsProbeGate::default();
+        probe_gate
+            .authenticate_probe(&frame(&signed("probe", NOW, &nonce(1))), KEY, NOW)
+            .unwrap();
+        assert_eq!(
+            admit(&mut probe_gate, &frame(&request), &key, &mut file).err(),
+            Some("replayed_nonce")
+        );
+    }
+
+    #[test]
+    fn execute_admission_rechecks_clock_inside_ledger_lock() {
+        use std::fs::OpenOptions;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        crate::helper_owner_job::initialize_new_ledger(&mut file).unwrap();
+        let initial = std::fs::read(&path).unwrap();
+        let (request, key) = execute_request();
+        let trust = ExecuteAdmissionTrust {
+            transport_secret: KEY,
+            owner_key: &key,
+            device_id: "device",
+            audience: "controller",
+            maximum_profile: PermissionProfile::FullControl,
+        };
+        for second in [NOW as i64 - 1, NOW as i64 + 30, NOW as i64 + 61] {
+            let mut times = [NOW as i64, second].into_iter();
+            let mut gate = WindowsProbeGate::default();
+            assert_eq!(
+                gate.admit_execute(&frame(&request), &trust, &mut file, || times
+                    .next()
+                    .unwrap())
+                    .err(),
+                Some("invalid_ledger")
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), initial);
+        }
+        assert!(admit(
+            &mut WindowsProbeGate::default(),
+            &frame(&request),
+            &key,
+            &mut file
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn execute_admission_rejects_ambiguous_signed_arguments() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use ed25519_dalek::{Signer, SigningKey};
+        use std::fs::OpenOptions;
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join("ledger"))
+            .unwrap();
+        crate::helper_owner_job::initialize_new_ledger(&mut file).unwrap();
+        let (mut request, public_key) = execute_request();
+        let payload = STANDARD
+            .decode(request["owner_job"]["payload_b64"].as_str().unwrap())
+            .unwrap();
+        let payload = String::from_utf8(payload).unwrap().replace(
+            "\"path\":\"fixture\"",
+            "\"path\":\"fixture\",\"path\":\"fixture\"",
+        );
+        let mut message = crate::owner_job::DOMAIN.to_vec();
+        message.extend_from_slice(payload.as_bytes());
+        let key = SigningKey::from_bytes(&[7; 32]);
+        request["owner_job"]["payload_b64"] = json!(STANDARD.encode(payload.as_bytes()));
+        request["owner_job"]["signature_b64"] =
+            json!(STANDARD.encode(key.sign(&message).to_bytes()));
+        sign_execute(&mut request);
+        assert_eq!(
+            admit(
+                &mut WindowsProbeGate::default(),
+                &frame(&request),
+                &public_key,
+                &mut file
+            )
+            .err(),
+            Some("invalid_owner_job")
+        );
+    }
+
+    #[test]
+    fn execute_admission_rejects_ambiguous_frames_and_invalid_ledger() {
+        use std::fs::OpenOptions;
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join("ledger"))
+            .unwrap();
+        let (request, key) = execute_request();
+        assert_eq!(
+            admit(
+                &mut WindowsProbeGate::default(),
+                &frame(&request),
+                &key,
+                &mut file
+            )
+            .err(),
+            Some("invalid_ledger")
+        );
+        let original = String::from_utf8(frame(&request)).unwrap();
+        let duplicate = original.replacen("{", "{\"action\":\"execute\",", 1);
+        let nested = original.replace(
+            "\"path\":\"fixture\"",
+            "\"path\":\"fixture\",\"path\":\"fixture\"",
+        );
+        let unknown = original.replacen("{", "{\"unknown\":true,", 1);
+        let float = original.replace(
+            &format!("\"timestamp\":{NOW}"),
+            &format!("\"timestamp\":{NOW}.0"),
+        );
+        for invalid in [duplicate, nested, unknown, float] {
+            assert_eq!(
+                admit(
+                    &mut WindowsProbeGate::default(),
+                    invalid.as_bytes(),
+                    &key,
+                    &mut file
+                )
+                .err(),
+                Some("invalid_request")
+            );
+        }
     }
 
     #[test]

@@ -37,3 +37,25 @@ unrestricted root commands can still change the local trust boundary. Root
 or signer compromise is outside this guarantee. Ledger capacity, trusted
 clock, revocation, independent approval UX, secure installer distribution,
 actual hostile-controller and multi-user acceptance remain release gates.
+
+## Experimental Windows admission primitive
+
+With `windows-helper-ipc-experimental` on Windows, `WindowsProbeGate::admit_execute`
+combines the helper request HMAC, freshness and the same bounded in-memory nonce
+cache used for probes with independent owner-job verification and durable ledger
+consumption. It returns only the verified signed operation; it does not dispatch
+or grant execution. The existing named-pipe SCM fixture remains probe-only and
+does not call this API. No production Windows helper is enabled by this API.
+
+A caller must authenticate the OS pipe peer and protect the pipe namespace,
+transport secret, owner public key, recipient and local policy independently;
+enforce explicit local opt-in and the permission ceiling; and supply the correct
+independently protected, already initialized writable ledger handle. The API does
+not validate file ownership, ACLs, handle identity or key provenance. Share one
+gate across all connections and probes for the service lifetime, serialize
+access, and supply a trustworthy clock. The ledger must persist across restarts
+and must not be reset or replaced. The HMAC-authenticated transport nonce is
+spent even when later checks fail. A failed ledger write or sync may leave a
+consumed or torn ledger, which requires operator investigation and fails closed.
+The frame is limited to 4096 bytes, including its JSON encoding; the API does not
+provide framing or enforce a trailing newline.
