@@ -96,7 +96,7 @@ impl<'de> Visitor<'de> for StrictJson {
     }
 }
 
-fn parse_strict(data: &[u8]) -> Result<Value> {
+pub(crate) fn parse_strict(data: &[u8]) -> Result<Value> {
     let mut d = serde_json::Deserializer::from_slice(data);
     let value = StrictJson(0).deserialize(&mut d)?;
     d.end()?;
