@@ -138,7 +138,7 @@ try {
     Invoke-Worker $owner 'wrong-service'
     Write-Host 'PASS: wrong expected SCM identity rejected before signed probe'
     Invoke-Worker $owner 'owner-running'
-    Write-Host 'PASS: actual SCM identity and pipe PID bound to authenticated probe'
+    Write-Host 'PASS: actual SCM identity, pinned live process and loaded image bound to authenticated probe'
     Invoke-Worker $foreign 'foreign-no-key'
     Write-Host 'PASS: foreign standard user cannot read fixture key'
     # Deliberately share this disposable test key with the other account to

@@ -244,7 +244,9 @@ impl HelperClient {
     #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
     pub async fn experimental_probe_with_peer_check(
         &self,
-        verify_peer: impl Fn(&tokio::net::windows::named_pipe::NamedPipeClient) -> std::io::Result<()>,
+        mut verify_peer: impl FnMut(
+            &tokio::net::windows::named_pipe::NamedPipeClient,
+        ) -> std::io::Result<()>,
     ) -> Result<Value> {
         use crate::{
             windows_helper_auth::verify_probe_reply,

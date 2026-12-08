@@ -231,12 +231,14 @@ mod fixture {
         } else {
             (name, binary.as_path())
         };
+        let mut pinned = None;
         Some(
             match runtime.block_on(client.experimental_probe_with_peer_check(|pipe| {
                 commandcore_agent_rust::windows_helper_scm::verify_fixture_server(
                     pipe,
                     expected_name,
                     expected_binary,
+                    &mut pinned,
                 )
             })) {
                 Ok(reply)
