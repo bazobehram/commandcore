@@ -223,6 +223,34 @@ pub fn verify_fixture_server(
     {
         return Err(denied());
     }
+    verify_server(client, service_name, expected_binary, pinned)
+}
+
+/// Candidate-only identity check for the fixed product SCM registration.
+/// Read-only path/process binding, not independent loaded-byte attestation.
+#[cfg(feature = "windows-helper-service-candidate")]
+pub(crate) fn verify_candidate_server(
+    client: &NamedPipeClient,
+    pinned: &mut Option<FixtureServerProcess>,
+) -> io::Result<()> {
+    let expected_binary = crate::windows_helper_product_path::system_volume()?
+        .join("CommandCore")
+        .join("Helper")
+        .join("commandcore-windows-helper-service.exe");
+    verify_server(
+        client,
+        crate::windows_helper_service::SERVICE,
+        &expected_binary,
+        pinned,
+    )
+}
+
+fn verify_server(
+    client: &NamedPipeClient,
+    service_name: &str,
+    expected_binary: &Path,
+    pinned: &mut Option<FixtureServerProcess>,
+) -> io::Result<()> {
     let name: Vec<u16> = service_name
         .encode_utf16()
         .chain(std::iter::once(0))

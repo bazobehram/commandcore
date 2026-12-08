@@ -61,3 +61,7 @@ tempfile = "3"
 [[example]]
 name = "windows_helper_probe_service"
 required-features = ["windows-helper-ipc-experimental"]
+
+[[example]]
+name = "windows_helper_candidate_probe"
+required-features = ["windows-helper-service-candidate"]

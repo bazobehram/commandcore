@@ -58,8 +58,27 @@ fn privileged_sid(sid: PSID) -> bool {
 
 pub(crate) enum Readers<'a> {
     NonPrivilegedReadExecute,
+    #[cfg(feature = "windows-helper-service-candidate")]
+    VolumeRoot,
     PrivilegedOnly,
     SelectedAccount(&'a str),
+}
+
+// Only for the system volume root: creation of a different subdirectory
+// is not permission to replace an existing, protected child. Inherit-only
+// ACEs do not apply to this object; the product child DACLs are protected.
+#[cfg(feature = "windows-helper-service-candidate")]
+fn root_ace_allowed(flags: u8, mask: u32) -> bool {
+    const INHERIT_ONLY: u8 = 0x08;
+    const INHERIT_TARGETS: u8 = 0x03;
+    const FILE_ADD_SUBDIRECTORY: u32 = 0x0004;
+    if flags & !0x1f != 0 {
+        return false;
+    }
+    if flags & INHERIT_ONLY != 0 {
+        return flags & INHERIT_TARGETS != 0;
+    }
+    mask & !(FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | FILE_ADD_SUBDIRECTORY) == 0
 }
 
 pub(crate) fn check_acl(file: &File, protected: bool, readers: Readers<'_>) -> io::Result<()> {
@@ -141,6 +160,15 @@ pub(crate) fn check_acl(file: &File, protected: bool, readers: Readers<'_>) -> i
             || unsafe { IsValidSid(sid) } == 0
             || unsafe { GetLengthSid(sid) } as usize != sid_length
         {
+            return Err(denied());
+        }
+        #[cfg(feature = "windows-helper-service-candidate")]
+        if matches!(readers, Readers::VolumeRoot) {
+            if header.AceFlags & !0x1f == 0
+                && (privileged_sid(sid) || root_ace_allowed(header.AceFlags, allow.Mask))
+            {
+                continue;
+            }
             return Err(denied());
         }
         if privileged_sid(sid) {
@@ -617,6 +645,24 @@ impl ProtectedDiagnosticService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "windows-helper-service-candidate")]
+    #[test]
+    fn volume_root_ace_mask_and_flags() {
+        let read = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+        assert!(root_ace_allowed(0, read | 0x0004));
+        assert!(root_ace_allowed(0x0b, 0x10000000));
+        assert!(!root_ace_allowed(0x08, read));
+        assert!(!root_ace_allowed(0x80, read));
+        // Write data, write EA, delete child, write attributes, delete,
+        // write DACL/owner and generic write/all must not be effective.
+        for forbidden in [
+            0x0002, 0x0010, 0x0040, 0x0100, 0x00010000, 0x00040000, 0x00080000, 0x40000000,
+            0x10000000,
+        ] {
+            assert!(!root_ace_allowed(0, read | forbidden));
+        }
+    }
+
     #[test]
     fn admission_settings_require_explicit_exact_identity_and_opt_in() {
         assert!(admission_settings(br#"{"schema_version":1,"enabled":true,"device_id":"fixture-device","audience":"fixture-controller"}"#).is_ok());

@@ -240,6 +240,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           foreach ($file in @(
             'install/windows.ps1',
+            'scripts/windows_candidate_service_smoke.ps1',
             'scripts/windows_signed_installer_driver.ps1',
             'scripts/windows_signed_installer_worker.ps1',
             'scripts/windows_upgrade_rollback_probe.ps1',
@@ -358,6 +359,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --lib rejects_non_drive_roots
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Disposable actual Windows diagnostic candidate SCM lifecycle
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --lib volume_root_ace_mask_and_flags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --example windows_helper_candidate_probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/windows_candidate_service_smoke.ps1 -Executable ./agent/rust/target/debug/commandcore-windows-helper-service.exe -Client ./agent/rust/target/debug/examples/windows_helper_candidate_probe.exe -ConfirmDisposableRunner
       - name: Experimental Windows named-pipe helper transport safety fixture
         run: cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-ipc-experimental windows_named_pipe
       - name: Experimental Windows helper verified admission type boundary
