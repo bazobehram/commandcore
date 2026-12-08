@@ -48,6 +48,42 @@ $marker = Join-Path $root '.commandcore-install'
 $activePath = Join-Path $root 'active.json'
 $taskName = 'CommandCore Agent'
 $taskDescription = 'Managed by CommandCore user installer'
+# A normal enrollment must never silently reuse credentials for another
+# controller (including an earlier private deployment). Preserve the state
+# for explicit migration; never echo its contents or delete it here.
+$serverUri = [Uri]$Server
+if ($serverUri.AbsolutePath -cne '/' -or $serverUri.Query) {
+    throw 'Use an HTTPS server origin without a path or query.'
+}
+$expectedOrigin = $serverUri.GetLeftPart([UriPartial]::Authority)
+$expectedAgent = 'wss://' + $serverUri.Authority + '/agent'
+function Get-ReviewedEnrollmentDevice([string]$Path) {
+    try {
+        $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Length -le 0 -or $item.Length -gt 1048576) { throw 'invalid identity file' }
+        $saved = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -ErrorAction Stop
+        $device = [string]$saved.device_id
+        if ($device -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' -or
+            [string]$saved.control_url -cne $expectedOrigin -or
+            [string]$saved.agent_url -cne $expectedAgent) { throw 'different or invalid enrollment' }
+        return $device
+    } catch {
+        throw 'Existing enrollment is invalid or belongs to another server. Preserve it and migrate explicitly.'
+    }
+}
+$enrollmentPath = Join-Path $stateRoot 'agent.json'
+$pendingPath = Join-Path $stateRoot 'enrollment.pending.json'
+$enrolledDevice = $null
+if (!$NoEnroll) {
+    if (Test-Path -LiteralPath $enrollmentPath) {
+        $enrolledDevice = Get-ReviewedEnrollmentDevice $enrollmentPath
+    }
+    if (Test-Path -LiteralPath $pendingPath) {
+        $null = Get-ReviewedEnrollmentDevice $pendingPath
+    }
+}
+
 if ((Test-Path -LiteralPath $root) -and !(Test-Path -LiteralPath $marker -PathType Leaf)) {
     throw 'Refusing an unrelated installation directory.'
 }
@@ -193,6 +229,13 @@ try {
         & $binary enroll $Server --state (Join-Path $stateRoot 'agent.json') --no-connect
         if ($LASTEXITCODE -ne 0) { throw 'Enrollment did not complete.' }
     }
+    if (!$NoEnroll) {
+        $currentDevice = Get-ReviewedEnrollmentDevice $enrollmentPath
+        if ($enrolledDevice -and $enrolledDevice -cne $currentDevice) {
+            throw 'Existing enrollment identity changed during installation.'
+        }
+        $enrolledDevice = $currentDevice
+    }
     $next = Join-Path $root 'active.new.json'
     @{version=$metadata.version; binary=$binary; state=(Join-Path $stateRoot 'agent.json')} | ConvertTo-Json | Set-Content -LiteralPath $next
     if ($oldTask) {
@@ -228,7 +271,7 @@ exit $LASTEXITCODE
             while ((Get-Date) -lt $deadline) {
                 try {
                     $health = Get-Content -LiteralPath (Join-Path $stateRoot 'health.json') -Raw | ConvertFrom-Json
-                    if ($health.connected -eq $true -and $health.version -eq $metadata.version -and $health.observed_at_unix -gt $activationTime) { $healthy = $true; break }
+                    if ($health.connected -eq $true -and $health.version -eq $metadata.version -and $health.observed_at_unix -gt $activationTime -and ($NoEnroll -or [string]$health.device_id -ceq $enrolledDevice)) { $healthy = $true; break }
                 } catch { }
                 Start-Sleep -Milliseconds 500
             }
