@@ -192,8 +192,27 @@ def main():
             manifest("1.0.0-rc.10")
             failed = run(isolated, "--upgrade", namespace=True, expected=False)
             assert "Upgrade must be newer" not in failed.stderr
-            # Remove the service failure injection before testing normal uninstall.
+            # Remove the service failure injection before testing legacy drop-in migration & uninstall.
             ctl.write_text("#!/bin/sh\nexit 0\n")
+            migrated = home("legacy-python-dropin")
+            dropin_dir = migrated / ".config/systemd/user/commandcore-agent.service.d"
+            dropin_dir.mkdir(parents=True)
+            legacy_dropin = dropin_dir / "30-signed-python-release.conf"
+            legacy_dropin.write_text(
+                "[Service]\nExecStart=\nExecStart=/home/legacy/.local/share/commandcore-python-agent/current/commandcore-agent run --state /home/legacy/.config/commandcore/agent.json\n"
+            )
+            for p_own in (
+                migrated / ".config",
+                migrated / ".config/systemd",
+                migrated / ".config/systemd/user",
+                dropin_dir,
+                legacy_dropin,
+            ):
+                os.chown(p_own, 65534, 65534)
+            run(migrated)
+            assert not legacy_dropin.exists(), (
+                "30-signed-python-release.conf should be migrated"
+            )
             run(isolated, uninstall=True)
             assert not (isolated / ".local/share/commandcore-agent").exists()
             assert not (isolated / "private-bin/commandcore-agent").exists()

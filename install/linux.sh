@@ -50,6 +50,8 @@ previous=
 switched=no
 complete=no
 rollback=
+migrated_dropin=
+migrated_dropin_backup=
 cleanup() {
   result=$?
   trap - EXIT HUP INT TERM
@@ -58,11 +60,20 @@ cleanup() {
     mv -Tf "$install_root/current.rollback" "$install_root/current"
     if [ -n "$rollback" ] && [ -f "$rollback/service.unit" ]; then
       cp "$rollback/service.unit" "$unit_root/$service_name"
-      service_ctl daemon-reload || true
     fi
+    if [ -n "$migrated_dropin_backup" ] && [ -f "$migrated_dropin_backup" ] && [ -n "$migrated_dropin" ]; then
+      mkdir -p "$(dirname "$migrated_dropin")"
+      cp "$migrated_dropin_backup" "$migrated_dropin"
+    fi
+    service_ctl daemon-reload || true
     service_ctl restart "$service_name" || true
     echo 'Installation failed; restored previous Agent.' >&2
   elif [ "$switched" = yes ] && [ "$complete" != yes ] && [ "$service" = yes ]; then
+    if [ -n "$migrated_dropin_backup" ] && [ -f "$migrated_dropin_backup" ] && [ -n "$migrated_dropin" ]; then
+      mkdir -p "$(dirname "$migrated_dropin")"
+      cp "$migrated_dropin_backup" "$migrated_dropin"
+      service_ctl daemon-reload || true
+    fi
     service_ctl stop "$service_name" || true
     echo 'Fresh installation failed; Agent stopped. Existing identity is preserved.' >&2
   fi
@@ -182,6 +193,61 @@ if first!='# Managed by CommandCore' and not (legacy and expected in lines and m
     raise SystemExit('An unrelated service already exists.')
 PY_UNIT
 fi
+if [ "$service" = yes ] && [ -e "$unit_root/$service_name.d" ]; then
+  python3 - "$unit_root/$service_name.d" "$install_root" "$state_root" <<'PY_DROPIN_CHECK'
+import os,pathlib,stat,sys
+dropin_dir=pathlib.Path(sys.argv[1])
+expected_exec=f'"{sys.argv[2]}/current/commandcore-agent" run --state "{sys.argv[3]}/agent.json"'
+expected_exec_unquoted=f'{sys.argv[2]}/current/commandcore-agent run --state {sys.argv[3]}/agent.json'
+uid=os.geteuid()
+if dropin_dir.is_symlink():
+    raise SystemExit(f'Refusing symlinked systemd drop-in directory: {dropin_dir}')
+dinfo=dropin_dir.lstat()
+if not stat.S_ISDIR(dinfo.st_mode) or dinfo.st_uid!=uid:
+    raise SystemExit(f'Refusing untrusted systemd drop-in directory: {dropin_dir}')
+legacy=dropin_dir/'30-signed-python-release.conf'
+if legacy.exists() or legacy.is_symlink():
+    if legacy.is_symlink():
+        raise SystemExit(f'Refusing symlinked systemd drop-in: {legacy}')
+    linfo=legacy.lstat()
+    if not stat.S_ISREG(linfo.st_mode) or linfo.st_uid!=uid or linfo.st_size>8192:
+        raise SystemExit(f'Refusing untrusted legacy drop-in: {legacy}')
+    lines=[ln.strip() for ln in legacy.read_text().splitlines() if ln.strip() and not ln.strip().startswith(('#',';'))]
+    section=''
+    saw_legacy_exec=False
+    for ln in lines:
+        if ln.startswith('[') and ln.endswith(']'):
+            section=ln
+            if section!='[Service]':
+                raise SystemExit('Refusing unrecognized section in 30-signed-python-release.conf')
+            continue
+        if section!='[Service]' or not ln.lower().startswith('execstart='):
+            raise SystemExit('Refusing unrecognized directive in 30-signed-python-release.conf')
+        val=ln.split('=',1)[1].strip()
+        if 'commandcore-python-agent' in val or 'commandcore_agent' in val:
+            saw_legacy_exec=True
+        elif val!='':
+            raise SystemExit('Refusing unexpected ExecStart target in 30-signed-python-release.conf')
+    if not saw_legacy_exec:
+        raise SystemExit('Refusing 30-signed-python-release.conf without legacy Python Agent ExecStart')
+for entry in sorted(dropin_dir.iterdir()):
+    if entry.name=='30-signed-python-release.conf' or not entry.name.endswith('.conf'):
+        continue
+    if entry.is_symlink():
+        raise SystemExit(f'Refusing symlinked systemd drop-in: {entry}')
+    einfo=entry.lstat()
+    if not stat.S_ISREG(einfo.st_mode) or einfo.st_uid!=uid or einfo.st_size>65536:
+        continue
+    for raw in entry.read_text(errors='ignore').splitlines():
+        ln=raw.strip()
+        if not ln or ln.startswith(('#',';')):
+            continue
+        if ln.lower().startswith('execstart='):
+            val=ln.split('=',1)[1].strip()
+            if val not in ('', expected_exec, expected_exec_unquoted):
+                raise SystemExit(f'Conflicting systemd drop-in overrides ExecStart: {entry.name}')
+PY_DROPIN_CHECK
+fi
 # Match the Agent's managed-job trust boundary before enrollment. Do not
 # silently chmod an existing HOME, symlink, or shared parent directory.
 python3 - "$state_root" <<'PY_CHECK_DIR'
@@ -277,6 +343,7 @@ fi
 # skip after the immutable release binary was checked above with cmp.
 agent_unchanged=no
 if [ "$previous" = "releases/$version" ] && [ "$service" = yes ] &&
+  [ ! -e "$unit_root/$service_name.d/30-signed-python-release.conf" ] &&
   [ -f "$state_root/agent.json" ] &&
   service_ctl is-active --quiet "$service_name" 2>/dev/null &&
   python3 - "$state_root/health.json" "$version" <<'PY_AGENT_CURRENT'
@@ -336,6 +403,22 @@ NoNewPrivileges=true
 [Install]
 WantedBy=default.target
 EOF
+  legacy_dropin=$unit_root/$service_name.d/30-signed-python-release.conf
+  if [ -f "$legacy_dropin" ] && [ ! -L "$legacy_dropin" ]; then
+    if [ -n "$rollback" ]; then
+      migrated_dropin_backup=$rollback/30-signed-python-release.conf
+    else
+      mkdir -p "$install_root/migrated-dropins"
+      chmod 700 "$install_root/migrated-dropins"
+      migrated_dropin_backup=$install_root/migrated-dropins/30-signed-python-release.conf.$(date +%s)
+    fi
+    cp "$legacy_dropin" "$migrated_dropin_backup"
+    chmod 600 "$migrated_dropin_backup"
+    migrated_dropin=$legacy_dropin
+    rm -f "$legacy_dropin"
+    rmdir "$unit_root/$service_name.d" 2>/dev/null || true
+    printf 'Migrated legacy systemd drop-in 30-signed-python-release.conf (backup: %s).\n' "$migrated_dropin_backup"
+  fi
   service_ctl daemon-reload
   service_ctl enable "$service_name"
   if [ -f "$state_root/agent.json" ]; then
