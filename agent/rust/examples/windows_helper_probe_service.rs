@@ -242,7 +242,7 @@ mod fixture {
             return Err(denied());
         }
         let root = fixture_root()?;
-        let fixture = ProtectedProbeFixture::open(&root)?;
+        let mut fixture = ProtectedProbeFixture::open(&root)?;
         let owner = fixture.owner()?;
         configure_fixture_process(&owner)?;
         if fixture.verify_fixture_owner_admission()? {

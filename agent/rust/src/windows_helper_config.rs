@@ -229,6 +229,133 @@ fn policy_enabled(bytes: &[u8]) -> bool {
         .is_ok_and(|policy| policy.schema_version == 1 && policy.remote_probes_enabled)
 }
 
+// Administrator-provisioned, independent admission identity. This experimental
+// boundary does not authenticate an OS peer or dispatch the admitted job.
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct AdmissionSettings {
+    schema_version: u32,
+    enabled: bool,
+    device_id: String,
+    audience: String,
+}
+
+fn admission_settings(bytes: &[u8]) -> io::Result<AdmissionSettings> {
+    let value: AdmissionSettings = serde_json::from_slice(bytes).map_err(|_| denied())?;
+    if value.schema_version != 1
+        || !value.enabled
+        || value.device_id.is_empty()
+        || value.audience.is_empty()
+        || value.device_id.len() > 128
+        || value.audience.len() > 128
+        || !value
+            .device_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        || !value
+            .audience
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err(denied());
+    }
+    Ok(value)
+}
+
+struct ProtectedAdmission {
+    root: PathBuf,
+    directory: File,
+    ledger: File,
+    owner_key: [u8; 32],
+    settings: AdmissionSettings,
+    gate: crate::windows_helper_auth::WindowsProbeGate,
+}
+
+impl ProtectedAdmission {
+    fn open(root: &Path) -> io::Result<Self> {
+        let directory = open_checked(root, true, Readers::NonPrivilegedReadExecute)?;
+        let owner_key = read_bounded(root, "owner-job-public.bin", 32, Readers::PrivilegedOnly)?
+            .try_into()
+            .map_err(|_| denied())?;
+        let settings = admission_settings(&read_bounded(
+            root,
+            "owner-job-admission.json",
+            1024,
+            Readers::PrivilegedOnly,
+        )?)?;
+        // Existing file only; no delete or write sharing, creation, or repair.
+        let ledger = open_checked_access(
+            &root.join("owner-job-ledger.txt"),
+            false,
+            Readers::PrivilegedOnly,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+        )?;
+        let this = Self {
+            root: root.to_path_buf(),
+            directory,
+            ledger,
+            owner_key,
+            settings,
+            gate: crate::windows_helper_auth::WindowsProbeGate::default(),
+        };
+        this.check()?;
+        Ok(this)
+    }
+
+    fn check(&self) -> io::Result<()> {
+        check_acl(&self.directory, true, Readers::NonPrivilegedReadExecute)?;
+        check_acl(&self.ledger, false, Readers::PrivilegedOnly)?;
+        // The pinned directory and ledger deny delete sharing. Recheck the
+        // ledger's attributes and link count on the same writable handle.
+        let metadata = self.ledger.metadata()?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if !metadata.is_file()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || unsafe { GetFileInformationByHandle(self.ledger.as_raw_handle(), &mut info) } == 0
+            || info.nNumberOfLinks != 1
+        {
+            return Err(denied());
+        }
+        if read_bounded(
+            &self.root,
+            "owner-job-public.bin",
+            32,
+            Readers::PrivilegedOnly,
+        )? != self.owner_key
+            || admission_settings(&read_bounded(
+                &self.root,
+                "owner-job-admission.json",
+                1024,
+                Readers::PrivilegedOnly,
+            )?)? != self.settings
+        {
+            return Err(denied());
+        }
+        Ok(())
+    }
+
+    /// Caller must independently authenticate the local peer and transport secret,
+    /// enforce its own policy, serialize calls and supply a trusted clock.
+    fn admit(
+        &mut self,
+        frame: &[u8],
+        secret: &[u8],
+        clock: impl FnMut() -> i64,
+    ) -> io::Result<crate::helper_owner_job::VerifiedHelperJob> {
+        self.check()?;
+        let trust = crate::windows_helper_auth::ExecuteAdmissionTrust {
+            transport_secret: secret,
+            owner_key: &self.owner_key,
+            device_id: &self.settings.device_id,
+            audience: &self.settings.audience,
+            maximum_profile: crate::policy::PermissionProfile::FullControl,
+        };
+        self.gate
+            .admit_execute(frame, &trust, &mut self.ledger, clock)
+            .map_err(|_| denied())
+    }
+}
+
 /// Holds the validated directory open without delete sharing for the service lifetime.
 /// A pause, invalid policy, key change or ACL change denies further probes.
 pub struct ProtectedProbeFixture {
@@ -236,6 +363,7 @@ pub struct ProtectedProbeFixture {
     directory: File,
     owner_sid: String,
     secret: Vec<u8>,
+    admission: ProtectedAdmission,
 }
 
 impl ProtectedProbeFixture {
@@ -251,11 +379,13 @@ impl ProtectedProbeFixture {
         if secret.len() != 48 {
             return Err(denied());
         }
+        let admission = ProtectedAdmission::open(root)?;
         let fixture = Self {
             root: root.to_path_buf(),
             directory,
             owner_sid,
             secret,
+            admission,
         };
         fixture.check()?;
         Ok(fixture)
@@ -265,32 +395,24 @@ impl ProtectedProbeFixture {
     /// independently signed fixed marker-read request and a fresh ledger.
     /// The fixed clock below is solely a CI vector clock, not live admission.
     /// Returns true only for the first authorized fixture invocation.
-    pub fn verify_fixture_owner_admission(&self) -> io::Result<bool> {
+    pub fn verify_fixture_owner_admission(&mut self) -> io::Result<bool> {
         use crate::{
-            helper_owner_job::{consume_verified_job, verify_consumed_job, verify_helper_job},
+            helper_owner_job::{verify_consumed_job, verify_helper_job},
             policy::PermissionProfile,
         };
         self.check()?;
-        let public: [u8; 32] = read_bounded(
-            &self.root,
-            "owner-job-public.bin",
-            32,
-            Readers::PrivilegedOnly,
-        )?
-        .try_into()
-        .map_err(|_| denied())?;
         let request = read_bounded(
             &self.root,
             "owner-job-request.json",
             8192,
             Readers::PrivilegedOnly,
         )?;
-        let request: serde_json::Value = serde_json::from_slice(&request).map_err(|_| denied())?;
+        let request = crate::owner_job::parse_strict(&request).map_err(|_| denied())?;
         let job = verify_helper_job(
             &request,
-            &public,
-            "fixture-device",
-            "fixture-controller",
+            &self.admission.owner_key,
+            &self.admission.settings.device_id,
+            &self.admission.settings.audience,
             1020,
             PermissionProfile::FullControl,
         )
@@ -307,19 +429,32 @@ impl ProtectedProbeFixture {
             16,
             Readers::PrivilegedOnly,
         )?;
-        let mut ledger = open_checked_access(
-            &self.root.join("owner-job-ledger.txt"),
-            false,
-            Readers::PrivilegedOnly,
-            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
-        )?;
         match mode.as_slice() {
             b"fresh" => {
-                consume_verified_job(&mut ledger, &job, || 1020).map_err(|_| denied())?;
+                // Only this disposable startup vector synthesizes a transport frame.
+                // It does not represent an authenticated pipe client.
+                use crate::helper::{canonical_bytes, normalized_helper_secret};
+                use hmac::{Hmac, Mac};
+                use sha2::Sha256;
+                let mut frame = request;
+                frame["request_id"] = serde_json::json!("00000000-0000-4000-8000-000000000001");
+                frame["timestamp"] = serde_json::json!(1020);
+                frame["nonce"] = serde_json::json!("0123456789abcdef0123456789abcdef");
+                let mut mac =
+                    Hmac::<Sha256>::new_from_slice(normalized_helper_secret(&self.secret))
+                        .map_err(|_| denied())?;
+                mac.update(&canonical_bytes(&frame).map_err(|_| denied())?);
+                frame["mac"] = serde_json::json!(hex::encode(mac.finalize().into_bytes()));
+                self.admission.admit(
+                    &serde_json::to_vec(&frame).map_err(|_| denied())?,
+                    &self.secret,
+                    || 1020,
+                )?;
                 Ok(true)
             }
             b"replay" => {
-                verify_consumed_job(&mut ledger, &job).map_err(|_| denied())?;
+                self.admission.check()?;
+                verify_consumed_job(&mut self.admission.ledger, &job).map_err(|_| denied())?;
                 Ok(false)
             }
             _ => Err(denied()),
@@ -356,6 +491,7 @@ impl ProtectedProbeFixture {
         if secret != self.secret {
             return Err(denied());
         }
+        self.admission.check()?;
         Ok(())
     }
 }
@@ -363,6 +499,19 @@ impl ProtectedProbeFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn admission_settings_require_explicit_exact_identity_and_opt_in() {
+        assert!(admission_settings(br#"{"schema_version":1,"enabled":true,"device_id":"fixture-device","audience":"fixture-controller"}"#).is_ok());
+        for bad in [
+            &b"{}"[..],
+            br#"{"schema_version":1,"enabled":false,"device_id":"d","audience":"a"}"#,
+            br#"{"schema_version":1,"enabled":true,"device_id":"","audience":"a"}"#,
+            br#"{"schema_version":1,"enabled":true,"device_id":"d","audience":"a","extra":1}"#,
+            br#"{"schema_version":1,"enabled":true,"enabled":true,"device_id":"d","audience":"a"}"#,
+        ] {
+            assert!(admission_settings(bad).is_err());
+        }
+    }
     #[test]
     fn windows_named_pipe_policy_requires_explicit_version_and_opt_in() {
         assert!(policy_enabled(

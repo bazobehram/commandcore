@@ -44,8 +44,20 @@ With `windows-helper-ipc-experimental` on Windows, `WindowsProbeGate::admit_exec
 combines the helper request HMAC, freshness and the same bounded in-memory nonce
 cache used for probes with independent owner-job verification and durable ledger
 consumption. It returns only the verified signed operation; it does not dispatch
-or grant execution. The existing named-pipe SCM fixture remains probe-only and
-does not call this API. No production Windows helper is enabled by this API.
+or grant execution. The existing disposable SCM fixture calls this API only
+during startup for its independently signed fixed marker-read vector. It
+constructs the fixture transport MAC locally using a fixed CI clock; it does
+not accept execute requests over its named pipe. No production Windows helper
+is enabled by this API.
+
+The fixture pins the existing administrator-owned writable ledger without
+write/delete sharing, rechecks its ACL and file attributes, and reads a bounded,
+administrator-provisioned owner public key and opt-in/recipient settings.
+Changes to those settings deny further fixture probes until restored or the
+service is restarted with valid provisioning. A replay-mode restart verifies
+existing exact consumption evidence without dispatching another fixed child.
+This relies on the existing fixture-specific administrator-controlled
+Program Files parent, not a general protected-path validator.
 
 A caller must authenticate the OS pipe peer and protect the pipe namespace,
 transport secret, owner public key, recipient and local policy independently;
