@@ -6,6 +6,7 @@
 
 pub mod activity;
 pub mod client;
+pub mod desktop;
 pub mod enrollment;
 pub mod executor;
 pub mod health;

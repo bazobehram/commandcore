@@ -178,7 +178,7 @@ impl Executor {
             }
             return json!({"status":"error","error":format!("permission_denied: {tool} under {}", profile.as_str())});
         }
-        if profile == PermissionProfile::FullControl {
+        if profile == PermissionProfile::FullControl && !crate::desktop::is_session_tool(tool) {
             let probe = self.inner.helper.probe().await;
             if probe.get("available").and_then(Value::as_bool) != Some(true)
                 || probe.get("max_permission_profile").and_then(Value::as_str)
@@ -269,6 +269,34 @@ impl Executor {
             "git.log" => self.git_log(args).await,
             "git.run" => self.git_run(execution_id, args, output).await,
             "agent.update.status" => self.agent_update_status().await,
+            "desktop.windows" => crate::desktop::windows_list().await,
+            "screen.capture" => crate::desktop::screenshot().await,
+            "mouse.click" => {
+                let x = args
+                    .get("x")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| anyhow!("missing_x"))?;
+                let y = args
+                    .get("y")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| anyhow!("missing_y"))?;
+                let button = args.get("button").and_then(Value::as_str).unwrap_or("left");
+                let double = args.get("double").and_then(Value::as_bool).unwrap_or(false);
+                crate::desktop::mouse_click(x, y, button, double).await
+            }
+            "keyboard.type" => crate::desktop::type_text(&req_str(args, "text")?).await,
+            "keyboard.keypress" => {
+                let keys: Vec<String> = args
+                    .get("keys")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| anyhow!("keys_required"))?
+                    .iter()
+                    .filter_map(|v| v.as_str().map(ToOwned::to_owned))
+                    .collect();
+                crate::desktop::keypress(&keys).await
+            }
+            "clipboard.read" => crate::desktop::clipboard_read().await,
+            "clipboard.write" => crate::desktop::clipboard_write(&req_str(args, "text")?).await,
             _ => Err(anyhow!("unsupported_tool: {tool}")),
         }
     }

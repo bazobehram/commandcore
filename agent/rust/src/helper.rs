@@ -442,12 +442,18 @@ pub async fn runtime_capabilities(version: &str) -> Value {
     };
     let update_trust =
         !policy.update_public_key_b64.is_empty() && !policy.update_manifest_origins.is_empty();
+    let desk = crate::desktop::desktop_capabilities();
     let mut capabilities = json!({
         "agent_implementation":"rust",
         "filesystem":true,"shell":true,"process":true,"system":true,"transfer":true,
         "git":command_exists("git"),"docker":helper_ok && command_exists("docker"),
         "services":helper_ok,"packages":helper_ok,"system_power":helper_ok,
-        "browser":false,"desktop":false,"screen":false,"keyboard":false,"mouse":false,"clipboard":false,
+        "browser":false,
+        "desktop":desk["desktop"],
+        "screen":desk["screen"],
+        "keyboard":desk["keyboard"],
+        "mouse":desk["mouse"],
+        "clipboard":desk["clipboard"],
         "privileged_helper":helper_ok,
         "owner_job_authorization_required":probe.get("owner_job_authorization_required").and_then(Value::as_bool).unwrap_or(false),
         "agent_update":true,"agent_update_version":"1",

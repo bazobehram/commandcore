@@ -254,6 +254,9 @@ pub fn is_allowed(profile: PermissionProfile, tool: &str) -> bool {
         "git.diff",
         "git.log",
         "agent.update.status",
+        "desktop.windows",
+        "screen.capture",
+        "clipboard.read",
     ];
     const STANDARD: &[&str] = &[
         "fs.write",
@@ -266,6 +269,10 @@ pub fn is_allowed(profile: PermissionProfile, tool: &str) -> bool {
         "process.stop",
         "transfer.upload",
         "git.run",
+        "mouse.click",
+        "keyboard.type",
+        "keyboard.keypress",
+        "clipboard.write",
     ];
     const FULL: &[&str] = &[
         "services.manage",
