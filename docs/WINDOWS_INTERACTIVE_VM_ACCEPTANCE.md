@@ -215,5 +215,6 @@ connection, same device ID, effective STANDARD permission, reconnect, signed
 upgrade, rollback and uninstall from the isolated controller and operator
 observations. Do not create the release acceptance record from this JSON or
 from CI. The script deliberately emits neither an accepted status nor a
-readiness record. This new script is in the repository source, not in the
-existing offline M3 archive.
+readiness record. The source-pinned offline M3 bundle from this change includes this read-only
+observation script. Older bundles do not include it. The actual signed Agent
+and isolated controller must still be supplied separately.
