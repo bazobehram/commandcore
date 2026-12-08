@@ -609,9 +609,7 @@ def install_distribution_routes(
         return published("uninstall-linux.sh", "text/x-shellscript")
 
     # Legacy installer URL must use the same reviewed readiness gate.
-    @app.api_route(
-        "/install/windows", methods=["GET", "HEAD"], include_in_schema=False
-    )
+    @app.api_route("/install/windows", methods=["GET", "HEAD"], include_in_schema=False)
     @app.api_route(
         "/install/windows-standard-ready",
         methods=["GET", "HEAD"],

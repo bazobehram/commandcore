@@ -126,7 +126,10 @@ def test_packaged_download_requires_accepted_pins(tmp_path):
         legacy = c.get("/install/windows")
         assert legacy.status_code == 200
         assert legacy.content == response.content
-        assert legacy.headers["content-disposition"] == response.headers["content-disposition"]
+        assert (
+            legacy.headers["content-disposition"]
+            == response.headers["content-disposition"]
+        )
         assert legacy.headers["cache-control"] == "no-store"
         assert c.head("/install/windows").status_code == 200
         assert c.head("/install/linux-standard-ready").status_code == 503
