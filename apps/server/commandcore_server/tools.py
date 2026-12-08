@@ -967,7 +967,13 @@ TOOL_DEFINITIONS.extend(
 )
 
 # Read-only owner-scoped CommandCore tool activity, not a browser screen.
-ACTIVITY_TOOL_NAMES = {"activity.feed", "activity.watch", "commandcore.watch", "execution.timeline", "execution.timeline.watch"}
+ACTIVITY_TOOL_NAMES = {
+    "activity.feed",
+    "activity.watch",
+    "commandcore.watch",
+    "execution.timeline",
+    "execution.timeline.watch",
+}
 TOOL_DEFINITIONS.extend(
     [
         {
@@ -1939,7 +1945,8 @@ class ToolService:
                 live_key = self.live_activity.begin(
                     principal, name, args, host_session=host_session
                 )
-                if getattr(self, 'timeline', None) is not None: self.timeline.begin(principal, host_session, live_key, name, args)
+                if getattr(self, "timeline", None) is not None:
+                    self.timeline.begin(principal, host_session, live_key, name, args)
                 source.get()["operation_id"] = live_key
                 ui_sink = operation_ui_context.get()
                 if isinstance(ui_sink, dict):
@@ -2001,7 +2008,8 @@ class ToolService:
                 except (KeyError, ValueError, PermissionError) as exc:
                     raise ToolError(str(exc).strip("'")) from exc
                 self.live_activity.set_device(live_key, device["id"])
-                if getattr(self, "timeline", None) is not None: self.timeline.device(live_key, device["id"])
+                if getattr(self, "timeline", None) is not None:
+                    self.timeline.device(live_key, device["id"])
                 sel = self.db.create_selection(
                     principal.subject, device["id"], self.selection_ttl_seconds
                 )
@@ -2132,7 +2140,8 @@ class ToolService:
             device = self._resolve_device(principal, args)
             device_id = device["id"]
             self.live_activity.set_device(live_key, device_id)
-            if getattr(self, 'timeline', None) is not None: self.timeline.device(live_key, device_id)
+            if getattr(self, "timeline", None) is not None:
+                self.timeline.device(live_key, device_id)
             if device["status"] != "online":
                 raise ToolError("device_offline")
             effective_profile = self._effective_device_profile(principal, device)

@@ -177,7 +177,9 @@ class ReceiptTests(unittest.IsolatedAsyncioTestCase):
             self.p,
         )
         b = json.loads(r.body)["result"]
-        self.assertEqual(b.get("_meta", {}).get("ui", {}).get("resourceUri"), m.SHELL_UI_URI)
+        self.assertEqual(
+            b.get("_meta", {}).get("ui", {}).get("resourceUri"), m.SHELL_UI_URI
+        )
         self.assertNotIn("_ui_receipt", b["structuredContent"])
 
     async def test_failed_device_request_retains_receipt(self):

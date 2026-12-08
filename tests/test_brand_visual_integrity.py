@@ -107,5 +107,5 @@ def test_new_brand_version_is_used_in_site_workspace_and_identity():
         assert "clean-teal-v2" in source
         assert "turquoise-v1" not in source
     landing = (ROOT / "deploy/public/site/site/landing.css").read_text()
-    assert "--cc-bg:#09151e" in landing
-    assert "--cc-accent:#39dcc8" in landing
+    assert "background:#f7f9fc" in landing
+    assert "color:#2a3b54" in landing
