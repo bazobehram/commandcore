@@ -194,6 +194,7 @@ def main():
             assert "Upgrade must be newer" not in failed.stderr
             # Remove the service failure injection before testing legacy drop-in migration & uninstall.
             ctl.write_text("#!/bin/sh\nexit 0\n")
+            ctl.chmod(0o755)
             migrated = home("legacy-python-dropin")
             dropin_dir = migrated / ".config/systemd/user/commandcore-agent.service.d"
             dropin_dir.mkdir(parents=True)
