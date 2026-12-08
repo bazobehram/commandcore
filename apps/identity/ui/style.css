@@ -169,3 +169,23 @@ button:disabled{cursor:wait;opacity:.64}
   .auth-card{border-radius:18px}
   .card-symbol{margin-bottom:25px}
 }
+
+
+/* Unified light CommandCore Workspace design language */
+:root{
+  color-scheme:light;
+  --bg:#f6f8fd;--pane:#ffffff;--card:#ffffff;--line:#dce5f2;
+  --line-soft:#e6edf7;--text:#202b3f;--muted:#687c98;--accent:#587da9;
+  --focus:#7298d0;--error:#b84242;
+}
+html{background:var(--bg)}
+body{color:var(--text);background:radial-gradient(ellipse at 50% -11%,#e7eafb 0%,#f8faff 46%,#f5f7fc 100%)}
+.brand-pane{background:radial-gradient(ellipse at 85% 75%,rgba(125,159,210,.16),transparent 46%),linear-gradient(138deg,#f1f5fd 0%,#f8faff 57%,#eef3fb 100%);border-right:1px solid #e1e8f4;color:#202b3f}
+.brand-pane:before{background-image:linear-gradient(rgba(88,125,169,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(88,125,169,.05) 1px,transparent 1px)}
+.brand-pane:after{border-color:rgba(88,125,169,.14);box-shadow:0 0 0 55px rgba(88,125,169,.025),0 0 0 120px rgba(88,125,169,.015)}
+.hero-label,.eyebrow{color:#587da9}
+.signal{background:#35ab83;box-shadow:0 0 0 5px rgba(53,171,131,.16)}
+.auth-pane,.panel,.card{background:#ffffff;color:#202b3f}
+.card{border-color:#e0e8f4;box-shadow:0 18px 50px rgba(102,126,167,.12)}
+input{background:#fbfdff;color:#202b3f;border-color:#d7e2ef}
+button.primary,.primary-btn{background:#587da9;color:#ffffff;border-color:#4b6e98}

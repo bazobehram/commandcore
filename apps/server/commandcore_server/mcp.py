@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -47,6 +48,10 @@ COMMANDCORE_UI_URI = WORKSPACE_UI_URI
 COMMANDCORE_UI_MIME = "text/html;profile=mcp-app"
 OPERATION_UI_URI = "ui://commandcore/operation-0.12.0-b1.html"
 TASK_UI_URI = "ui://commandcore/task-0.12.0-b18.html"
+RECEIPT_V1_URI = "ui://commandcore/operation-receipt-v1-20261112.html"
+RECEIPT_V2_URI = "ui://commandcore/operation-receipt-v2-20261112.html"
+RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
+TIMELINE_UI_URI = "ui://commandcore/live-execution-v01-20261024.html"
 TASK_UI_URIS = {
     "ui://commandcore/task-0.12.0-b17.html",
     "ui://commandcore/task-0.12.0-b16.html",
@@ -94,6 +99,59 @@ OPERATION_TOOLS = (
         )
     }
 )
+# One small per-invocation view. No screenshots, raw input/output or polling.
+RECEIPT_TOOLS = (
+    OPERATION_TOOLS | {"devices.list", "devices.select", "devices.info", "auth.whoami"}
+) - {
+    "shell.exec",
+    "shell.native",
+    "browser.frame",
+    "browser.watch",
+    "activity.feed",
+    "agents.observe",
+    "process.output",
+}
+
+
+def _cc_receipt(tool, payload):
+    """Return metadata only. Never copy credentials, shell stdout or raw args."""
+    step = payload.get("activity_step") if isinstance(payload, dict) else None
+    if not isinstance(step, dict):
+        step = payload.get("_ui_operation") if isinstance(payload, dict) else None
+    if not isinstance(step, dict):
+        step = {}
+    status = step.get("status") or (
+        payload.get("status") if isinstance(payload, dict) else None
+    )
+    status = (
+        status
+        if status
+        in {
+            "ok",
+            "completed",
+            "returned",
+            "running",
+            "started",
+            "error",
+            "failed",
+            "timeout",
+            "canceled",
+        }
+        else "returned"
+    )
+    device = step.get("device")
+    if not isinstance(device, str):
+        device = ""
+    if not device and isinstance(payload, dict):
+        summary = payload.get("summary")
+        prefix = tool + " on "
+        if isinstance(summary, str) and summary.startswith(prefix):
+            label = summary[len(prefix) :].rsplit(": ", 1)[0]
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,69}", label):
+                device = label
+    return {"tool": tool, "status": status, "device": device[:70]}
+
+
 TASK_ACTION_TOOLS = OPERATION_TOOLS - {
     "process.output",
     "process.status",
@@ -430,9 +488,9 @@ class MCPHandler:
         }
         self.definitions = []
         self.ui_resources = {}
-        # Only renderer tools create a widget. Device/Browser calls update one
-        # conversation-owned task, so multi-step work cannot queue one iframe
-        # per command. Historical per-operation resource URIs remain readable.
+        # Explicit user-facing tool calls get small, read-only receipts; the
+        # specialized Browser, Activity and task viewers retain their own UIs.
+        # High-frequency polling stays data-only to avoid mounting extra cards.
         self.ui_specs["commandcore.watch"] = (
             TASK_UI_URI,
             COMMANDCORE_UI_MIME,
@@ -445,12 +503,29 @@ class MCPHandler:
             "commandcore-widget.html",
             "CommandCore workspace",
         )
+        self.ui_specs["execution.timeline.watch"] = (
+            TIMELINE_UI_URI,
+            COMMANDCORE_UI_MIME,
+            "live-execution-v01.html",
+            "CommandCore live execution timeline",
+        )
         self.ui_specs["shell.exec"] = (
             SHELL_UI_URI,
             COMMANDCORE_UI_MIME,
             "shell-compact-v26.html",
             "CommandCore shell terminal",
         )
+        # Isolated per-operation receipts; preserve specialized viewer resources.
+        for tool in RECEIPT_TOOLS:
+            self.ui_specs.setdefault(
+                tool,
+                (
+                    RECEIPT_UI_URI,
+                    COMMANDCORE_UI_MIME,
+                    "operation-receipt.html",
+                    "CommandCore operation receipt",
+                ),
+            )
         raw_definitions = [dict(x) for x in raw_definitions]
         browser_open = next(
             (x for x in raw_definitions if x["name"] == "browser.open"), None
@@ -626,6 +701,28 @@ class MCPHandler:
                 }[asset]
                 if any(tool["name"] == current_tool for tool in self.definitions):
                     self.ui_resources.setdefault(uri, (uri, mime, asset, title))
+        # The former receipt URL is immutable and remains readable for
+        # historical tool calls; do not reload or re-run the operation.
+        if any(tool["name"] in RECEIPT_TOOLS for tool in self.definitions):
+            self.ui_resources.setdefault(
+                RECEIPT_V1_URI,
+                (
+                    RECEIPT_V1_URI,
+                    COMMANDCORE_UI_MIME,
+                    "operation-receipt-v1.html",
+                    "Previous operation receipt",
+                ),
+            )
+        if any(tool["name"] in RECEIPT_TOOLS for tool in self.definitions):
+            self.ui_resources.setdefault(
+                RECEIPT_V2_URI,
+                (
+                    RECEIPT_V2_URI,
+                    COMMANDCORE_UI_MIME,
+                    "operation-receipt-v2.html",
+                    "Previous operation receipt v2",
+                ),
+            )
         self.browser_widget_available = any(
             tool["name"] == "browser.watch" for tool in self.definitions
         )
@@ -782,6 +879,12 @@ class MCPHandler:
                                     "openai/widgetHeightHint": 112,
                                 }
                                 if uri in TASK_UI_URIS
+                                else {
+                                    "openai/widgetMinFrameHeight": 1,
+                                    "openai/widgetHeightHint": 92,
+                                }
+                                if uri
+                                in {RECEIPT_UI_URI, RECEIPT_V1_URI, RECEIPT_V2_URI}
                                 else {}
                             ),
                             "ui": {
@@ -821,6 +924,12 @@ class MCPHandler:
                                     "openai/widgetHeightHint": 112,
                                 }
                                 if uri in TASK_UI_URIS
+                                else {
+                                    "openai/widgetMinFrameHeight": 1,
+                                    "openai/widgetHeightHint": 92,
+                                }
+                                if uri
+                                in {RECEIPT_UI_URI, RECEIPT_V1_URI, RECEIPT_V2_URI}
                                 else {}
                             ),
                             "ui": {
@@ -830,6 +939,8 @@ class MCPHandler:
                             "openai/ui": {
                                 "availableDisplayModes": ["inline"]
                                 if uri in TASK_UI_URIS
+                                or uri
+                                in {RECEIPT_UI_URI, RECEIPT_V1_URI, RECEIPT_V2_URI}
                                 else ["inline", "fullscreen"]
                             },
                         },
@@ -908,6 +1019,9 @@ class MCPHandler:
                     payload = dict(payload)
                     payload["ui_build"] = "0.12.0+b18"
                     payload["ui_resource_uri"] = spec[0] if spec else None
+                if name in RECEIPT_TOOLS and isinstance(payload, dict):
+                    payload = dict(payload)
+                    payload["_ui_receipt"] = _cc_receipt(name, payload)
                 result = _tool_result(payload, modern)
                 spec = self.ui_specs.get(name)
                 if spec and spec[0] in self.ui_resources:
@@ -924,6 +1038,8 @@ class MCPHandler:
                                 principal, host_session
                             )
                         )
+                    if name in RECEIPT_TOOLS:
+                        meta["commandcore/receipt"] = _cc_receipt(name, payload)
                     result["_meta"] = meta
                 return _rpc_result(
                     req_id,
@@ -958,6 +1074,23 @@ class MCPHandler:
                     result.setdefault("_meta", {})["mcp/www_authenticate"] = [
                         self.scope_challenge(required)
                     ]
+                if name in RECEIPT_TOOLS:
+                    meta = dict(result.get("_meta") or {})
+                    meta.update(
+                        {
+                            "ui": {"resourceUri": RECEIPT_UI_URI},
+                            "ui/resourceUri": RECEIPT_UI_URI,
+                            "openai/outputTemplate": RECEIPT_UI_URI,
+                            "commandcore/receipt": _cc_receipt(
+                                name, {"status": "error"}
+                            ),
+                        }
+                    )
+                    result["_meta"] = meta
+                    if isinstance(result.get("structuredContent"), dict):
+                        result["structuredContent"]["_ui_receipt"] = _cc_receipt(
+                            name, {"status": "error"}
+                        )
                 return _rpc_result(
                     req_id,
                     _with_server_info(
@@ -1319,6 +1452,9 @@ class MCPHandler:
                             payload = dict(payload)
                             payload["ui_build"] = "0.12.0+b18"
                             payload["ui_resource_uri"] = spec[0] if spec else None
+                        if name in RECEIPT_TOOLS and isinstance(payload, dict):
+                            payload = dict(payload)
+                            payload["_ui_receipt"] = _cc_receipt(name, payload)
                         result = _tool_result(payload, modern)
                         spec = self.ui_specs.get(name)
                         if spec and spec[0] in self.ui_resources:
@@ -1332,6 +1468,8 @@ class MCPHandler:
                                         principal, host_session
                                     )
                                 )
+                            if name in RECEIPT_TOOLS:
+                                meta["commandcore/receipt"] = _cc_receipt(name, payload)
                             result["_meta"] = meta
                         if modern:
                             result = _with_server_info(
@@ -1357,6 +1495,23 @@ class MCPHandler:
                             result.setdefault("_meta", {})["mcp/www_authenticate"] = [
                                 self.scope_challenge(self.tools._required_scope(name))
                             ]
+                        if name in RECEIPT_TOOLS:
+                            meta = dict(result.get("_meta") or {})
+                            meta.update(
+                                {
+                                    "ui": {"resourceUri": RECEIPT_UI_URI},
+                                    "ui/resourceUri": RECEIPT_UI_URI,
+                                    "openai/outputTemplate": RECEIPT_UI_URI,
+                                    "commandcore/receipt": _cc_receipt(
+                                        name, {"status": "error"}
+                                    ),
+                                }
+                            )
+                            result["_meta"] = meta
+                            if isinstance(result.get("structuredContent"), dict):
+                                result["structuredContent"]["_ui_receipt"] = (
+                                    _cc_receipt(name, {"status": "error"})
+                                )
                     await queue.put({"jsonrpc": "2.0", "id": req_id, "result": result})
                 finally:
                     observer.reset(token)
