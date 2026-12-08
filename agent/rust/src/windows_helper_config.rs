@@ -56,13 +56,13 @@ fn privileged_sid(sid: PSID) -> bool {
         }
 }
 
-enum Readers<'a> {
+pub(crate) enum Readers<'a> {
     NonPrivilegedReadExecute,
     PrivilegedOnly,
     SelectedAccount(&'a str),
 }
 
-fn check_acl(file: &File, protected: bool, readers: Readers<'_>) -> io::Result<()> {
+pub(crate) fn check_acl(file: &File, protected: bool, readers: Readers<'_>) -> io::Result<()> {
     let mut owner = null_mut();
     let mut acl = null_mut();
     let mut descriptor = null_mut();
@@ -493,6 +493,124 @@ impl ProtectedProbeFixture {
         }
         self.admission.check()?;
         Ok(())
+    }
+}
+
+/// Independently provisioned service-candidate state. No fixture request,
+/// fixed clock, replay-mode selector, or child-launch path is accessible here.
+#[cfg(feature = "windows-helper-service-candidate")]
+pub(crate) struct ProtectedDiagnosticService {
+    path: crate::windows_helper_product_path::ProtectedProductPath,
+    owner_sid: String,
+    secret: Vec<u8>,
+    admission: ProtectedAdmission,
+}
+
+#[cfg(feature = "windows-helper-service-candidate")]
+impl ProtectedDiagnosticService {
+    pub(crate) fn open() -> io::Result<Self> {
+        let path = crate::windows_helper_product_path::ProtectedProductPath::open()?;
+        let root = path.directory();
+        let owner = read_bounded(root, "owner.sid", 256, Readers::PrivilegedOnly)?;
+        let owner_sid = std::str::from_utf8(&owner)
+            .map_err(|_| denied())?
+            .trim()
+            .to_owned();
+        WindowsAccountSid::parse(&owner_sid)?;
+        let secret = read_bounded(root, "helper.key", 48, Readers::SelectedAccount(&owner_sid))?;
+        if secret.len() != 48 || crate::helper::normalized_helper_secret(&secret).len() < 32 {
+            return Err(denied());
+        }
+        let admission = ProtectedAdmission::open(root)?;
+        let this = Self {
+            path,
+            owner_sid,
+            secret,
+            admission,
+        };
+        this.check()?;
+        Ok(this)
+    }
+
+    pub(crate) fn owner(&self) -> io::Result<WindowsAccountSid> {
+        WindowsAccountSid::parse(&self.owner_sid)
+    }
+
+    fn check(&self) -> io::Result<()> {
+        self.path.check()?;
+        let root = self.path.directory();
+        let owner = read_bounded(root, "owner.sid", 256, Readers::PrivilegedOnly)?;
+        if std::str::from_utf8(&owner).map_err(|_| denied())?.trim() != self.owner_sid {
+            return Err(denied());
+        }
+        if !policy_enabled(&read_bounded(
+            root,
+            "probe-policy.json",
+            1024,
+            Readers::PrivilegedOnly,
+        )?) {
+            return Err(denied());
+        }
+        if read_bounded(
+            root,
+            "helper.key",
+            48,
+            Readers::SelectedAccount(&self.owner_sid),
+        )? != self.secret
+        {
+            return Err(denied());
+        }
+        self.admission.check()
+    }
+
+    /// The caller must check the kernel peer before invoking this method.
+    /// All callers share the gate inside the pinned admission state.
+    pub(crate) fn reply(&mut self, frame: &[u8]) -> io::Result<Vec<u8>> {
+        use crate::windows_helper_auth::{
+            sign_diagnostic_reply, sign_probe_reply, ExecuteAdmissionTrust,
+        };
+        fn clock() -> i64 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|d| i64::try_from(d.as_secs()).ok())
+                .unwrap_or(-1)
+        }
+        self.check()?;
+        let request = crate::owner_job::parse_strict(frame).map_err(|_| denied())?;
+        match request["action"].as_str() {
+            Some("probe") => {
+                let now = u64::try_from(clock()).map_err(|_| denied())?;
+                self.admission
+                    .gate
+                    .authenticate_probe(frame, &self.secret, now)
+                    .map_err(|_| denied())?;
+                self.check()?;
+                sign_probe_reply(frame, &self.secret).map_err(|_| denied())
+            }
+            Some("execute") => {
+                let trust = ExecuteAdmissionTrust {
+                    transport_secret: &self.secret,
+                    owner_key: &self.admission.owner_key,
+                    device_id: &self.admission.settings.device_id,
+                    audience: &self.admission.settings.audience,
+                    maximum_profile: crate::policy::PermissionProfile::FullControl,
+                };
+                let job = self
+                    .admission
+                    .gate
+                    .admit_diagnostic(frame, &trust, &mut self.admission.ledger, clock)
+                    .map_err(|_| denied())?;
+                // No dispatch, path access, shell or process launch. Only the
+                // fixed, already authenticated service-state diagnostic.
+                if job.tool() != "system.info" || job.arguments() != &serde_json::json!({}) {
+                    return Err(denied());
+                }
+                self.check()?;
+                sign_diagnostic_reply(frame, &self.secret).map_err(|_| denied())
+            }
+            _ => Err(denied()),
+        }
     }
 }
 

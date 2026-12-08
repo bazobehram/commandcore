@@ -116,8 +116,12 @@ pub(crate) fn validate_windows_pipe(path: &std::path::Path) -> Result<()> {
     // Keep alternative ephemeral pipe names in the isolated Rust test binary.
     // A future release must pin this name and independently verify the service.
     #[cfg(not(test))]
-    if path != std::path::Path::new(RELEASE_PIPE) {
-        return Err(anyhow!("unrecognized Windows helper pipe endpoint"));
+    {
+        let candidate = cfg!(feature = "windows-helper-service-candidate")
+            && path == std::path::Path::new(r"\\.\pipe\CommandCoreWindowsHelperCandidateV1");
+        if path != std::path::Path::new(RELEASE_PIPE) && !candidate {
+            return Err(anyhow!("unrecognized Windows helper pipe endpoint"));
+        }
     }
     #[cfg(test)]
     let _ = RELEASE_PIPE;
