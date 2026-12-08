@@ -260,7 +260,16 @@ mod fixture {
                         Some(231) => 30,
                         _ => 23,
                     },
-                    "probe_peer" => 34,
+                    "probe_peer" => match error
+                        .downcast_ref::<io::Error>()
+                        .map(io::Error::to_string)
+                        .as_deref()
+                    {
+                        Some("fixture_process_open") => 35,
+                        Some("fixture_image_query") => 36,
+                        Some("fixture_image_or_liveness") => 37,
+                        _ => 34,
+                    },
                     "probe_key" => 24,
                     "probe_sign" => 25,
                     "probe_timeout" => 26,

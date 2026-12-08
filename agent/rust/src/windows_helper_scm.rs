@@ -144,7 +144,10 @@ impl FixtureServerProcess {
             )
         };
         if handle.is_null() {
-            return Err(io::Error::last_os_error());
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_process_open",
+            ));
         }
         Ok(Self {
             pid,
@@ -158,7 +161,10 @@ impl FixtureServerProcess {
             || unsafe { GetProcessId(handle) } != pid
             || unsafe { WaitForSingleObject(handle, 0) } != WAIT_TIMEOUT
         {
-            return Err(denied());
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_image_or_liveness",
+            ));
         }
         // Bounded Win32 path query; no process-memory, token modification,
         // termination or handle duplication rights are requested.
@@ -168,16 +174,25 @@ impl FixtureServerProcess {
             QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, image.as_mut_ptr(), &mut size)
         } == 0
         {
-            return Err(io::Error::last_os_error());
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_image_query",
+            ));
         }
         if size == 0 || size as usize >= image.len() {
-            return Err(denied());
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_image_or_liveness",
+            ));
         }
         let wanted: Vec<u16> = expected.as_os_str().encode_wide().collect();
         if image[..size as usize] != wanted
             || unsafe { WaitForSingleObject(handle, 0) } != WAIT_TIMEOUT
         {
-            return Err(denied());
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "fixture_image_or_liveness",
+            ));
         }
         Ok(())
     }
