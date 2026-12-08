@@ -352,6 +352,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Experimental Windows named-pipe helper transport safety fixture
         run: cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-ipc-experimental windows_named_pipe
+      - name: Experimental Windows helper verified admission type boundary
+        run: cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-ipc-experimental --doc
       - name: Disposable actual Windows SCM helper probe lifecycle
         timeout-minutes: 8
         shell: pwsh
