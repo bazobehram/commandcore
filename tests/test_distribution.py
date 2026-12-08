@@ -27,9 +27,8 @@ def test_public_distribution_is_limited_to_published_files(tmp_path):
         assert client.head("/install/linux").status_code == 200
         assert client.get("/install/uninstall-linux").status_code == 200
         windows = client.get("/install/windows")
-        assert windows.status_code == 200
-        assert windows.headers["content-type"].startswith("text/plain")
-        assert client.head("/install/windows").status_code == 200
+        assert windows.status_code == 503
+        assert client.head("/install/windows").status_code == 503
         assert client.get("/install/uninstall-windows").status_code == 200
         assert (
             client.get(
@@ -76,4 +75,4 @@ def test_distribution_unpublished_by_default():
     install_distribution_routes(app, "")
     with TestClient(app) as client:
         assert client.get("/install/linux").status_code == 404
-        assert client.get("/install/windows").status_code == 404
+        assert client.get("/install/windows").status_code == 503

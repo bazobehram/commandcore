@@ -73,7 +73,8 @@ does not prove a virtual machine's identity or substitute for observed
 sign-out/sign-in and reboot. Windows remains Preview. The Add Device panel checks
 `HEAD /install/windows-standard-ready` and displays a one-command PowerShell
 installation and a downloadable `.ps1` only when that gate succeeds. The
-same endpoint refuses an unreviewed or missing release. It is independent of
+same endpoint and the legacy `/install/windows` alias refuse an unreviewed
+or missing release. Both use the same signed readiness gate. It is independent of
 the Linux readiness endpoints.
 
 The feed operator must publish the packaged `windows.ps1`, the independently
