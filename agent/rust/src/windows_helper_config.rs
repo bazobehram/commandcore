@@ -267,7 +267,7 @@ impl ProtectedProbeFixture {
     /// Returns true only for the first authorized fixture invocation.
     pub fn verify_fixture_owner_admission(&self) -> io::Result<bool> {
         use crate::{
-            helper_owner_job::{consume_verified_job, verify_helper_job},
+            helper_owner_job::{consume_verified_job, verify_consumed_job, verify_helper_job},
             policy::PermissionProfile,
         };
         self.check()?;
@@ -313,12 +313,13 @@ impl ProtectedProbeFixture {
             Readers::PrivilegedOnly,
             FILE_GENERIC_READ | FILE_GENERIC_WRITE,
         )?;
-        match (
-            mode.as_slice(),
-            consume_verified_job(&mut ledger, &job, || 1020),
-        ) {
-            (b"fresh", Ok(())) => Ok(true),
-            (b"replay", Err(error)) if error.to_string() == "owner job already consumed" => {
+        match mode.as_slice() {
+            b"fresh" => {
+                consume_verified_job(&mut ledger, &job, || 1020).map_err(|_| denied())?;
+                Ok(true)
+            }
+            b"replay" => {
+                verify_consumed_job(&mut ledger, &job).map_err(|_| denied())?;
                 Ok(false)
             }
             _ => Err(denied()),
