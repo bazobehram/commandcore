@@ -5,7 +5,9 @@ mod fixture {
     use commandcore_agent_rust::{
         helper::HelperClient,
         windows_helper_config::ProtectedProbeFixture,
-        windows_helper_pipe::{create_probe_pipe, current_process_is_local_system},
+        windows_helper_pipe::{
+            create_probe_pipe, current_process_is_local_system, WindowsAccountSid,
+        },
         windows_helper_server::serve_probe_pipe,
     };
     use std::{
@@ -112,6 +114,128 @@ mod fixture {
         );
     }
 
+    // This is the disposable SCM example only. Do not change a different
+    // process or the installed Agent's access policy. Allow the independently
+    // configured fixture owner only query-limited and synchronize rights.
+    fn configure_fixture_process(owner: &WindowsAccountSid) -> io::Result<()> {
+        use windows_sys::Win32::{
+            Foundation::LocalFree,
+            Security::{
+                Authorization::{
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+                },
+                SetKernelObjectSecurity, DACL_SECURITY_INFORMATION,
+            },
+            System::Threading::{
+                GetCurrentProcess, PROCESS_ALL_ACCESS, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SYNCHRONIZE,
+            },
+        };
+        if !current_process_is_local_system()? {
+            return Err(denied());
+        }
+        fixture_root()?;
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let sddl: Vec<u16> = format!(
+            "D:P(A;;0x{PROCESS_ALL_ACCESS:08X};;;SY)(A;;0x{PROCESS_ALL_ACCESS:08X};;;BA)(A;;0x{access:08X};;;{})",
+            owner.as_str()
+        )
+        .encode_utf16()
+        .chain([0])
+        .collect();
+        let mut descriptor = null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // Only the current disposable process object, not its token, service
+        // registration, executable or any other process. Never a NULL DACL.
+        let result = unsafe {
+            SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, descriptor)
+        };
+        let error = io::Error::last_os_error();
+        unsafe { LocalFree(descriptor) };
+        if result == 0 {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    // The standard-user worker checks actual access without using any
+    // successfully opened handle for modification. The CI driver independently
+    // obtains the PID from the exact owned SCM fixture registration.
+    pub fn process_access_exit() -> Option<i32> {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, ERROR_ACCESS_DENIED},
+            System::Threading::{
+                OpenProcess, PROCESS_CREATE_THREAD, PROCESS_DUP_HANDLE,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SYNCHRONIZE,
+                PROCESS_TERMINATE, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
+            },
+        };
+        let args: Vec<_> = std::env::args().skip(1).collect();
+        let mode = args.first()?.as_str();
+        if mode != "--process-access-owner" && mode != "--process-access-foreign" {
+            return None;
+        }
+        if args.len() != 2
+            || fixture_root().is_err()
+            || !matches!(current_process_is_local_system(), Ok(false))
+        {
+            return Some(38);
+        }
+        let Ok(pid) = args[1].parse::<u32>() else {
+            return Some(38);
+        };
+        if pid == 0 || pid == std::process::id() {
+            return Some(38);
+        }
+        let query = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let opened = unsafe { OpenProcess(query, 0, pid) };
+        if mode == "--process-access-owner" {
+            if opened.is_null() {
+                return Some(39);
+            }
+            unsafe { CloseHandle(opened) };
+        } else {
+            if !opened.is_null() {
+                unsafe { CloseHandle(opened) };
+                return Some(40);
+            }
+            if io::Error::last_os_error().raw_os_error() != Some(ERROR_ACCESS_DENIED as i32) {
+                return Some(40);
+            }
+        }
+        for access in [
+            PROCESS_CREATE_THREAD,
+            PROCESS_DUP_HANDLE,
+            PROCESS_SET_INFORMATION,
+            PROCESS_TERMINATE,
+            PROCESS_VM_OPERATION,
+            PROCESS_VM_READ,
+            PROCESS_VM_WRITE,
+            0x0004_0000, // WRITE_DAC
+            0x0008_0000, // WRITE_OWNER
+        ] {
+            let handle = unsafe { OpenProcess(access, 0, pid) };
+            if !handle.is_null() {
+                unsafe { CloseHandle(handle) };
+                return Some(41);
+            }
+            if io::Error::last_os_error().raw_os_error() != Some(ERROR_ACCESS_DENIED as i32) {
+                return Some(41);
+            }
+        }
+        Some(0)
+    }
+
     fn run_service(handle: SERVICE_STATUS_HANDLE, stop: CancellationToken) -> io::Result<()> {
         status(handle, SERVICE_START_PENDING, 0)?;
         if !current_process_is_local_system()? {
@@ -120,6 +244,7 @@ mod fixture {
         let root = fixture_root()?;
         let fixture = ProtectedProbeFixture::open(&root)?;
         let owner = fixture.owner()?;
+        configure_fixture_process(&owner)?;
         if fixture.verify_fixture_owner_admission()? {
             commandcore_agent_rust::windows_helper_job::verify_fixture_job_lifecycle()?;
         }
@@ -331,6 +456,10 @@ fn main() {
     }
     #[cfg(windows)]
     if let Some(code) = fixture::identity_exit() {
+        std::process::exit(code);
+    }
+    #[cfg(windows)]
+    if let Some(code) = fixture::process_access_exit() {
         std::process::exit(code);
     }
     #[cfg(windows)]

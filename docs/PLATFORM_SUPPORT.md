@@ -44,7 +44,13 @@ client also checks the expected SCM registration, configured LocalSystem account
 image path and kernel pipe server PID before sending and after reading the
 probe. It also queries the actual loaded Win32 image path and retains the
 same read-only process handle across the roundtrip, rejecting exited or
-substituted processes. This does not attest loaded binary contents or
+substituted processes. The disposable SCM example explicitly grants only the
+selected fixture account query-limited and synchronize rights to its own
+process object. Actual standard-user tests check denial of process memory,
+termination, handle duplication and other mutation rights; the foreign test
+account must also be denied query/synchronize access. This fixture-only DACL
+is not installed by the default Agent or a production service. This does not
+attest loaded binary contents or
 establish production service trust. The fixture assumes
 a trusted Program Files parent; it is not a general production
 installation or filesystem trust validator. During disposable SCM startup, the

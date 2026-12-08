@@ -57,8 +57,15 @@ function Grant-Read([string]$path,[string]$sid,[string]$rights) {
 function Invoke-Worker($account,[string]$mode) {
     $worker = Join-Path $root 'probe-worker.ps1'
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $servicePid = 0
+    if ($mode -in @('owner-running','foreign-pipe-denied')) {
+        $service = Get-Fixture
+        Assert-Owned $service
+        if ($service.State -ne 'Running' -or $service.ProcessId -eq 0) { throw 'Expected live fixture PID' }
+        $servicePid = $service.ProcessId
+    }
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $worker +
-        '" -FixtureRoot "' + $root + '" -ExpectedSid "' + $account.Sid + '" -Mode ' + $mode
+        '" -FixtureRoot "' + $root + '" -ExpectedSid "' + $account.Sid + '" -Mode ' + $mode + ' -ServicePid ' + $servicePid
     $p = Start-Process -FilePath $powershell -ArgumentList $arguments -Credential $account.Credential -LoadUserProfile -WorkingDirectory $root -PassThru -ErrorAction Stop
     try {
         if (-not $p.WaitForExit(60000)) {
@@ -138,14 +145,14 @@ try {
     Invoke-Worker $owner 'wrong-service'
     Write-Host 'PASS: wrong expected SCM identity rejected before signed probe'
     Invoke-Worker $owner 'owner-running'
-    Write-Host 'PASS: actual SCM identity, pinned live process and loaded image bound to authenticated probe'
+    Write-Host 'PASS: actual SCM identity, pinned live process and loaded image bound to authenticated probe; owner has query/synchronize only, mutation rights denied'
     Invoke-Worker $foreign 'foreign-no-key'
     Write-Host 'PASS: foreign standard user cannot read fixture key'
     # Deliberately share this disposable test key with the other account to
     # independently exercise OS pipe access, not just key possession.
     Grant-Read (Join-Path $root 'helper.key') $foreign.Sid 'R'
     Invoke-Worker $foreign 'foreign-pipe-denied'
-    Write-Host 'PASS: foreign standard user with test key denied by kernel pipe ACL'
+    Write-Host 'PASS: foreign standard user with test key denied by kernel pipe and process ACLs'
     & $icacls (Join-Path $root 'helper.key') '/remove:g' ('*' + $foreign.Sid) | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Failed to revoke disposable foreign key access' }
     # The service stays running. Admission rechecks protected files per probe.

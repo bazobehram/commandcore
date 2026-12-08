@@ -85,6 +85,11 @@ impl WindowsAccountSid {
         Ok(account)
     }
 
+    /// Canonical, validated SID text for the disposable SCM fixture.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     fn binary(&self) -> io::Result<LocalMemory> {
         let mut sid = null_mut();
         // SAFETY: the input is NUL-terminated and the API returns an owned SID.

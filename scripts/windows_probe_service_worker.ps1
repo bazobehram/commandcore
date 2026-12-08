@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$FixtureRoot,
     [Parameter(Mandatory=$true)][string]$ExpectedSid,
-    [Parameter(Mandatory=$true)][ValidateSet('owner-running','owner-stopped','owner-policy-denied','wrong-service','foreign-no-key','foreign-pipe-denied')][string]$Mode
+    [Parameter(Mandatory=$true)][ValidateSet('owner-running','owner-stopped','owner-policy-denied','wrong-service','foreign-no-key','foreign-pipe-denied')][string]$Mode,
+    [uint32]$ServicePid = 0
 )
 $ErrorActionPreference = 'Stop'
 function Assert-AccessDenied([scriptblock]$operation) {
@@ -65,6 +66,12 @@ try {
         exit $identityCode
     }
     if ((Invoke-NativeFixture '--job-fixture-check') -ne 44) { exit 17 }
+    if ($Mode -in @('owner-running','foreign-pipe-denied')) {
+        if ($ServicePid -eq 0) { exit 18 }
+        $checkMode = if ($Mode -eq 'owner-running') { '--process-access-owner' } else { '--process-access-foreign' }
+        $accessCode = Invoke-NativeFixture ($checkMode + ' ' + $ServicePid)
+        if ($accessCode -ne 0) { exit $accessCode }
+    } elseif ($ServicePid -ne 0) { exit 18 }
     $actual = Invoke-NativeFixture $arg
     $expected = if ($Mode -eq 'owner-stopped') { 1 } elseif ($Mode -eq 'owner-policy-denied') { 27 } elseif ($Mode -eq 'wrong-service') { 34 } else { 0 }
     if ($actual -ne $expected) {
