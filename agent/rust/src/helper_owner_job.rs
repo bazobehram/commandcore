@@ -244,6 +244,75 @@ mod tests {
     }
 
     #[test]
+    fn competing_handles_cannot_consume_or_reset_a_locked_ledger() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger");
+        let mut first = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        initialize_new_ledger(&mut first).unwrap();
+        let mut second = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
+        let job = checked(&request, &key).unwrap();
+
+        // Independent file handles contend for the same OS lock.
+        first.try_lock().unwrap();
+        assert!(consume_verified_job(&mut second, &job, || 1020).is_err());
+        assert!(initialize_new_ledger(&mut second).is_err());
+        first.unlock().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), HEADER);
+        consume_verified_job(&mut second, &job, || 1020).unwrap();
+        let consumed = std::fs::read(&path).unwrap();
+        assert!(consume_verified_job(&mut first, &job, || 1020).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), consumed);
+    }
+
+    #[test]
+    fn malformed_duplicate_and_capacity_limited_ledgers_fail_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ledger");
+        let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
+        let job = checked(&request, &key).unwrap();
+        let record = format!("{:064x}{:064x}\n", 1, 2);
+        let repeated_nonce = format!("{:064x}{:064x}\n", 1, 3);
+        let repeated_execution = format!("{:064x}{:064x}\n", 4, 2);
+        let mut invalid_hex = record.as_bytes().to_vec();
+        invalid_hex[0] = b'G';
+        let mut invalid_terminator = record.as_bytes().to_vec();
+        invalid_terminator[128] = b' ';
+        let mut full = Vec::with_capacity(MAX_LEDGER);
+        full.extend_from_slice(HEADER);
+        for i in 0..MAX_RECORDS {
+            full.extend_from_slice(format!("{i:064x}{i:064x}\n").as_bytes());
+        }
+        assert_eq!(full.len(), MAX_LEDGER);
+        for bytes in [
+            [HEADER, invalid_hex.as_slice()].concat(),
+            [HEADER, invalid_terminator.as_slice()].concat(),
+            [HEADER, record.as_bytes(), repeated_nonce.as_bytes()].concat(),
+            [HEADER, record.as_bytes(), repeated_execution.as_bytes()].concat(),
+            full.clone(),
+            [full.as_slice(), b"x"].concat(),
+        ] {
+            std::fs::write(&path, &bytes).unwrap();
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
+            assert!(consume_verified_job(&mut file, &job, || 1020).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
     fn invalid_or_torn_ledger_is_never_repaired() {
         let (request, key) = signed_request(&"a".repeat(64), "execution-1", "FULL_CONTROL");
         let job = checked(&request, &key).unwrap();
