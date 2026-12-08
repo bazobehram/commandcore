@@ -14,9 +14,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 $Executable = (Resolve-Path -LiteralPath $Executable).Path
 $Client = (Resolve-Path -LiteralPath $Client).Path
-$root = (& $Client '--root' | Out-String).Trim()
-if ($LASTEXITCODE -ne 0) { throw 'Read-only system-volume ACL preflight failed' }
 $systemDrive = (Get-CimInstance Win32_OperatingSystem).SystemDrive
+$root = (& $Client '--root' | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Read-only system-volume ACL preflight failed; see the earlier sanitized runner ACL observation' }
 $parent = Join-Path ($systemDrive + '\') 'CommandCore'
 if ($root -cne (Join-Path $parent 'Helper')) { throw 'Unexpected candidate root' }
 $name = 'CommandCoreWindowsHelperCandidate'
