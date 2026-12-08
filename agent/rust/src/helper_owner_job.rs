@@ -16,6 +16,43 @@ const MAX_RECORDS: usize = 16_384;
 const RECORD_BYTES: usize = 129; // two lowercase SHA256 digests plus newline
 const MAX_LEDGER: usize = HEADER.len() + MAX_RECORDS * RECORD_BYTES;
 
+/// Immutable operation reconstructed from an independently verified owner signature.
+/// No public constructor or deserializer exists: unsigned transport JSON must
+/// pass the signature, recipient, profile, time and exact-operation checks first.
+/// This does not grant execution authority or replace the local protected policy.
+///
+/// A verified operation can be supplied to the replay ledger:
+/// ```no_run
+/// use commandcore_agent_rust::helper_owner_job::{consume_verified_job, VerifiedHelperJob};
+/// fn consume(file: &mut std::fs::File, job: &VerifiedHelperJob) -> anyhow::Result<()> {
+///     consume_verified_job(file, job, || 1020)
+/// }
+/// ```
+///
+/// A raw JSON value cannot be passed to the replay ledger:
+/// ```compile_fail
+/// use commandcore_agent_rust::helper_owner_job::consume_verified_job;
+/// # fn example(file: &mut std::fs::File) {
+/// let unverified = serde_json::json!({});
+/// let _ = consume_verified_job(file, &unverified, || 1020);
+/// # }
+/// ```
+pub struct VerifiedHelperJob {
+    job: Value,
+}
+
+impl VerifiedHelperJob {
+    /// The tool from the signed payload, not the outer request.
+    pub fn tool(&self) -> &str {
+        self.job["tool"].as_str().expect("verified tool")
+    }
+
+    /// The immutable arguments from the signed payload.
+    pub fn arguments(&self) -> &Value {
+        &self.job["arguments"]
+    }
+}
+
 /// The authorized operation is reconstructed from independently signed bytes.
 /// No interpretation of unsigned transport arguments is permitted.
 pub fn verify_helper_job(
@@ -25,7 +62,7 @@ pub fn verify_helper_job(
     audience: &str,
     now: i64,
     maximum_profile: PermissionProfile,
-) -> Result<Value> {
+) -> Result<VerifiedHelperJob> {
     ensure!(
         request["action"] == "execute" && request["permission_profile"] == "FULL_CONTROL",
         "unexpected helper operation"
@@ -45,7 +82,7 @@ pub fn verify_helper_job(
             && job["arguments"] == request["arguments"],
         "signed job does not match helper request"
     );
-    Ok(job)
+    Ok(VerifiedHelperJob { job })
 }
 
 fn identity_digest(job: &Value, field: &str) -> Result<String> {
@@ -109,7 +146,8 @@ fn read_validated_ledger(file: &mut File) -> Result<Vec<u8>> {
 /// modifying the file. This is evidence for a disposable restart fixture,
 /// not authorization to execute a job. The caller must independently verify
 /// the signed job and the protected ledger handle before invoking it.
-pub fn verify_consumed_job(file: &mut File, job: &Value) -> Result<()> {
+pub fn verify_consumed_job(file: &mut File, job: &VerifiedHelperJob) -> Result<()> {
+    let job = &job.job;
     let nonce = identity_digest(job, "nonce")?;
     let execution = identity_digest(job, "execution_id")?;
     file.try_lock()?;
@@ -135,7 +173,12 @@ pub fn verify_consumed_job(file: &mut File, job: &Value) -> Result<()> {
 /// Call ONLY with a result of verify_helper_job and an independently checked
 /// writable file handle. Missing, malformed, full or torn ledgers fail closed;
 /// this routine never creates, truncates, repairs or expires entries.
-pub fn consume_verified_job(file: &mut File, job: &Value, now: impl FnOnce() -> i64) -> Result<()> {
+pub fn consume_verified_job(
+    file: &mut File,
+    job: &VerifiedHelperJob,
+    now: impl FnOnce() -> i64,
+) -> Result<()> {
+    let job = &job.job;
     let nonce = identity_digest(job, "nonce")?;
     let execution = identity_digest(job, "execution_id")?;
     let issued = job["issued_at"].as_i64().context("missing issue time")?;
@@ -198,7 +241,7 @@ mod tests {
         )
     }
 
-    fn checked(request: &Value, key: &[u8; 32]) -> Result<Value> {
+    fn checked(request: &Value, key: &[u8; 32]) -> Result<VerifiedHelperJob> {
         verify_helper_job(
             request,
             key,
