@@ -2,6 +2,7 @@
 name = "commandcore-agent-rust"
 version = "0.9.0-rc8"
 edition = "2021"
+default-run = "commandcore-agent-rust"
 publish = false
 license = "AGPL-3.0-or-later"
 description = "CommandCore native Rust Agent candidate"
@@ -12,10 +13,18 @@ description = "CommandCore native Rust Agent candidate"
 [features]
 default = []
 windows-helper-ipc-experimental = ["dep:windows-sys"]
+# Separate, non-elevating diagnostic service candidate. Never a default feature.
+windows-helper-service-candidate = ["windows-helper-ipc-experimental"]
 
 [[bin]]
 name = "commandcore-agent-rust"
 path = "src/main.rs"
+
+[[bin]]
+name = "commandcore-windows-helper-service"
+path = "src/bin/windows_helper_service.rs"
+required-features = ["windows-helper-service-candidate"]
+
 
 [dependencies]
 anyhow = "1"

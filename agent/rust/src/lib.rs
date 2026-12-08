@@ -30,10 +30,14 @@ pub mod windows_helper_config;
 pub mod windows_helper_job;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 pub mod windows_helper_pipe;
+#[cfg(all(windows, feature = "windows-helper-service-candidate"))]
+mod windows_helper_product_path;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 pub mod windows_helper_scm;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
 pub mod windows_helper_server;
+#[cfg(all(windows, feature = "windows-helper-service-candidate"))]
+pub mod windows_helper_service;
 
 pub use protocol::{
     auth_message, public_key_b64, rotation_confirm_message, rotation_prepare_message, sign_b64,

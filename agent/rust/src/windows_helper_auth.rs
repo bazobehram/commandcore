@@ -142,7 +142,32 @@ impl WindowsProbeGate {
         frame: &[u8],
         trust: &ExecuteAdmissionTrust<'_>,
         ledger: &mut File,
+        clock: impl FnMut() -> i64,
+    ) -> Result<VerifiedHelperJob, &'static str> {
+        self.admit_execute_checked(frame, trust, ledger, clock, |_| true)
+    }
+
+    /// Candidate diagnostic admission. The independently signed operation is
+    /// restricted before the durable ledger is touched.
+    pub fn admit_diagnostic(
+        &mut self,
+        frame: &[u8],
+        trust: &ExecuteAdmissionTrust<'_>,
+        ledger: &mut File,
+        clock: impl FnMut() -> i64,
+    ) -> Result<VerifiedHelperJob, &'static str> {
+        self.admit_execute_checked(frame, trust, ledger, clock, |job| {
+            job.tool() == "system.info" && job.arguments() == &json!({})
+        })
+    }
+
+    fn admit_execute_checked(
+        &mut self,
+        frame: &[u8],
+        trust: &ExecuteAdmissionTrust<'_>,
+        ledger: &mut File,
         mut clock: impl FnMut() -> i64,
+        allowed: impl FnOnce(&VerifiedHelperJob) -> bool,
     ) -> Result<VerifiedHelperJob, &'static str> {
         if frame.is_empty() || frame.len() > MAX_FRAME {
             return Err("invalid_frame");
@@ -179,6 +204,9 @@ impl WindowsProbeGate {
             trust.maximum_profile,
         )
         .map_err(|_| "invalid_owner_job")?;
+        if !allowed(&job) {
+            return Err("unsupported_operation");
+        }
         let timestamp = request["timestamp"].as_u64().ok_or("invalid_timestamp")?;
         consume_verified_job(ledger, &job, || {
             let current = clock();
@@ -199,6 +227,36 @@ impl WindowsProbeGate {
         .map_err(|_| "invalid_ledger")?;
         Ok(job)
     }
+}
+
+/// Authenticate the bounded candidate diagnostic response to the exact request.
+/// This is only meaningful after peer, policy and owner admission succeed.
+pub fn sign_diagnostic_reply(frame: &[u8], secret: &[u8]) -> Result<Vec<u8>, &'static str> {
+    use sha2::Digest;
+    if frame.is_empty() || frame.len() > MAX_FRAME {
+        return Err("invalid_frame");
+    }
+    let request = parse_strict(frame).map_err(|_| "invalid_request")?;
+    if request["action"] != "execute"
+        || request["tool"] != "system.info"
+        || request["arguments"] != json!({})
+    {
+        return Err("unsupported_operation");
+    }
+    let key = normalized_helper_secret(secret);
+    if key.len() < 32 {
+        return Err("invalid_key");
+    }
+    let digest = hex::encode(Sha256::digest(frame));
+    let mut payload = json!({"type":"diagnostic", "request_sha256":digest,
+        "service_state":"running", "operation":"system.info"});
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| "invalid_key")?;
+    mac.update(b"commandcore-windows-diagnostic-response-v1\n");
+    mac.update(&canonical_bytes(&payload).map_err(|_| "invalid_reply")?);
+    payload["mac"] = json!(hex::encode(mac.finalize().into_bytes()));
+    let mut bytes = serde_json::to_vec(&payload).map_err(|_| "invalid_reply")?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 const REPLY_DOMAIN: &[u8] = b"commandcore-windows-probe-response-v1\n";
@@ -465,6 +523,84 @@ mod tests {
             admit(&mut probe_gate, &frame(&request), &key, &mut file).err(),
             Some("replayed_nonce")
         );
+    }
+
+    #[test]
+    fn diagnostic_rejects_other_signed_operations_before_ledger_consumption() {
+        use std::fs::OpenOptions;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        crate::helper_owner_job::initialize_new_ledger(&mut file).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (request, key) = execute_request();
+        let trust = ExecuteAdmissionTrust {
+            transport_secret: KEY,
+            owner_key: &key,
+            device_id: "device",
+            audience: "controller",
+            maximum_profile: PermissionProfile::FullControl,
+        };
+        assert_eq!(
+            WindowsProbeGate::default()
+                .admit_diagnostic(&frame(&request), &trust, &mut file, || NOW as i64)
+                .err(),
+            Some("unsupported_operation")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(sign_diagnostic_reply(&frame(&request), KEY).is_err());
+    }
+
+    #[test]
+    fn diagnostic_accepts_only_empty_signed_arguments_and_binds_reply() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use ed25519_dalek::{Signer, SigningKey};
+        use std::fs::OpenOptions;
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join("ledger"))
+            .unwrap();
+        crate::helper_owner_job::initialize_new_ledger(&mut file).unwrap();
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let public = key.verifying_key().to_bytes();
+        let trust = ExecuteAdmissionTrust {
+            transport_secret: KEY,
+            owner_key: &public,
+            device_id: "device",
+            audience: "controller",
+            maximum_profile: PermissionProfile::FullControl,
+        };
+        let (mut request, _) = execute_request();
+        let job = json!({"version":1,"device_id":"device","audience":"controller",
+            "execution_id":"execution-1","nonce":"a".repeat(64),
+            "issued_at":NOW-1,"expires_at":NOW+30,"profile":"FULL_CONTROL",
+            "tool":"system.info","arguments":{}});
+        let bytes = serde_json::to_vec(&job).unwrap();
+        let mut message = crate::owner_job::DOMAIN.to_vec();
+        message.extend_from_slice(&bytes);
+        request["owner_job"] = json!({"payload_b64":STANDARD.encode(&bytes),
+            "signature_b64":STANDARD.encode(key.sign(&message).to_bytes())});
+        request["tool"] = json!("system.info");
+        request["arguments"] = json!({});
+        sign_execute(&mut request);
+        let mut gate = WindowsProbeGate::default();
+        gate.admit_diagnostic(&frame(&request), &trust, &mut file, || NOW as i64)
+            .unwrap();
+        let reply = sign_diagnostic_reply(&frame(&request), KEY).unwrap();
+        let mut changed = request.clone();
+        changed["nonce"] = json!(nonce(2));
+        assert_ne!(reply, sign_diagnostic_reply(&frame(&changed), KEY).unwrap());
+        assert!(gate
+            .admit_diagnostic(&frame(&request), &trust, &mut file, || NOW as i64)
+            .is_err());
     }
 
     #[test]

@@ -350,6 +350,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release --locked --manifest-path agent/rust/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Separate Windows diagnostic service candidate build
+        run: |
+          cargo build --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --bin commandcore-windows-helper-service
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --lib diagnostic_
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-service-candidate --lib rejects_non_drive_roots
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Experimental Windows named-pipe helper transport safety fixture
         run: cargo test --locked --manifest-path agent/rust/Cargo.toml --features windows-helper-ipc-experimental windows_named_pipe
       - name: Experimental Windows helper verified admission type boundary
