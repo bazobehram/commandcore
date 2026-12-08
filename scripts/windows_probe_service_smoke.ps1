@@ -115,11 +115,14 @@ try {
     [IO.File]::WriteAllText((Join-Path $root 'job-fixture.txt'),'commandcore-disposable-job-v1',[Text.Encoding]::ASCII)
     Copy-Item -LiteralPath $OwnerJobPublicKeyFile -Destination (Join-Path $root 'owner-job-public.bin')
     Copy-Item -LiteralPath $OwnerJobRequestFile -Destination (Join-Path $root 'owner-job-request.json')
+    $admissionPolicy = Join-Path $root 'owner-job-admission.json'
+    $admissionEnabled = '{"schema_version":1,"enabled":true,"device_id":"fixture-device","audience":"fixture-controller"}'
+    [IO.File]::WriteAllText($admissionPolicy,$admissionEnabled,[Text.Encoding]::ASCII)
     $ledger = Join-Path $root 'owner-job-ledger.txt'
     $mode = Join-Path $root 'owner-job-mode.txt'
     [IO.File]::WriteAllText($ledger,"commandcore-owner-job-ledger-v1`n",[Text.Encoding]::ASCII)
     [IO.File]::WriteAllText($mode,'fresh',[Text.Encoding]::ASCII)
-    foreach ($file in @('owner.sid','helper.key','probe-policy.json','job-fixture.txt','owner-job-public.bin','owner-job-request.json','owner-job-ledger.txt','owner-job-mode.txt')) {
+    foreach ($file in @('owner.sid','helper.key','probe-policy.json','job-fixture.txt','owner-job-public.bin','owner-job-request.json','owner-job-admission.json','owner-job-ledger.txt','owner-job-mode.txt')) {
         & $icacls (Join-Path $root $file) '/setowner' '*S-1-5-32-544' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Fixture protected file ownership setup failed' }
     }
@@ -136,9 +139,11 @@ try {
     Assert-Owned (Get-Fixture)
     Start-Service -Name $name
     Wait-State 'Running'
-    $consumed = [IO.File]::ReadAllText($ledger,[Text.Encoding]::ASCII)
+    # The service pins a writable handle; readers must share its write access.
+    $reader = [IO.StreamReader]::new([IO.FileStream]::new($ledger,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite),[Text.Encoding]::ASCII)
+    try { $consumed = $reader.ReadToEnd() } finally { $reader.Dispose() }
     if ($consumed -cnotmatch '\Acommandcore-owner-job-ledger-v1\n[0-9a-f]{128}\n\z') { throw 'Expected exactly one durably consumed owner job' }
-    Write-Host 'PASS: independent signed fixed job durably consumed before protected child lifecycle'
+    Write-Host 'PASS: fixed signed job and synthetic fixture transport authenticated and durably consumed before protected child lifecycle'
     Write-Host 'PASS: LocalSystem fixed protected-read child and bounded Windows Job Object timeout before service ready'
     Invoke-Worker $owner 'owner-running'
     Write-Host 'PASS: standard-user signed probe to actual LocalSystem service; executable/key writes denied'
@@ -175,6 +180,19 @@ try {
     }
     Invoke-Worker $owner 'owner-running'
     Write-Host 'PASS: live policy pause, malformed policy and untrusted policy ACL deny; restore succeeds'
+    # Only this disposable fixture: protected admission settings are pinned
+    # at service startup and may not silently change while running.
+    try {
+        foreach ($changed in @('{"schema_version":1,"enabled":false,"device_id":"fixture-device","audience":"fixture-controller"}', '{"schema_version":1,"enabled":true,"device_id":"other-device","audience":"fixture-controller"}', '{}')) {
+            [IO.File]::WriteAllText($admissionPolicy,$changed,[Text.Encoding]::ASCII)
+            Wait-State 'Running'
+            Invoke-Worker $owner 'owner-policy-denied'
+        }
+    } finally {
+        [IO.File]::WriteAllText($admissionPolicy,$admissionEnabled,[Text.Encoding]::ASCII)
+    }
+    Invoke-Worker $owner 'owner-running'
+    Write-Host 'PASS: protected owner-admission opt-in and recipient changes deny fixture probes'
     # A live service must reject an unexpected additional key reader even
     # when the selected user's signed request is otherwise valid.
     Grant-Read (Join-Path $root 'helper.key') $foreign.Sid 'R'
@@ -231,7 +249,9 @@ try {
     Start-Service -Name $name
     Wait-State 'Running'
     Invoke-Worker $owner 'owner-running'
-    if ([IO.File]::ReadAllText($ledger,[Text.Encoding]::ASCII) -cne $consumed) { throw 'Replayed job changed durable ledger' }
+    $reader = [IO.StreamReader]::new([IO.FileStream]::new($ledger,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite),[Text.Encoding]::ASCII)
+    try { $afterRestart = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    if ($afterRestart -cne $consumed) { throw 'Replayed job changed durable ledger' }
     Write-Host 'PASS: independently signed consumed job rejected across real SCM restart'
     Write-Host 'PASS: SCM restart and authenticated standard-user probe using rotated key'
 } finally {

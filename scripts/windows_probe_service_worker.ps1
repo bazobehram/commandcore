@@ -24,9 +24,9 @@ try {
     Assert-AccessDenied { [IO.File]::Open($key,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite).Dispose() }
     $protectedJobFile = Join-Path $FixtureRoot 'job-fixture.txt'
     Assert-AccessDenied { [IO.File]::OpenRead($protectedJobFile).Dispose() }
-    foreach ($name in @('owner-job-public.bin','owner-job-request.json','owner-job-ledger.txt','owner-job-mode.txt')) {
+    foreach ($name in @('owner-job-public.bin','owner-job-request.json','owner-job-admission.json','owner-job-ledger.txt','owner-job-mode.txt')) {
         $protected = Join-Path $FixtureRoot $name
-        Assert-AccessDenied { [IO.File]::OpenRead($protected).Dispose() }
+        Assert-AccessDenied { [IO.File]::Open($protected,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite).Dispose() }
         Assert-AccessDenied { [IO.File]::Open($protected,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite).Dispose() }
     }
     $policy = Join-Path $FixtureRoot 'owner.sid'
