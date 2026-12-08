@@ -22,6 +22,7 @@ pub fn is_session_tool(tool: &str) -> bool {
     )
 }
 
+#[cfg(not(windows))]
 fn command_exists(name: &str) -> bool {
     env::var_os("PATH")
         .map(|paths| env::split_paths(&paths).any(|p| p.join(name).is_file()))
