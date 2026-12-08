@@ -123,6 +123,12 @@ def test_packaged_download_requires_accepted_pins(tmp_path):
         )
         assert response.headers["cache-control"] == "no-store"
         assert c.head("/install/windows-standard-ready").status_code == 200
+        legacy = c.get("/install/windows")
+        assert legacy.status_code == 200
+        assert legacy.content == response.content
+        assert legacy.headers["content-disposition"] == response.headers["content-disposition"]
+        assert legacy.headers["cache-control"] == "no-store"
+        assert c.head("/install/windows").status_code == 200
         assert c.head("/install/linux-standard-ready").status_code == 503
         assert "https://commandcore.example.com" not in response.text
         assert f"[string]$Server = '{ORIGIN}'" in response.text
@@ -142,8 +148,9 @@ def test_missing_reviewed_file_denies_download(tmp_path, name):
     publish(tmp_path)
     (tmp_path / name).unlink()
     with client(tmp_path) as c:
-        assert c.get("/install/windows-standard-ready").status_code == 503
-        assert c.head("/install/windows-standard-ready").status_code == 503
+        for path in ("/install/windows-standard-ready", "/install/windows"):
+            assert c.get(path).status_code == 503
+            assert c.head(path).status_code == 503
 
 
 @pytest.mark.parametrize(
@@ -162,12 +169,14 @@ def test_tampered_reviewed_file_denies_download(tmp_path, name):
     path.write_bytes(bytes([content[0] ^ 1]) + content[1:])
     with client(tmp_path) as c:
         assert c.head("/install/windows-standard-ready").status_code == 503
+        assert c.head("/install/windows").status_code == 503
 
 
 def test_wrong_origin_denied(tmp_path):
     publish(tmp_path)
     with client(tmp_path, "https://other.example") as c:
         assert c.head("/install/windows-standard-ready").status_code == 503
+        assert c.head("/install/windows").status_code == 503
 
 
 def test_acceptance_must_include_all_lifecycle_checks(tmp_path):
@@ -182,18 +191,21 @@ def test_acceptance_must_include_all_lifecycle_checks(tmp_path):
     write(config_path, config)
     with client(tmp_path) as c:
         assert c.head("/install/windows-standard-ready").status_code == 503
+        assert c.head("/install/windows").status_code == 503
 
 
 def test_wrong_source_even_with_valid_manifest_signature(tmp_path):
     publish(tmp_path, lambda manifest: manifest.update(source_commit_sha="b" * 40))
     with client(tmp_path) as c:
         assert c.head("/install/windows-standard-ready").status_code == 503
+        assert c.head("/install/windows").status_code == 503
 
 
 def test_unreviewed_raw_windows_script_never_ready(tmp_path):
     (tmp_path / "windows.ps1").write_text("Write-Output unreviewed")
     with client(tmp_path) as c:
         assert c.head("/install/windows-standard-ready").status_code == 503
+        assert c.head("/install/windows").status_code == 503
 
 
 def test_same_version_linux_and_windows_manifests_do_not_collide(tmp_path):
