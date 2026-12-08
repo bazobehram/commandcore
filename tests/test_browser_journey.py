@@ -366,9 +366,13 @@ class JourneyTests(unittest.IsolatedAsyncioTestCase):
         # helper capability checks. Existing browser path and ordinary
         # dispatch keep their original behavior. See test_owner_job_relay.py
         # and test_oauth_signed_two_user_mcp.py for negative and positive cases.
+        # PR #358 explicit baseline review: added OAuth-scoped
+        # execution.timeline and execution.timeline.watch handlers and
+        # timeline event recording; existing device resolution, grants,
+        # browser isolation, and agent dispatch are unchanged.
         self.assertEqual(
             hashlib.sha256(segment.encode()).hexdigest(),
-            "b88b88aa13d4662bef07f7eb79c783912a35542de2c4d9ceab7709d98c7eb6bb",
+            "9c155c52637e0bb42cb98652425fad62d39fc2fbf1295f3622888e6042e01bf8",
         )
 
 

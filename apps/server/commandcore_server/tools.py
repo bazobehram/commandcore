@@ -28,6 +28,7 @@ from .browser_provision_ipc import BrowserProvisionTransportDenied
 from .browser_worker_dynamic import RefreshingOwnerBrowserWorkerPool
 from .browser_worker_pool import OwnerBrowserWorkerPool
 from .db import Database
+from .execution_timeline import LiveExecutionTimeline
 from .live_activity import LiveActivity
 from .models import Principal
 from .owner_job_relay import parse_routing
@@ -966,7 +967,13 @@ TOOL_DEFINITIONS.extend(
 )
 
 # Read-only owner-scoped CommandCore tool activity, not a browser screen.
-ACTIVITY_TOOL_NAMES = {"activity.feed", "activity.watch", "commandcore.watch"}
+ACTIVITY_TOOL_NAMES = {
+    "activity.feed",
+    "activity.watch",
+    "commandcore.watch",
+    "execution.timeline",
+    "execution.timeline.watch",
+}
 TOOL_DEFINITIONS.extend(
     [
         {
@@ -995,6 +1002,24 @@ TOOL_DEFINITIONS.extend(
             "description": "Combined, read-only MCP Apps dashboard with Live Activity and optional Live Browser monitor. Browser control still requires its own OAuth scope.",
             "inputSchema": _obj({}),
         },
+        {
+            "name": "execution.timeline.watch",
+            "title": "Watch live execution timeline",
+            "description": "Open one conversation-scoped live operation timeline with verified device activity, bounded authorized terminal output and file summaries. Activity and Browser existing views remain available.",
+            "inputSchema": _obj({}),
+        },
+        {
+            "name": "execution.timeline",
+            "title": "Read live execution timeline",
+            "description": "Read bounded, conversation-specific ordered execution events. Only authenticated STANDARD OAuth and current device grants may see details. No filesystem payloads, arbitrary shell arguments or unapproved command output are exposed.",
+            "inputSchema": _obj(
+                {
+                    "session_ref": {"type": "string", "maxLength": 128},
+                    "after_seq": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                }
+            ),
+        },
     ]
 )
 
@@ -1010,6 +1035,8 @@ _READ_ONLY_HINTS = {
     "activity.feed",
     "activity.watch",
     "commandcore.watch",
+    "execution.timeline",
+    "execution.timeline.watch",
     "process.list",
     "process.status",
     "process.output",
@@ -1155,6 +1182,8 @@ CORE_TOOL_NAMES = {
     "activity.feed",
     "activity.watch",
     "commandcore.watch",
+    "execution.timeline",
+    "execution.timeline.watch",
     "agents.sessions",
     "agents.observe",
     "agents.prepare",
@@ -1235,6 +1264,7 @@ class ToolService:
         self.browser_provisioner = browser_provisioner
         self.public_base_url = public_base_url.rstrip("/")
         self.live_activity = LiveActivity()
+        self.timeline = LiveExecutionTimeline(self.live_activity.session_tag)
         self._browser_conversation_leases: dict[tuple[str, str, str], str] = {}
         self._browser_inflight: dict[tuple[str, str, str], int] = {}
         self._browser_expiring: set[tuple[str, str, str]] = set()
@@ -1767,6 +1797,46 @@ class ToolService:
         live_key: str | None = None
         try:
             self._require_scope(principal, name)
+            if name == "execution.timeline.watch":
+                if not (
+                    principal.auth_kind == "oauth2"
+                    and principal.issuer
+                    and principal.subject
+                    and principal.client_id
+                    and scope_allows(principal.scopes, STANDARD_SCOPE)
+                ):
+                    raise ToolError("insufficient_scope")
+                return {
+                    "state": "timeline_ready",
+                    **self.live_activity.issue_viewer(principal, host_session),
+                    "mode": "read_only",
+                }
+            if name == "execution.timeline":
+                cursor = args.get("after_seq", 0)
+                limit = args.get("limit", 50)
+                ref = args.get("session_ref")
+                devices = self.db.list_accessible_devices(principal.subject)
+                try:
+                    if ref is not None:
+                        if not isinstance(ref, str):
+                            raise ValueError("Invalid viewer reference")
+                        verified_tag = self.live_activity.resolve_viewer(principal, ref)
+                        return self.timeline.read_verified_viewer(
+                            principal,
+                            verified_tag,
+                            devices,
+                            after_seq=cursor,
+                            limit=limit,
+                        )
+                    return self.timeline.read(
+                        principal,
+                        host_session,
+                        devices,
+                        after_seq=cursor,
+                        limit=limit,
+                    )
+                except (PermissionError, ValueError) as exc:
+                    raise ToolError("invalid_timeline_view", str(exc)) from exc
             if name == "activity.feed":
                 limit = args.get("limit", 25)
                 if type(limit) is not int or not 1 <= limit <= 50:
@@ -1869,10 +1939,14 @@ class ToolService:
                 "activity.feed",
                 "activity.watch",
                 "commandcore.watch",
+                "execution.timeline",
+                "execution.timeline.watch",
             }:
                 live_key = self.live_activity.begin(
                     principal, name, args, host_session=host_session
                 )
+                if getattr(self, "timeline", None) is not None:
+                    self.timeline.begin(principal, host_session, live_key, name, args)
                 source.get()["operation_id"] = live_key
                 ui_sink = operation_ui_context.get()
                 if isinstance(ui_sink, dict):
@@ -1934,6 +2008,8 @@ class ToolService:
                 except (KeyError, ValueError, PermissionError) as exc:
                     raise ToolError(str(exc).strip("'")) from exc
                 self.live_activity.set_device(live_key, device["id"])
+                if getattr(self, "timeline", None) is not None:
+                    self.timeline.device(live_key, device["id"])
                 sel = self.db.create_selection(
                     principal.subject, device["id"], self.selection_ttl_seconds
                 )
@@ -2064,6 +2140,8 @@ class ToolService:
             device = self._resolve_device(principal, args)
             device_id = device["id"]
             self.live_activity.set_device(live_key, device_id)
+            if getattr(self, "timeline", None) is not None:
+                self.timeline.device(live_key, device_id)
             if device["status"] != "online":
                 raise ToolError("device_offline")
             effective_profile = self._effective_device_profile(principal, device)
@@ -2221,3 +2299,13 @@ class ToolService:
                     exit_code=exit_code,
                     managed_process_id=managed_process_id,
                 )
+                timeline = getattr(self, "timeline", None)
+                if timeline is not None:
+                    timeline.finish(
+                        live_key,
+                        status=status,
+                        exit_code=exit_code,
+                        duration_ms=duration_ms,
+                    )
+                    if managed_process_id:
+                        timeline.attach_process(live_key, managed_process_id)
