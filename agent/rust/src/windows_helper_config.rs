@@ -296,8 +296,8 @@ impl ProtectedProbeFixture {
         )
         .map_err(|_| denied())?;
         // This test cannot turn signed data into caller-selected operations.
-        if job["tool"] != "fs.read"
-            || job["arguments"] != serde_json::json!({"path":"job-fixture.txt"})
+        if job.tool() != "fs.read"
+            || job.arguments() != &serde_json::json!({"path":"job-fixture.txt"})
         {
             return Err(denied());
         }
