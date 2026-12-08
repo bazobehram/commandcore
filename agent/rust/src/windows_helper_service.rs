@@ -193,14 +193,53 @@ fn serve(handle: SERVICE_STATUS_HANDLE, stop: CancellationToken) -> io::Result<(
     })
 }
 
+unsafe extern "system" fn privileged_service_main(argc: u32, argv: *mut *mut u16) {
+    if argc != 1 || argv.is_null() || unsafe { (*argv).is_null() } {
+        return;
+    }
+    let expected: Vec<u16> = crate::windows_privileged_helper::PRIVILEGED_SERVICE_NAME
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let name = unsafe { *argv };
+    for (i, word) in expected.iter().enumerate() {
+        if unsafe { *name.add(i) } != *word {
+            return;
+        }
+    }
+    let stop = CancellationToken::new();
+    if STOP.set(stop.clone()).is_err() {
+        return;
+    }
+    let handle = unsafe { RegisterServiceCtrlHandlerExW(name, Some(control), null()) };
+    if handle.is_null() {
+        return;
+    }
+    let result = crate::windows_privileged_helper::service::serve(handle, stop);
+    let _ = status(handle, SERVICE_STOP_PENDING, 0);
+    let _ = status(
+        handle,
+        SERVICE_STOPPED,
+        if result.is_ok() { 0 } else { ERROR_GEN_FAILURE },
+    );
+}
+
 pub fn run() -> io::Result<()> {
     if std::env::args_os().len() != 1 || !current_process_is_local_system()? {
         return Err(denied());
     }
-    let mut name: Vec<u16> = SERVICE.encode_utf16().chain([0]).collect();
+    let mut candidate_name: Vec<u16> = SERVICE.encode_utf16().chain([0]).collect();
+    let mut privileged_name: Vec<u16> = crate::windows_privileged_helper::PRIVILEGED_SERVICE_NAME
+        .encode_utf16()
+        .chain([0])
+        .collect();
     let table = [
         SERVICE_TABLE_ENTRYW {
-            lpServiceName: name.as_mut_ptr(),
+            lpServiceName: privileged_name.as_mut_ptr(),
+            lpServiceProc: Some(privileged_service_main),
+        },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: candidate_name.as_mut_ptr(),
             lpServiceProc: Some(service_main),
         },
         SERVICE_TABLE_ENTRYW {

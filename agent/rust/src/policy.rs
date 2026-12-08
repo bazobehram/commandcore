@@ -56,7 +56,13 @@ impl Default for LocalPolicy {
 pub fn policy_path() -> PathBuf {
     env::var("COMMANDCORE_AGENT_POLICY")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/etc/commandcore/agent-policy.json"))
+        .unwrap_or_else(|_| {
+            if cfg!(windows) {
+                PathBuf::from(r"C:\ProgramData\CommandCore\agent-policy.json")
+            } else {
+                PathBuf::from("/etc/commandcore/agent-policy.json")
+            }
+        })
 }
 
 pub fn load_local_policy() -> LocalPolicy {
@@ -167,6 +173,7 @@ fn read_policy(path: &Path, required: bool) -> Result<Option<Value>, Box<dyn std
     }
     if required
         || path == Path::new("/etc/commandcore/agent-policy.json")
+        || path == Path::new(r"C:\ProgramData\CommandCore\agent-policy.json")
         || profile == "FULL_CONTROL"
     {
         #[cfg(unix)]
@@ -191,7 +198,30 @@ fn read_policy(path: &Path, required: bool) -> Result<Option<Value>, Box<dyn std
                 }
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
+        {
+            use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+            use windows_sys::Win32::Storage::FileSystem::{
+                GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+                FILE_ATTRIBUTE_REPARSE_POINT,
+            };
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err("untrusted policy reparse point".into());
+            }
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+                || info.nNumberOfLinks != 1
+            {
+                return Err("untrusted policy link count".into());
+            }
+            crate::windows_helper_config::check_acl(
+                &file,
+                false,
+                crate::windows_helper_config::Readers::NonPrivilegedReadExecute,
+            )
+            .map_err(|_| "untrusted Windows policy ACL")?;
+        }
+        #[cfg(not(any(unix, all(windows, feature = "windows-helper-ipc-experimental"))))]
         {
             return Err("root trust unavailable".into());
         }

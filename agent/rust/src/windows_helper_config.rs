@@ -56,6 +56,34 @@ fn privileged_sid(sid: PSID) -> bool {
         }
 }
 
+#[cfg(feature = "windows-helper-service-candidate")]
+fn trusted_installer_sid(sid: PSID) -> bool {
+    if sid.is_null() || unsafe { IsValidSid(sid) } == 0 {
+        return false;
+    }
+    const TRUSTED_INSTALLER: &str =
+        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+    let wide: Vec<u16> = TRUSTED_INSTALLER
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut expected = null_mut();
+    if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut expected) } == 0 || expected.is_null() {
+        return false;
+    }
+    let _guard = LocalMemory(expected);
+    unsafe { EqualSid(sid, expected) != 0 }
+}
+
+fn volume_root_owner_allowed(owner: PSID, readers: &Readers<'_>) -> bool {
+    #[cfg(feature = "windows-helper-service-candidate")]
+    if matches!(readers, Readers::VolumeRoot) && trusted_installer_sid(owner) {
+        return true;
+    }
+    let _ = (owner, readers);
+    false
+}
+
 pub(crate) enum Readers<'a> {
     NonPrivilegedReadExecute,
     #[cfg(feature = "windows-helper-service-candidate")]
@@ -102,7 +130,7 @@ pub(crate) fn check_acl(file: &File, protected: bool, readers: Readers<'_>) -> i
     }
     let _descriptor = LocalMemory(descriptor);
     if descriptor.is_null()
-        || !privileged_sid(owner)
+        || (!privileged_sid(owner) && !volume_root_owner_allowed(owner, &readers))
         || acl.is_null()
         || unsafe { IsValidAcl(acl) } == 0
     {

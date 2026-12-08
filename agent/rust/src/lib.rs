@@ -38,6 +38,8 @@ pub mod windows_helper_scm;
 pub mod windows_helper_server;
 #[cfg(all(windows, feature = "windows-helper-service-candidate"))]
 pub mod windows_helper_service;
+#[cfg(any(test, all(windows, feature = "windows-helper-ipc-experimental")))]
+pub mod windows_privileged_helper;
 
 pub use protocol::{
     auth_message, public_key_b64, rotation_confirm_message, rotation_prepare_message, sign_b64,

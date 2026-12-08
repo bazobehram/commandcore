@@ -1,7 +1,31 @@
 # Candidate uninstall: preserve identity for explicit panel revocation.
 [CmdletBinding()]
-param()
+param(
+    [switch]$RemovePrivilegedHelper
+)
 $ErrorActionPreference = 'Stop'
+if ($RemovePrivilegedHelper) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Removing the privileged helper service requires an elevated Administrator session.'
+    }
+    $svcName = 'CommandCorePrivilegedHelper'
+    $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+    if ($svc) {
+        if ($svc.Status -ne 'Stopped') { Stop-Service -Name $svcName -Force -ErrorAction Stop }
+        & (Join-Path $env:SystemRoot 'System32\sc.exe') delete $svcName | Out-Null
+    }
+    $dataDir = Join-Path $env:ProgramData 'CommandCore'
+    foreach ($name in @('helper.key', 'agent-policy.json')) {
+        $p = Join-Path $dataDir $name
+        if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force }
+    }
+    $helperExe = Join-Path $env:ProgramFiles 'CommandCore\commandcore-windows-helper-service.exe'
+    if (Test-Path -LiteralPath $helperExe -PathType Leaf) { Remove-Item -LiteralPath $helperExe -Force }
+    Write-Output 'Removed CommandCorePrivilegedHelper service and local FULL_CONTROL policy/key.'
+    return
+}
 $root = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'CommandCore\Agent'))
 $expected = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'CommandCore')) + [IO.Path]::DirectorySeparatorChar
 if (!$root.StartsWith($expected, [StringComparison]::OrdinalIgnoreCase) -or (Split-Path $root -Leaf) -ne 'Agent') { throw 'Unsafe uninstall path.' }

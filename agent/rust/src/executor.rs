@@ -211,6 +211,32 @@ impl Executor {
         }
     }
 
+    /// Execute an already-authorized tool directly inside the privileged helper
+    /// service process without re-entering IPC dispatch.
+    #[cfg(all(windows, feature = "windows-helper-service-candidate"))]
+    pub(crate) async fn execute_local_privileged(
+        &self,
+        execution_id: &str,
+        tool: &str,
+        args: &Value,
+        output: OutputSink,
+    ) -> Value {
+        let result = self.execute_local(execution_id, tool, args, output).await;
+        match result {
+            Ok(v) => {
+                if v.get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s == "error" || s == "timeout")
+                {
+                    v
+                } else {
+                    json!({"status":"ok","result":v})
+                }
+            }
+            Err(e) => json!({"status":"error","error":format!("{}", e)}),
+        }
+    }
+
     async fn execute_local(
         &self,
         execution_id: &str,
