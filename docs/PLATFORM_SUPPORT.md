@@ -79,7 +79,10 @@ startup, enrollment, reconnect or upgrade. It refuses Windows 10, Server,
 ARM64, 32-bit PowerShell and physical hosts before its Task Scheduler changes;
 CI exercises these denials without a desktop VM. A successful platform check
 does not prove a virtual machine's identity or substitute for observed
-sign-out/sign-in and reboot. Windows remains Preview. The Add Device panel checks
+sign-out/sign-in and reboot. Windows remains Preview. A normal Windows installation rejects existing
+completed or pending identities pointing at another controller, preserves
+those files for explicit migration, and binds fresh connection health to the
+expected enrolled device ID. Offline no-enrollment test mode is separate. The Add Device panel checks
 `HEAD /install/windows-standard-ready` and displays a one-command PowerShell
 installation and a downloadable `.ps1` only when that gate succeeds. The
 same endpoint and the legacy `/install/windows` alias refuse an unreviewed

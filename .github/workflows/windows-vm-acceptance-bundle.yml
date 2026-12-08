@@ -11,6 +11,7 @@ on:
       - 'scripts/package_windows_vm_acceptance.py'
       - 'scripts/windows_interactive_vm_*.ps1'
       - 'scripts/windows_interactive_logon_action.ps1'
+      - 'scripts/windows_interactive_agent_observation.ps1'
       - 'docs/WINDOWS_INTERACTIVE_VM_ACCEPTANCE.md'
 
 permissions:

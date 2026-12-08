@@ -1,6 +1,6 @@
 """Build and verify the offline Windows M3 interactive-VM acceptance bundle.
 
-This artifact contains harmless Task Scheduler logon/reboot probes only.
+This artifact contains harmless Task Scheduler probes and read-only local Agent observations.
 It never ships an Agent, installer, identity, enrollment key, or production URL.
 """
 
@@ -24,6 +24,7 @@ FILES = (
     "scripts/windows_interactive_vm_proof_probe.ps1",
     "scripts/windows_interactive_vm_platform_validation.ps1",
     "scripts/windows_interactive_vm_platform_probe.ps1",
+    "scripts/windows_interactive_agent_observation.ps1",
 )
 SOURCE_NAME = "SOURCE_COMMIT.txt"
 HASHES_NAME = "SHA256SUMS.txt"

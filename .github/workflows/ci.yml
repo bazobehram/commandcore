@@ -289,7 +289,8 @@ jobs:
             'scripts/windows_interactive_vm_proof_validation.ps1',
             'scripts/windows_interactive_vm_proof_probe.ps1',
             'scripts/windows_interactive_vm_platform_validation.ps1',
-            'scripts/windows_interactive_vm_platform_probe.ps1')) {
+            'scripts/windows_interactive_vm_platform_probe.ps1',
+            'scripts/windows_interactive_agent_observation.ps1')) {
             $tokens = $null
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors) | Out-Null
@@ -303,6 +304,10 @@ jobs:
               throw 'Interactive VM harness failed closed-CI assertion'
             }
             if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw 'CI created an interactive test task' }
+          }
+          $observation = & powershell.exe -NoProfile -NonInteractive -File scripts/windows_interactive_agent_observation.ps1 -ExpectedOrigin https://localhost:8443 -ExpectedVersion 0.9.0-rc8 -ExpectedSha256 ('a' * 64) -ConfirmDisposableVM
+          if ($LASTEXITCODE -ne 2 -or ($observation -join '') -notmatch 'BLOCKED: not_interactive_ci') {
+            throw 'Actual Agent observation harness must refuse CI'
           }
           Write-Output 'PASS: PowerShell parsed, all interactive VM modes denied in CI without task registration'
           exit 0
