@@ -90,6 +90,55 @@ try {
     if (!$noStateAfterTamper) {
         throw 'Rejected signed release input created an Agent installation or state.'
     }
+    $stage = 'foreign_enrollment_denial'
+    New-Item -ItemType Directory -Path $stateRoot -ErrorAction Stop | Out-Null
+    try {
+        foreach ($stateName in @('agent.json','enrollment.pending.json')) {
+            $existing = Join-Path $stateRoot $stateName
+            foreach ($case in @(
+                @{device_id='00000000-0000-4000-8000-000000000008';control_url='https://foreign.invalid';agent_url='wss://foreign.invalid/agent'},
+                @{device_id='00000000-0000-4000-8000-000000000008';control_url=$Origin;agent_url='wss://foreign.invalid/agent'},
+                @{device_id='invalid';control_url=$Origin;agent_url=('wss://' + ([Uri]$Origin).Authority + '/agent')}
+            )) {
+                $case | ConvertTo-Json -Compress | Set-Content -LiteralPath $existing
+                $before = (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash
+                $denied = $false
+                try {
+                    # The origin guard must run before this deliberately invalid download.
+                    & $installer -Server $Origin -NoTask -VerifierUrl ($Origin + '/tampered-verifier.exe') | Out-Null
+                } catch {
+                    $denied = [string]$_.Exception.Message -eq 'Existing enrollment is invalid or belongs to another server. Preserve it and migrate explicitly.'
+                }
+                if (!$denied -or (Test-Path -LiteralPath $root) -or
+                    (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -cne $before) {
+                    throw 'Foreign or invalid enrollment was not preserved and rejected.'
+                }
+            }
+            # Same-controller identity reaches the independently pinned verifier.
+            # The deliberately corrupt download still stops all mutations.
+            @{device_id='00000000-0000-4000-8000-000000000008';control_url=$Origin;agent_url=('wss://' + ([Uri]$Origin).Authority + '/agent')} |
+                ConvertTo-Json -Compress | Set-Content -LiteralPath $existing
+            $before = (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash
+            $passedOrigin = $false
+            try {
+                & $installer -Server $Origin -NoTask -VerifierUrl ($Origin + '/tampered-verifier.exe') | Out-Null
+            } catch {
+                $passedOrigin = [string]$_.Exception.Message -eq 'Native verifier checksum mismatch; nothing was executed.'
+            }
+            if (!$passedOrigin -or (Test-Path -LiteralPath $root) -or
+                (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -cne $before) {
+                throw 'Expected same-controller identity to pass only the origin gate.'
+            }
+            Remove-Item -LiteralPath $existing -Force
+        }
+    } finally {
+        # Only this disposable test's synthetic identities.
+        foreach ($name in @('agent.json','enrollment.pending.json')) {
+            $file = Join-Path $stateRoot $name
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+        }
+        Remove-Item -LiteralPath $stateRoot -ErrorAction Stop
+    }
     $stage = 'installer'
     & $installer -Server $Origin -NoEnroll -NoTask
     if (!$?) { throw 'Signed installer returned an error.' }
@@ -240,7 +289,7 @@ try {
         $realReport.gui_logon_tested -ne $false) {
         throw 'Real owned Windows Scheduled Task uninstall acceptance failed.'
     }
-    @{status='PASS'; non_admin=$true; signed_install=$true; tampered_manifest_denied=$true; pinned_verifier_denied=$true; clean_after_tamper_denial=$true; repeat_denied=$true; upgrade_without_identity_denied=$true; unchanged_after_denial=$true; simulated_upgrade_rollback=$true; task_ownership_denial_matrix=$true; simulated_signed_upgrade_success=$true; uninstall_ownership_denial_matrix=$true; signed_install_uninstall_cleanup=$true; real_scheduler_uninstall=$true} |
+    @{status='PASS'; non_admin=$true; signed_install=$true; tampered_manifest_denied=$true; pinned_verifier_denied=$true; clean_after_tamper_denial=$true; foreign_enrollment_denied=$true; repeat_denied=$true; upgrade_without_identity_denied=$true; unchanged_after_denial=$true; simulated_upgrade_rollback=$true; task_ownership_denial_matrix=$true; simulated_signed_upgrade_success=$true; uninstall_ownership_denial_matrix=$true; signed_install_uninstall_cleanup=$true; real_scheduler_uninstall=$true} |
         ConvertTo-Json -Compress |
         Set-Content -LiteralPath $report -Encoding UTF8
 } catch {
