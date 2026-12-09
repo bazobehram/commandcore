@@ -44,7 +44,7 @@ least-privileged, and never assume FULL_CONTROL is required by default.
   AI coding agents
 - [GitHub issue forms](../.github/ISSUE_TEMPLATE) and
   [pull request template](../.github/PULL_REQUEST_TEMPLATE.md)
-- [Project roadmap](ROADMAP.md), [versioning](VERSIONING.md), and
+- [Master roadmap](../ROADMAP.md), [CI device matrix](CI_DEVICE_MATRIX.md), [versioning](VERSIONING.md), and
   [release process](RELEASE.md)
 - [Frontend transition](FRONTEND_TRANSITION.md) and [compatibility](COMPATIBILITY.md)
 - [Branding](BRANDING.md) and [licensing](LICENSING.md)
@@ -57,7 +57,7 @@ Security reports **must not** be placed in public issues. Read
 - [System architecture](ARCHITECTURE.md) and [Agent architecture](AGENT_ARCHITECTURE.md)
 - [MCP contract](MCP_CONTRACT.md) and [device protocol](DEVICE_PROTOCOL.md)
 - [Device enrollment](DEVICE_ENROLLMENT.md) and [permissions](PERMISSIONS.md)
-- [Security model](SECURITY_MODEL.md), [threat model](THREAT_MODEL.md), and
+- [Security audit report](SECURITY_AUDIT.md), [security model](SECURITY_MODEL.md), [threat model](THREAT_MODEL.md), and
   [Browser security review](BROWSER_SECURITY_REVIEW.md)
 - [Operator guide](OPERATOR_GUIDE.md) and [observability](OBSERVABILITY.md)
 - [Agent updates](AGENT_UPDATE.md), [fleet rollouts](FLEET_ROLLOUTS.md),

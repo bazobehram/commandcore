@@ -34,14 +34,21 @@ ceiling.
 
 FULL_CONTROL must be explicitly enabled on the device.
 
-## Native Rust Agent
+## Native Rust Agent (Canonical Production Implementation)
 
-The native Rust implementation is the preferred Agent for supported Linux binary
-releases. It covers enrollment, authenticated WSS, reconnect/heartbeat, managed
-jobs, core executors, key rotation, health markers, release verification, and
-delegation to the existing helper when locally enabled.
+The native Rust implementation (`agent/rust/`) is the single canonical
+production Agent across Linux `x86_64`, Linux `arm64`, and Windows `x86_64`.
+It implements the complete device tool surface (shell, filesystem, processes,
+Git, Docker, services, power, desktop/clipboard/input, and signed self-updates),
+enrollment, authenticated WSS, reconnect/heartbeat, key rotation, health
+markers, release verification, and authenticated privileged helper delegation.
 
-The Python Agent remains a reference implementation and controlled fallback.
+## Legacy Python Agent Scope (`agent/commandcore_agent/`)
+
+The Python Agent is retained strictly as a legacy reference implementation,
+integration test fixture, and Linux Python-to-Rust migration fallback. New
+production device capabilities and platform support are implemented once in
+`agent/rust/` to avoid maintaining divergent parallel agent runtimes.
 
 ## Managed jobs
 
