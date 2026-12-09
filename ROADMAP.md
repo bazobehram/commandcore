@@ -243,6 +243,11 @@ Mandatory automated identity policy:
 
 - Developers and authorized agents can repeatedly validate supported device workflows without disrupting real users or existing devices.
 
+**Status (Phase 6 — Engineering Complete & Verified):**
+- Implemented cross-platform `.github/workflows/ci-device-matrix.yml` covering `linux-x86_64` (`ubuntu-24.04`), `linux-arm64` (`ubuntu-22.04-arm`), and `windows-x64` (`windows-latest`) via `tests/device_matrix_runner.py` (signed Ed25519 manifest & tamper verification, isolated enrollment, dynamic `READ_ONLY`/`STANDARD` permission transitions, negative untrusted-update check, key rotation, and revocation blocking reconnect).
+- Implemented guarded on-demand `.github/workflows/launch-test-device.yml` (`workflow_dispatch`, bounded 1–20 minute duration, Production domain blocklist, `test-device-sandbox` environment isolation, and `if: always()` credential revocation + cleanup) and `docs/CI_DEVICE_MATRIX.md`.
+- Interactive desktop, UAC, and reboot acceptance remain on dedicated VMs / real hardware in Phase 9.
+
 ---
 
 ### Phase 7 — Comprehensive Security Audit

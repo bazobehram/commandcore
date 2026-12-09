@@ -1,0 +1,298 @@
+name: Launch Temporary Test Device
+
+# Controlled, bounded, temporary test device workflow for Phase 6.
+# Policy:
+# - Uses isolated test accounts and short-lived one-time enrollment credentials.
+# - Never targets Production (commandcore.app) or personal devices.
+# - Respects GitHub Actions usage policies: strictly bounded duration (1..20 min,
+#   hard 30-minute job timeout). Not a general-purpose remote desktop service.
+# - For interactive graphical desktop, UAC, reboot, or OS-specific hardware tests,
+#   use dedicated disposable VMs or physical test hardware.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "Target runner OS and architecture"
+        type: choice
+        required: true
+        default: "linux-x86_64"
+        options:
+          - "linux-x86_64"
+          - "linux-arm64"
+          - "windows-x64"
+      permission_profile:
+        description: "Device permission profile (READ_ONLY or STANDARD)"
+        type: choice
+        required: true
+        default: "STANDARD"
+        options:
+          - "STANDARD"
+          - "READ_ONLY"
+      duration_minutes:
+        description: "Bounded active duration in minutes (1 to 20)"
+        type: string
+        required: true
+        default: "5"
+      mode:
+        description: "ephemeral-local-server (isolated loopback) or isolated-test-server (sandbox env)"
+        type: choice
+        required: true
+        default: "ephemeral-local-server"
+        options:
+          - "ephemeral-local-server"
+          - "isolated-test-server"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-guardrails:
+    name: Validate launch guardrails
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runs_on: ${{ steps.resolve.outputs.runs_on }}
+      is_windows: ${{ steps.resolve.outputs.is_windows }}
+      duration_minutes: ${{ steps.resolve.outputs.duration_minutes }}
+    steps:
+      - name: Validate OS, profile, and bounded duration
+        id: resolve
+        shell: bash
+        env:
+          INPUT_OS: ${{ inputs.os }}
+          INPUT_PROFILE: ${{ inputs.permission_profile }}
+          INPUT_DURATION: ${{ inputs.duration_minutes }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INPUT_DURATION" =~ ^[0-9]+$ ]]; then
+            echo "ERROR: duration_minutes must be an integer between 1 and 20" >&2
+            exit 1
+          fi
+          if (( INPUT_DURATION < 1 || INPUT_DURATION > 20 )); then
+            echo "ERROR: duration_minutes ($INPUT_DURATION) out of allowed bounds [1..20]" >&2
+            exit 1
+          fi
+          case "$INPUT_PROFILE" in
+            READ_ONLY|STANDARD) ;;
+            *)
+              echo "ERROR: unsupported permission_profile: $INPUT_PROFILE" >&2
+              exit 1
+              ;;
+          esac
+          case "$INPUT_OS" in
+            linux-x86_64)
+              echo "runs_on=ubuntu-24.04" >> "$GITHUB_OUTPUT"
+              echo "is_windows=false" >> "$GITHUB_OUTPUT"
+              ;;
+            linux-arm64)
+              echo "runs_on=ubuntu-22.04-arm" >> "$GITHUB_OUTPUT"
+              echo "is_windows=false" >> "$GITHUB_OUTPUT"
+              ;;
+            windows-x64)
+              echo "runs_on=windows-latest" >> "$GITHUB_OUTPUT"
+              echo "is_windows=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "ERROR: unsupported os: $INPUT_OS" >&2
+              exit 1
+              ;;
+          esac
+          echo "duration_minutes=${INPUT_DURATION}" >> "$GITHUB_OUTPUT"
+
+  ephemeral-test-device:
+    name: Ephemeral Local Test Device (${{ inputs.os }})
+    needs: validate-guardrails
+    if: inputs.mode == 'ephemeral-local-server'
+    runs-on: ${{ needs.validate-guardrails.outputs.runs_on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -e . -e ./agent
+
+      - name: Prepare isolated pinned Windows Rust toolchain
+        if: needs.validate-guardrails.outputs.is_windows == 'true'
+        shell: pwsh
+        run: |
+          $env:RUSTUP_HOME = Join-Path $env:RUNNER_TEMP ('cc-rustup-' + [Guid]::NewGuid().ToString('N'))
+          "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
+          $match = [regex]::Match((Get-Content rust-toolchain.toml -Raw), '(?m)^channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$')
+          if (-not $match.Success) { throw 'Expected an exact Rust toolchain version' }
+          $toolchain = $match.Groups[1].Value + '-x86_64-pc-windows-msvc'
+          rustup toolchain install $toolchain --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+
+      - name: Prepare isolated pinned Linux Rust toolchain
+        if: needs.validate-guardrails.outputs.is_windows == 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto "=https" --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          CHANNEL=$(python3 -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('rust-toolchain.toml').read_text())['toolchain']['channel'])")
+          export RUSTUP_HOME="${RUNNER_TEMP}/cc-rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup default "$CHANNEL"
+          rustc --version
+          cargo --version
+
+      - name: Build native Rust Agent binary
+        run: cargo build --locked --manifest-path agent/rust/Cargo.toml
+
+      - name: Launch bounded isolated test device with guaranteed revocation
+        env:
+          LAUNCH_PROFILE: ${{ inputs.permission_profile }}
+          LAUNCH_DURATION: ${{ needs.validate-guardrails.outputs.duration_minutes }}
+        run: >-
+          python tests/device_matrix_runner.py
+          --mode launch
+          --report-json "${{ runner.temp }}/launch-device-report.json"
+
+      - name: Upload temporary device report
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: temporary-test-device-report-${{ inputs.os }}
+          path: ${{ runner.temp }}/launch-device-report.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Always scrub temporary device state
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/launch-device-report.json" || true
+
+  isolated-sandbox-device:
+    name: Isolated Sandbox Test Device (${{ inputs.os }})
+    needs: validate-guardrails
+    if: inputs.mode == 'isolated-test-server'
+    environment: test-device-sandbox
+    runs-on: ${{ needs.validate-guardrails.outputs.runs_on }}
+    timeout-minutes: 30
+    steps:
+      - name: Enforce isolated test server boundary (block Production targets)
+        shell: bash
+        env:
+          SERVER_URL: ${{ secrets.TEST_DEVICE_SERVER_URL }}
+          ENROLL_TOKEN: ${{ secrets.TEST_DEVICE_ENROLLMENT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SERVER_URL" || -z "$ENROLL_TOKEN" ]]; then
+            echo "ERROR: Configure TEST_DEVICE_SERVER_URL and one-time TEST_DEVICE_ENROLLMENT_TOKEN in the test-device-sandbox GitHub Environment." >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, urllib.parse
+          raw = os.environ["SERVER_URL"].strip()
+          parsed = urllib.parse.urlparse(raw)
+          host = (parsed.hostname or "").lower()
+          if parsed.scheme != "https" and host not in ("127.0.0.1", "localhost"):
+              raise SystemExit(f"BLOCKED: isolated test server must use HTTPS (got {parsed.scheme!r})")
+          if not host or host == "commandcore.app" or host.endswith(".commandcore.app"):
+              raise SystemExit("BLOCKED: launch-test-device.yml must never target Production (commandcore.app)")
+          print(f"Verified isolated sandbox target host: {host}")
+          PY
+
+      - name: Install signed Linux Agent via public installer and hold bounded session
+        if: needs.validate-guardrails.outputs.is_windows == 'false'
+        shell: bash
+        env:
+          SERVER_URL: ${{ secrets.TEST_DEVICE_SERVER_URL }}
+          ENROLL_TOKEN: ${{ secrets.TEST_DEVICE_ENROLLMENT_TOKEN }}
+          LAUNCH_PROFILE: ${{ inputs.permission_profile }}
+          LAUNCH_DURATION: ${{ needs.validate-guardrails.outputs.duration_minutes }}
+        run: |
+          set -euo pipefail
+          INSTALLER="${RUNNER_TEMP}/cc-install-linux.sh"
+          curl -fsSL "${SERVER_URL%/}/install/linux" -o "$INSTALLER"
+          chmod 0700 "$INSTALLER"
+          bash "$INSTALLER" \
+            --server "$SERVER_URL" \
+            --token "$ENROLL_TOKEN" \
+            --profile "$LAUNCH_PROFILE" \
+            --no-privileged-helper \
+            --name "ci-temp-${{ inputs.os }}-${GITHUB_RUN_ID}"
+          sleep "$((LAUNCH_DURATION * 60))"
+
+      - name: Install signed Windows Agent via public installer and hold bounded session
+        if: needs.validate-guardrails.outputs.is_windows == 'true'
+        shell: pwsh
+        env:
+          SERVER_URL: ${{ secrets.TEST_DEVICE_SERVER_URL }}
+          ENROLL_TOKEN: ${{ secrets.TEST_DEVICE_ENROLLMENT_TOKEN }}
+          LAUNCH_PROFILE: ${{ inputs.permission_profile }}
+          LAUNCH_DURATION: ${{ needs.validate-guardrails.outputs.duration_minutes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'cc-install-windows.ps1'
+          Invoke-WebRequest -UseBasicParsing -Uri ($env:SERVER_URL.TrimEnd('/') + '/install/windows') -OutFile $installer
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer `
+            -ServerUrl $env:SERVER_URL `
+            -Token $env:ENROLL_TOKEN `
+            -Profile $env:LAUNCH_PROFILE `
+            -NoFullControlPreparation `
+            -DeviceName ("ci-temp-windows-x64-" + $env:GITHUB_RUN_ID)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Start-Sleep -Seconds ([int]$env:LAUNCH_DURATION * 60)
+
+      - name: Always revoke temporary device and uninstall agent (Linux)
+        if: always() && needs.validate-guardrails.outputs.is_windows == 'false'
+        shell: bash
+        env:
+          SERVER_URL: ${{ secrets.TEST_DEVICE_SERVER_URL }}
+          REVOKE_TOKEN: ${{ secrets.TEST_DEVICE_REVOKE_TOKEN }}
+        run: |
+          set +e
+          STATE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/commandcore/agent.json"
+          if [[ -f "$STATE_FILE" && -n "$REVOKE_TOKEN" && -n "$SERVER_URL" ]]; then
+            DEVICE_ID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('device_id',))" "$STATE_FILE" 2>/dev/null || true)
+            if [[ -n "$DEVICE_ID" ]]; then
+              curl -fsS -X POST -H "Authorization: Bearer ${REVOKE_TOKEN}" "${SERVER_URL%/}/api/devices/${DEVICE_ID}/revoke" >/dev/null 2>&1 || true
+            fi
+          fi
+          if [[ -n "$SERVER_URL" ]]; then
+            curl -fsSL "${SERVER_URL%/}/install/uninstall-linux" -o "${RUNNER_TEMP}/cc-uninstall-linux.sh" 2>/dev/null \
+              && bash "${RUNNER_TEMP}/cc-uninstall-linux.sh" --purge 2>/dev/null || true
+          fi
+          rm -rf "${RUNNER_TEMP}/cc-install-linux.sh" "${RUNNER_TEMP}/cc-uninstall-linux.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/commandcore" "${XDG_DATA_HOME:-$HOME/.local/share}/commandcore-agent" || true
+
+      - name: Always revoke temporary device and uninstall agent (Windows)
+        if: always() && needs.validate-guardrails.outputs.is_windows == 'true'
+        shell: pwsh
+        env:
+          SERVER_URL: ${{ secrets.TEST_DEVICE_SERVER_URL }}
+          REVOKE_TOKEN: ${{ secrets.TEST_DEVICE_REVOKE_TOKEN }}
+        run: |
+          $stateFile = Join-Path $env:LOCALAPPDATA 'CommandCore\Agent\agent.json'
+          if ((Test-Path $stateFile) -and $env:REVOKE_TOKEN -and $env:SERVER_URL) {
+            try {
+              $did = (Get-Content $stateFile -Raw | ConvertFrom-Json).device_id
+              if ($did) {
+                Invoke-RestMethod -Method Post -Headers @{ Authorization = "Bearer $($env:REVOKE_TOKEN)" } -Uri ($env:SERVER_URL.TrimEnd('/') + "/api/devices/$did/revoke") | Out-Null
+              }
+            } catch {}
+          }
+          try {
+            if ($env:SERVER_URL) {
+              $uninstaller = Join-Path $env:RUNNER_TEMP 'cc-uninstall-windows.ps1'
+              Invoke-WebRequest -UseBasicParsing -Uri ($env:SERVER_URL.TrimEnd('/') + '/install/uninstall-windows') -OutFile $uninstaller
+              & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $uninstaller -Purge
+            }
+          } catch {}
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'cc-install-windows.ps1'), (Join-Path $env:RUNNER_TEMP 'cc-uninstall-windows.ps1')
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $env:LOCALAPPDATA 'CommandCore')
