@@ -33,9 +33,12 @@ leave the operator with:
 
 ## Read before changing anything
 
+For contributor and development work, read [`ROADMAP.md`](ROADMAP.md) first so your work aligns with the active phase, requirements, acceptance criteria, and operating rules.
+
 For deployment work, read these files before acting:
 
-1. `README.md`
+1. `ROADMAP.md`
+2. `README.md`
 2. `docs/SELF_HOSTING.md`
 3. `docs/DEPLOYMENT.md`
 4. `docs/OAUTH_MCP.md`
@@ -340,17 +343,20 @@ If a step fails:
 Do not repeatedly restart services, rotate credentials, delete data, or loosen
 security controls as a trial-and-error strategy.
 
-## Repository changes
+## Repository changes and canonical product model
 
 If the user asks you to modify CommandCore itself:
 
-- work on a branch;
-- keep public branding deployment-neutral;
-- do not introduce private deployment names, domains, credentials, or histories;
-- run the relevant tests and repository policy checks;
-- use pull requests;
+- align with the active phase and operating rules in `ROADMAP.md`;
+- work on a branch and submit pull requests;
+- use the designated automation identities (`commandercore-bot[bot]` for GitHub mutations and `commandcore-deploy-bot` for Production deployments; never fall back to a personal GitHub account for automated writes);
+- keep website authentication (Better Auth custom login) distinct from MCP OAuth authorization and from device permission profiles (`READ_ONLY`, `STANDARD`, `FULL_CONTROL`);
+- keep `FULL_CONTROL` as the default requested device profile after explicit local administrator/UAC approval, and allow dynamic dashboard permission switching without reinstalling the agent;
+- never silently replace an existing immutable signed release — bump the version cleanly for native agent changes;
+- keep public branding deployment-neutral and never introduce private deployment names, domains, credentials, or histories;
+- run the relevant tests and `python3 scripts/public_repo_check.py`;
 - keep commits DCO-signed as described in `CONTRIBUTING.md`;
-- update documentation when behavior or operator expectations change.
+- update `ROADMAP.md` and relevant documentation when verified status or operator expectations change.
 
 Security-boundary changes deserve explicit review even when ordinary solo
 maintainer PRs do not require a human approval.

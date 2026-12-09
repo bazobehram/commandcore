@@ -384,3 +384,16 @@ button,[role="button"],a[href],select{touch-action:manipulation}
 /* Match the landing mark, including its dark contrast surface, in light workspace views. */
 .brand-octopus,.hub-head img{background:#09151e;border-radius:50%;padding:3px;box-sizing:border-box;object-fit:contain;filter:none}
 .hub-head img{padding:5px}
+
+/* Phase 4 UI/UX: update controls, pending approvals pill, and keyboard focus clarity */
+.frame-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.update-pill{border:1px solid #b9d4f7;background:#ebf4ff;color:#2c5e9e;border-radius:999px;padding:6px 12px;font-size:11px;font-weight:650;cursor:pointer;transition:background .2s,border-color .2s}
+.update-pill:hover{background:#dcebff;border-color:#93bce8}
+.pending-link{border:1px solid #f0cfa0;background:#fff8ec;color:#9b5b10;border-radius:999px;padding:6px 12px;font-size:11px;font-weight:650;cursor:pointer;transition:background .2s}
+.pending-link:hover{background:#ffefd4}
+.update-note{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.update-blockers{font-size:11px;color:#7a6544;background:#fffaf0;border:1px solid #efdcb6;border-radius:8px;padding:8px 10px;width:100%}
+.update-status{font-size:11px;color:#2c6e58;font-weight:600}
+.inline-error{font-size:11px;color:#a83232;font-weight:600}
+.workspace-tabs button:focus-visible,.mobile-dock button:focus-visible,.update-pill:focus-visible,.pending-link:focus-visible,.permission-shortcut:focus-visible,.primary-small:focus-visible,.subtle-action:focus-visible,.platform-picker button:focus-visible,.x-close:focus-visible{outline:3px solid #517fb9;outline-offset:2px}
+@media(max-width:720px){.fleet-heading{flex-wrap:wrap}.fleet-operations{flex-wrap:wrap}.frame-controls{width:100%;justify-content:flex-start}}

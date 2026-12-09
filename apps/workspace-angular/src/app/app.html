@@ -41,7 +41,7 @@
       </section>
       <div class="fleet-heading">
         <div class="fleet-title"><span>YOUR MACHINES</span><span class="fleet-count">{{devices().length}} devices <span class="soft-divider">·</span> {{onlineCount()}} online</span></div>
-        <div class="fleet-operations">@if(devices().length>1){<button type="button" (click)="move(-1)" class="round-nav" aria-label="Previous device">←</button><button type="button" (click)="move(1)" class="round-nav" aria-label="Next device">→</button>}@if(devices().length>0){<button type="button" (click)="openAdd()" class="add-link">＋ Add device</button>}</div>
+        <div class="fleet-operations">@if(pending().length>0){<button type="button" (click)="openPending()" class="pending-link">● {{pending().length}} pending {{pending().length===1?'approval':'approvals'}} ↗</button>}@if(devices().length>1){<button type="button" (click)="move(-1)" class="round-nav" aria-label="Previous device">←</button><button type="button" (click)="move(1)" class="round-nav" aria-label="Next device">→</button>}@if(devices().length>0){<button type="button" (click)="openAdd()" class="add-link">＋ Add device</button>}</div>
       </div>
       <section class="device-rail" aria-label="Connected devices">
         <div class="fleet-hub" [class.hub-working]="anyWorking()" [class.hub-connected]="onlineCount()>0" aria-hidden="true"><div class="hub-head"><img src="/brand/commandcore-mark.png?v=clean-teal-v2" alt=""/></div><span>YOUR CORE</span><i></i></div>
@@ -73,10 +73,10 @@
       <section class="workspace-frame">
         <div class="frame-top">
           <div class="frame-breadcrumb"><span class="frame-device-icon frame-hardware-glyph" [attr.data-role]="deviceRole(d)" aria-hidden="true">{{deviceRole(d)==='server'?'▥':deviceRole(d)==='laptop'?'▰':deviceRole(d)==='workstation'?'▣':'▤'}}</span><div><div class="frame-device-name">{{d.display_name}} <span class="pill-online" [class.is-offline]="!deviceOnline(d)">{{deviceOnline(d)?'● connected':'○ offline'}}</span></div><span class="frame-subtitle">{{d.hostname||'Device'}} <span>·</span> {{d.agent_version||'Agent version unknown'}}</span></div></div>
-          <div class="frame-controls"><button class="permission-tag permission-shortcut" (click)="show('access')" title="Manage device permissions">Access: {{levelName(effectivePermission())}} ↗</button></div>
+          <div class="frame-controls">@if(updateAvailable()){<button type="button" class="update-pill" (click)="show('hardware')" title="Signed Agent update available">↑ Update {{d.recommended_agent_version}} ↗</button>}<button type="button" class="permission-tag permission-shortcut" (click)="show('access')" title="Manage device permissions">Access: {{levelName(effectivePermission())}} ↗</button></div>
         </div>
         <nav class="workspace-tabs" aria-label="Device workspace sections">
-          @for(tab of tabs;track tab.key){<button [class.current]="view()===tab.key" (click)="show(tab.key)"><span class="tab-icon">{{tab.icon}}</span>{{tab.label}}</button>}
+          @for(tab of tabs;track tab.key){<button type="button" [class.current]="view()===tab.key" [attr.aria-current]="view()===tab.key?'page':null" (click)="show(tab.key)"><span class="tab-icon">{{tab.icon}}</span>{{tab.label}}</button>}
         </nav>
         <div class="frame-body">
           @if(view()==='workspace'){
@@ -164,7 +164,7 @@
               <div class="capability-grid">
                 @for(c of capabilities;track c){<div [class.capability-available]="d.capabilities?.[c]===true"><span>{{d.capabilities?.[c]===true?'●':'○'}}</span> {{c.replaceAll('_',' ')}}</div>}
               </div>
-              <p class="view-description capability-footnote">Capabilities are reported by the device; actual operations remain subject to OAuth, server permissions, account grant and local policy.</p>
+              <p class="view-description capability-footnote">Capabilities are reported by the device; actual operations follow your device's permission profile and local policy.</p>
               <button class="subtle-action" (click)="show('access')">Manage device permissions ↗</button>
             </div>
           } @else if(view()==='browser'){
@@ -229,7 +229,7 @@
                     <div class="scope-upgrade"><span class="scope-upgrade-symbol">↗</span><div><strong>External API connection restriction</strong><p>Full Control requires the OAuth application's requested API scope. Device permissions remain managed here.</p></div><button (click)="beginFullOAuthReconnection()">Reconnect API client</button></div>
                   } @else if(!localFullReady()){
                     <p class="local-setup-note">This device cannot currently enable Full Control. Local ceiling: <strong>{{levelName(localCeiling())}}</strong>. Helper: <strong>{{helperReady()?'available':'not ready'}}</strong>. Connection: <strong>{{d.connected?'Online':'Offline'}}</strong>.</p>
-                    <details><summary>Full Control requirements</summary><p>Full Control needs an online Linux agent with an approved local ceiling and healthy privileged helper. The web panel cannot silently raise these local limits. Existing agents should retain their identity.</p><button class="subtle-action" (click)="openAdd('linux')">Linux setup guidance ↗</button></details>
+                    <details><summary>Full Control requirements</summary>@if(isWindowsDevice(d)){<p>Full Control needs an online Windows agent with an approved local ceiling and the running CommandCorePrivilegedHelper service. The web panel cannot silently raise these local limits. Re-running the installer preserves your device identity.</p><button type="button" class="subtle-action" (click)="openAdd('windows')">Windows setup guidance ↗</button>}@else{<p>Full Control needs an online Linux agent with an approved local ceiling and healthy privileged helper. The web panel cannot silently raise these local limits. Existing agents retain their identity.</p><button type="button" class="subtle-action" (click)="openAdd('linux')">Linux setup guidance ↗</button>}</details>
                   }
                   @if(myGrantNeedsRestore()){<div class="restore-access"><strong>Grant missing for your account</strong><p>The device is still registered. Reconnect your account without reinstalling its agent.</p><button (click)="beginRestoreMyGrant()" [disabled]="permissionBusy()">Restore my access ↗</button></div>}
                 </div>
@@ -265,11 +265,11 @@
       } @else {<div class="intro-foot">Your workspace is ready when a device connects.</div>}
     </main>
     <nav class="mobile-dock" aria-label="Mobile workspace navigation">
-      <button [class.active]="view()==='workspace'" (click)="show('workspace')" aria-label="Workspace"><span>◈</span><small>Home</small></button>
-      <button [class.active]="view()==='hardware'" (click)="show('hardware')" aria-label="Hardware"><span>▤</span><small>Device</small></button>
-      <button [class.active]="view()==='browser'" (click)="show('browser')" aria-label="Browser"><span>◎</span><small>Browser</small></button>
-      <button [class.active]="view()==='activity'" (click)="show('activity')" aria-label="Activity"><span>≋</span><small>Activity</small></button>
-      <button [class.active]="view()==='access'" (click)="show('access')" aria-label="Access"><span>◇</span><small>Access</small></button>
+      <button type="button" [class.active]="view()==='workspace'" [attr.aria-current]="view()==='workspace'?'page':null" (click)="show('workspace')" aria-label="Workspace"><span>◈</span><small>Home</small></button>
+      <button type="button" [class.active]="view()==='hardware'" [attr.aria-current]="view()==='hardware'?'page':null" (click)="show('hardware')" aria-label="Hardware"><span>▤</span><small>Device</small></button>
+      <button type="button" [class.active]="view()==='browser'" [attr.aria-current]="view()==='browser'?'page':null" (click)="show('browser')" aria-label="Browser"><span>◎</span><small>Browser</small></button>
+      <button type="button" [class.active]="view()==='activity'" [attr.aria-current]="view()==='activity'?'page':null" (click)="show('activity')" aria-label="Activity"><span>≋</span><small>Activity</small></button>
+      <button type="button" [class.active]="view()==='access'" [attr.aria-current]="view()==='access'?'page':null" (click)="show('access')" aria-label="Access"><span>◇</span><small>Access</small></button>
     </nav>
     <footer class="global-footer"><span>✳ <strong>CommandCore</strong> · Private infrastructure, open possibilities.</span><span>Built for people and their AI agents <span class="footer-mark">↗</span></span></footer>
   }
@@ -278,7 +278,7 @@
    <div class="modal-backdrop" (click)="overlay.set('none')"></div>
    @if(overlay()==='palette'){
     <div class="command-palette" role="dialog" aria-modal="true" tabindex="-1" aria-label="Command palette"><div class="palette-search"><span>⌕</span><input type="search" placeholder="Jump to a workspace…" [ngModel]="commandQuery()" (ngModelChange)="commandQuery.set($event)" (keydown.enter)="runPalette(commandQuery())" autofocus/><kbd>ESC</kbd></div>
-      @for(item of ['Workspace','Hardware','Browser','Activity','Access','Files','Add device'];track item){@if(!commandQuery()||item.toLowerCase().includes(commandQuery().toLowerCase())){<button (click)="runPalette(item)"><span class="palette-glyph">↗</span>{{item}} <span>↵</span></button>}}
+      @for(item of ['Workspace','Hardware','Browser','Activity','Access','Files','Add device','Pending approvals'];track item){@if(!commandQuery()||item.toLowerCase().includes(commandQuery().toLowerCase())){<button (click)="runPalette(item)"><span class="palette-glyph">↗</span>{{item}} <span>↵</span></button>}}
       <div class="palette-footer">COMMANDCORE / NAVIGATE</div></div>
    } @else if(overlay()==='add'){
      <div class="sheet" role="dialog" aria-modal="true" aria-label="Add device">
@@ -287,7 +287,7 @@
        <p>Choose the operating system of the device you want to connect. You can change this selection at any time.</p>
        <div class="platform-picker" role="group" aria-label="Device operating system">
          <button type="button" [class.selected]="installPlatform()==='linux'" [attr.aria-pressed]="installPlatform()==='linux'" (click)="installPlatform.set('linux');checkInstall()">Linux <small>{{!installChecked()?'Check availability':helperAvailable()||standardAvailable()?'Available':'Not published'}}</small></button>
-         <button type="button" [class.selected]="installPlatform()==='windows'" [attr.aria-pressed]="installPlatform()==='windows'" (click)="installPlatform.set('windows');checkWindowsInstall()">Windows <small>{{!windowsInstallChecked()?'Check availability':windowsAvailable()?'Standard available':'Preview'}}</small></button>
+         <button type="button" [class.selected]="installPlatform()==='windows'" [attr.aria-pressed]="installPlatform()==='windows'" (click)="installPlatform.set('windows');checkWindowsInstall()">Windows <small>{{!windowsInstallChecked()?'Check availability':windowsAvailable()?'Available':'Preview'}}</small></button>
        </div>
        @if(installPlatform()==='linux'){
          <p class="platform-intro">Install the signed CommandCore Agent on your Linux device as a regular user. Enrollment requires your explicit approval.</p>
