@@ -885,12 +885,35 @@ class MCPHandler:
                                 }
                                 if uri
                                 in {RECEIPT_UI_URI, RECEIPT_V1_URI, RECEIPT_V2_URI}
+                                else {
+                                    "openai/widgetMinFrameHeight": 1,
+                                    "openai/widgetHeightHint": 520,
+                                }
+                                if uri == TIMELINE_UI_URI
                                 else {}
                             ),
                             "ui": {
                                 "prefersBorder": True,
                                 "csp": {"connectDomains": [], "resourceDomains": []},
                             },
+                            **(
+                                {
+                                    "openai/ui": {
+                                        "availableDisplayModes": ["inline"],
+                                        "preferredDisplayMode": "inline",
+                                    }
+                                }
+                                if uri
+                                in {
+                                    TIMELINE_UI_URI,
+                                    RECEIPT_UI_URI,
+                                    RECEIPT_V1_URI,
+                                    RECEIPT_V2_URI,
+                                    SHELL_UI_URI,
+                                    "ui://commandcore/shell-compact-v25-20261112.html",
+                                }
+                                else {}
+                            ),
                         },
                     }
                     for uri, spec in self.ui_resources.items()
@@ -930,19 +953,37 @@ class MCPHandler:
                                 }
                                 if uri
                                 in {RECEIPT_UI_URI, RECEIPT_V1_URI, RECEIPT_V2_URI}
+                                else {
+                                    "openai/widgetMinFrameHeight": 1,
+                                    "openai/widgetHeightHint": 520,
+                                }
+                                if uri == TIMELINE_UI_URI
                                 else {}
                             ),
                             "ui": {
                                 "prefersBorder": True,
                                 "csp": {"connectDomains": [], "resourceDomains": []},
                             },
-                            "openai/ui": {
-                                "availableDisplayModes": ["inline"]
-                                if uri in TASK_UI_URIS
-                                or uri
-                                in {RECEIPT_UI_URI, RECEIPT_V1_URI, RECEIPT_V2_URI}
-                                else ["inline", "fullscreen"]
-                            },
+                            "openai/ui": (
+                                {
+                                    "availableDisplayModes": ["inline"],
+                                    "preferredDisplayMode": "inline",
+                                }
+                                if uri
+                                in {
+                                    TIMELINE_UI_URI,
+                                    RECEIPT_UI_URI,
+                                    RECEIPT_V1_URI,
+                                    RECEIPT_V2_URI,
+                                    SHELL_UI_URI,
+                                    "ui://commandcore/shell-compact-v25-20261112.html",
+                                }
+                                else {
+                                    "availableDisplayModes": ["inline"]
+                                    if uri in TASK_UI_URIS
+                                    else ["inline", "fullscreen"]
+                                }
+                            ),
                         },
                     }
                 ]

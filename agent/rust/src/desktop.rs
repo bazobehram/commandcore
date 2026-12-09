@@ -37,13 +37,27 @@ fn desktop_explicitly_disabled() -> bool {
 }
 
 #[cfg(not(windows))]
+fn discovered_xdg_runtime_dir() -> Option<String> {
+    if let Ok(v) = env::var("XDG_RUNTIME_DIR") {
+        if !v.trim().is_empty() && Path::new(&v).is_dir() {
+            return Some(v);
+        }
+    }
+    let fallback = format!("/run/user/{}", nix::unistd::geteuid().as_raw());
+    if Path::new(&fallback).is_dir() {
+        return Some(fallback);
+    }
+    None
+}
+
+#[cfg(not(windows))]
 fn discovered_wayland_display() -> Option<String> {
     if let Ok(v) = env::var("WAYLAND_DISPLAY") {
         if !v.trim().is_empty() {
             return Some(v);
         }
     }
-    if let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR") {
+    if let Some(runtime_dir) = discovered_xdg_runtime_dir() {
         if let Ok(entries) = std::fs::read_dir(&runtime_dir) {
             let mut names: Vec<String> = entries
                 .flatten()
@@ -54,6 +68,45 @@ fn discovered_wayland_display() -> Option<String> {
             if let Some(first) = names.into_iter().next() {
                 return Some(first);
             }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn discovered_xauthority() -> Option<String> {
+    if let Ok(v) = env::var("XAUTHORITY") {
+        if !v.trim().is_empty() && Path::new(&v).is_file() {
+            return Some(v);
+        }
+    }
+    if let Some(runtime_dir) = discovered_xdg_runtime_dir() {
+        let gdm = Path::new(&runtime_dir).join("gdm").join("Xauthority");
+        if gdm.is_file() {
+            return Some(gdm.to_string_lossy().to_string());
+        }
+        if let Ok(entries) = std::fs::read_dir(&runtime_dir) {
+            let mut mutter: Vec<String> = entries
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_str()?.to_owned();
+                    if name.starts_with(".mutter-Xwaylandauth.") && e.path().is_file() {
+                        Some(e.path().to_string_lossy().to_string())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            mutter.sort();
+            if let Some(first) = mutter.into_iter().next() {
+                return Some(first);
+            }
+        }
+    }
+    if let Ok(home) = env::var("HOME") {
+        let home_xauth = Path::new(&home).join(".Xauthority");
+        if home_xauth.is_file() {
+            return Some(home_xauth.to_string_lossy().to_string());
         }
     }
     None
@@ -128,9 +181,12 @@ pub fn desktop_capabilities() -> Value {
         let wtype = command_exists("wtype");
         let screenshot = command_exists("grim")
             || command_exists("gnome-screenshot")
-            || command_exists("import");
-        let clipboard =
-            command_exists("wl-copy") || command_exists("wl-paste") || command_exists("xclip");
+            || command_exists("import")
+            || command_exists("scrot");
+        let clipboard = command_exists("wl-copy")
+            || command_exists("wl-paste")
+            || command_exists("xclip")
+            || command_exists("xsel");
         let windows = command_exists("wmctrl") || xdotool;
         json!({
             "desktop": session && windows,
@@ -150,6 +206,11 @@ async fn run_argv(
     let mut cmd = Command::new(program);
     #[cfg(not(windows))]
     {
+        if env::var_os("XDG_RUNTIME_DIR").is_none() {
+            if let Some(rd) = discovered_xdg_runtime_dir() {
+                cmd.env("XDG_RUNTIME_DIR", rd);
+            }
+        }
         if env::var_os("WAYLAND_DISPLAY").is_none() {
             if let Some(wd) = discovered_wayland_display() {
                 cmd.env("WAYLAND_DISPLAY", wd);
@@ -158,6 +219,11 @@ async fn run_argv(
         if env::var_os("DISPLAY").is_none() {
             if let Some(d) = discovered_x11_display() {
                 cmd.env("DISPLAY", d);
+            }
+        }
+        if env::var_os("XAUTHORITY").is_none() {
+            if let Some(xa) = discovered_xauthority() {
+                cmd.env("XAUTHORITY", xa);
             }
         }
     }
@@ -274,6 +340,8 @@ pub async fn screenshot() -> Result<Value> {
             run_argv("gnome-screenshot", &["-f", &path_str], None).await?
         } else if command_exists("import") {
             run_argv("import", &["-window", "root", &path_str], None).await?
+        } else if command_exists("scrot") {
+            run_argv("scrot", &["-o", &path_str], None).await?
         } else {
             return Err(anyhow!("screenshot_backend_unavailable"));
         };
@@ -432,6 +500,8 @@ pub async fn clipboard_read() -> Result<Value> {
         run_argv("wl-paste", &["--no-newline"], None).await?
     } else if command_exists("xclip") {
         run_argv("xclip", &["-selection", "clipboard", "-o"], None).await?
+    } else if command_exists("xsel") {
+        run_argv("xsel", &["--clipboard", "--output"], None).await?
     } else {
         return Err(anyhow!("clipboard_backend_unavailable"));
     };
@@ -457,6 +527,8 @@ pub async fn clipboard_write(text: &str) -> Result<Value> {
         run_argv("wl-copy", &[], Some(text)).await?
     } else if command_exists("xclip") {
         run_argv("xclip", &["-selection", "clipboard"], Some(text)).await?
+    } else if command_exists("xsel") {
+        run_argv("xsel", &["--clipboard", "--input"], Some(text)).await?
     } else {
         return Err(anyhow!("clipboard_backend_unavailable"));
     };
@@ -492,6 +564,39 @@ mod tests {
         let caps = desktop_capabilities();
         for key in ["desktop", "screen", "keyboard", "mouse", "clipboard"] {
             assert!(caps.get(key).and_then(Value::as_bool).is_some(), "{key}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn xauthority_discovery_finds_gdm_and_mutter_cookies() {
+        let dir = tempfile::tempdir().unwrap();
+        let gdm = dir.path().join("gdm");
+        std::fs::create_dir_all(&gdm).unwrap();
+        let cookie = gdm.join("Xauthority");
+        std::fs::write(&cookie, b"test-cookie").unwrap();
+        let prev_rt = env::var_os("XDG_RUNTIME_DIR");
+        let prev_xa = env::var_os("XAUTHORITY");
+        env::set_var("XDG_RUNTIME_DIR", dir.path());
+        env::remove_var("XAUTHORITY");
+        assert_eq!(
+            discovered_xauthority().as_deref(),
+            Some(cookie.to_string_lossy().as_ref())
+        );
+        std::fs::remove_file(&cookie).unwrap();
+        let mutter = dir.path().join(".mutter-Xwaylandauth.TEST1");
+        std::fs::write(&mutter, b"mutter-cookie").unwrap();
+        assert_eq!(
+            discovered_xauthority().as_deref(),
+            Some(mutter.to_string_lossy().as_ref())
+        );
+        match prev_rt {
+            Some(v) => env::set_var("XDG_RUNTIME_DIR", v),
+            None => env::remove_var("XDG_RUNTIME_DIR"),
+        }
+        match prev_xa {
+            Some(v) => env::set_var("XAUTHORITY", v),
+            None => env::remove_var("XAUTHORITY"),
         }
     }
 }

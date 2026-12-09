@@ -148,7 +148,7 @@ def _standard_linux_script(root: Path, public_base_url: str) -> str:
         + "\n"
         + "set -- --server "
         + shlex.quote(origin)
-        + " --no-full-control-preparation\n"
+        + ' --no-full-control-preparation "$@"\n'
         + body
     )
 
@@ -626,7 +626,7 @@ def install_distribution_routes(
             for target, url in urls.items():
                 prefix += f"  {shlex.quote(target)}) export COMMANDCORE_HELPER_RELEASE_URL={shlex.quote(url)};;\n"
             prefix += '  *) echo "No signed Full Control helper for this Python runtime" >&2; exit 1;;\nesac\n'
-        prefix += f"set -- --server {shlex.quote(data['server_url'])} --prepare-full-control\n"
+        prefix += f'set -- --server {shlex.quote(data["server_url"])} --prepare-full-control "$@"\n'
         return prefix + body
 
     @app.api_route(

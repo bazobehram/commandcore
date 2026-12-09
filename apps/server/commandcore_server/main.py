@@ -786,9 +786,19 @@ async def api_devices(
         _decorate_agent_update(
             device, connected=device["id"] in connected, principal=principal
         )
+    published_linux = resolve_published_update_feed(
+        os.getenv("COMMANDCORE_DISTRIBUTION_DIR", "").strip(),
+        settings.public_base_url,
+        platform="linux",
+    )
+    top_recommended = (
+        published_linux[0]
+        if (published_linux and not settings.agent_update_manifest_url)
+        else settings.recommended_agent_version
+    )
     return {
         "devices": devices,
-        "recommended_agent_version": settings.recommended_agent_version,
+        "recommended_agent_version": top_recommended,
     }
 
 
