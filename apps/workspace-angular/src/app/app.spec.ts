@@ -664,4 +664,92 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(requests).not.toContain('DELETE /api/session');
     fixture.destroy();
   });
+
+  it('toggles Windows Standard-only flag in the single-command installer', async () => {
+    const routes: Record<string, Reply> = {
+      ...loggedInApi,
+      'HEAD /install/windows-standard-ready': {status: 200},
+    };
+    stubApi(routes);
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    component.openAdd('windows');
+    await vi.waitFor(() => expect(component.windowsInstallChecked()).toBe(true));
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('.command-copy code')?.textContent).not.toContain('-NoFullControlPreparation');
+    const toggle = host.querySelector('.sheet[aria-label="Add device"] .check-label input[type="checkbox"]') as HTMLInputElement;
+    expect(toggle).not.toBeNull();
+    toggle.click();
+    fixture.detectChanges();
+    expect(host.querySelector('.command-copy code')?.textContent).toContain('-NoFullControlPreparation');
+    fixture.destroy();
+  });
+
+  it('starts and advances a manual signed Agent update from the Hardware view', async () => {
+    const calls: string[] = [];
+    let advanceCount = 0;
+    const routes: Record<string, Reply> = {
+      ...loggedInApi,
+      'GET /api/devices': {
+        body: {
+          devices: [{
+            id: 'dev-upd-1',
+            display_name: 'Linux Host',
+            platform: 'Linux',
+            status: 'online',
+            connected: true,
+            agent_version: '0.9.0-rc8',
+            recommended_agent_version: '0.9.0-rc9',
+            agent_update_available: true,
+            agent_update: {
+              state: 'available',
+              installed_version: '0.9.0-rc8',
+              recommended_version: '0.9.0-rc9',
+              available: true,
+              can_start: true,
+              blockers: [],
+            },
+            permission_profile: 'FULL_CONTROL',
+          }],
+        },
+      },
+      'POST /api/devices/dev-upd-1/inspect': {body: {system_info: {}, system_metrics: {}}},
+      'POST /api/devices/dev-upd-1/agent-update': {
+        body: {rollout: {id: 'rollout-123'}},
+      },
+      'POST /api/devices/dev-upd-1/agent-update/rollout-123/advance': {
+        body: {action: 'staged'},
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = (init?.method || 'GET').toUpperCase();
+      calls.push(`${method} ${url}`);
+      if (url === '/api/devices/dev-upd-1/agent-update/rollout-123/advance' && method === 'POST') {
+        advanceCount += 1;
+        const action = advanceCount === 1 ? 'staged' : 'activating';
+        return new Response(JSON.stringify({action}), {status: 200, headers: {'content-type': 'application/json'}});
+      }
+      const reply = routes[`${method} ${url}`] ?? {status: 200, body: {}};
+      return new Response(JSON.stringify(reply.body ?? {}), {status: reply.status ?? 200, headers: {'content-type': 'application/json'}});
+    }));
+    const fixture = TestBed.createComponent(App);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(component.loggedIn()).toBe(true));
+    await component.show('hardware');
+    fixture.detectChanges();
+    const btn = fixture.nativeElement.querySelector('.update-note button') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    expect(btn.textContent).toContain('Update Agent');
+    btn.click();
+    await vi.waitFor(() => expect(component.updateBusy()).toBe(false));
+    fixture.detectChanges();
+    expect(calls).toContain('POST /api/devices/dev-upd-1/agent-update');
+    expect(advanceCount).toBe(2);
+    expect(component.updateStatus()).toContain('Update activated');
+    fixture.destroy();
+  });
+
 });

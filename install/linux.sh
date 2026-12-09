@@ -376,6 +376,36 @@ ln -s "releases/$version" "$install_root/current.new"
 mv -Tf "$install_root/current.new" "$install_root/current"
 switched=yes
 if [ ! -L "$bin_root/commandcore-agent" ]; then ln -s "$install_root/current/commandcore-agent" "$bin_root/commandcore-agent"; fi
+# Persist verified release update trust alongside agent state (never overrides root /etc/commandcore/agent-policy.json)
+update_manifest_origin=
+case "$server" in
+  https://*)
+    update_manifest_origin=$(python3 - "$server" <<'PY_ORIGIN'
+import sys
+from urllib.parse import urlsplit
+p = urlsplit(sys.argv[1].strip())
+if p.scheme == "https" and p.hostname and not p.username and not p.password:
+    port = f":{p.port}" if p.port else ""
+    print(f"https://{p.hostname.lower()}{port}")
+PY_ORIGIN
+    )
+    if [ -n "$update_manifest_origin" ] && [ -n "${COMMANDCORE_RELEASE_PUBLIC_KEY_B64:-}" ]; then
+      python3 - "$state_root/update-trust.json" "$COMMANDCORE_RELEASE_PUBLIC_KEY_B64" "$update_manifest_origin" <<'PY_TRUST'
+import json, os, pathlib, sys
+dest = pathlib.Path(sys.argv[1])
+tmp = dest.with_suffix(".json.tmp")
+doc = {
+    "update_public_key_b64": sys.argv[2].strip(),
+    "update_manifest_origins": [sys.argv[3].strip()],
+}
+tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o600)
+os.replace(tmp, dest)
+PY_TRUST
+    fi
+    ;;
+esac
+
 if [ "$enroll" = yes ] && [ ! -f "$state_root/agent.json" ]; then
   set --
   if [ -n "$device_name" ]; then set -- --name "$device_name"; fi
@@ -389,20 +419,15 @@ fi
 if [ "$service" = yes ]; then
   command -v systemctl >/dev/null || { echo 'systemd user services unavailable; rerun with --no-service.' >&2; exit 2; }
   mkdir -p "$unit_root"
-  cat > "$unit_root/$service_name" <<EOF
-# Managed by CommandCore
-[Unit]
-Description=CommandCore Agent
-After=network-online.target
-[Service]
-ExecStart="$install_root/current/commandcore-agent" run --state "$state_root/agent.json"
-Restart=on-failure
-RestartSec=5
-KillMode=process
-NoNewPrivileges=true
-[Install]
-WantedBy=default.target
-EOF
+  {
+    printf '%s\n' '# Managed by CommandCore' '[Unit]' 'Description=CommandCore Agent' 'After=network-online.target' '[Service]'
+    printf 'ExecStart="%s/current/commandcore-agent" run --state "%s/agent.json"\n' "$install_root" "$state_root"
+    if [ -n "${update_manifest_origin:-}" ] && [ -n "${COMMANDCORE_RELEASE_PUBLIC_KEY_B64:-}" ]; then
+      printf 'Environment="COMMANDCORE_RELEASE_PUBLIC_KEY_B64=%s"\n' "$COMMANDCORE_RELEASE_PUBLIC_KEY_B64"
+      printf 'Environment="COMMANDCORE_UPDATE_MANIFEST_ORIGIN=%s"\n' "$update_manifest_origin"
+    fi
+    printf '%s\n' 'Restart=on-failure' 'RestartSec=5' 'KillMode=process' 'NoNewPrivileges=true' '[Install]' 'WantedBy=default.target'
+  } > "$unit_root/$service_name"
   legacy_dropin=$unit_root/$service_name.d/30-signed-python-release.conf
   if [ -f "$legacy_dropin" ] && [ ! -L "$legacy_dropin" ]; then
     if [ -n "$rollback" ]; then

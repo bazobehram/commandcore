@@ -23,6 +23,7 @@ pub mod policy;
 pub mod protocol;
 pub mod release;
 pub mod state;
+pub mod updater;
 #[cfg(any(test, all(windows, feature = "windows-helper-ipc-experimental")))]
 pub mod windows_helper_auth;
 #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]

@@ -252,3 +252,24 @@ def test_same_version_linux_and_windows_manifests_do_not_collide(tmp_path):
             == 404
         )
         assert c.get(f"/releases/agent/{VERSION}/{NAME}").status_code == 404
+
+
+def test_resolve_published_update_feed_returns_verified_windows_and_fails_closed(
+    tmp_path,
+):
+    from commandcore_server.distribution import resolve_published_update_feed
+
+    assert resolve_published_update_feed("", ORIGIN, platform="windows") is None
+    assert (
+        resolve_published_update_feed(str(tmp_path), ORIGIN, platform="windows") is None
+    )
+    publish(tmp_path)
+    feed = resolve_published_update_feed(str(tmp_path), ORIGIN, platform="windows")
+    assert feed is not None
+    version, manifest_url = feed
+    assert manifest_url == f"{ORIGIN}/releases/windows-agent/{version}/manifest.json"
+    # Tampered script must fail closed
+    (tmp_path / "windows.ps1").write_text("Write-Output tampered")
+    assert (
+        resolve_published_update_feed(str(tmp_path), ORIGIN, platform="windows") is None
+    )

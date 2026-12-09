@@ -147,7 +147,18 @@
                 <div><span>KEY GENERATION</span><strong>{{d.key_generation??'Not reported'}}</strong></div>
                 <div><span>LAST SEEN</span><strong>{{fmtTime(d.last_seen)}}</strong></div>
               </div>
-              @if(updateAvailable()){<div class="update-note">A different recommended agent version is reported. Current: {{d.agent_version}}. Recommended: {{d.recommended_agent_version||'Unknown'}}. Verify the release before updating.</div>}
+              @if(updateAvailable()){
+                <div class="update-note">
+                  <div>Signed Agent update available: <strong>{{d.agent_version}}</strong> → <strong>{{d.recommended_agent_version||'Unknown'}}</strong>. Device identity and permissions are preserved.</div>
+                  @if(d.agent_update?.can_start){
+                    <button type="button" class="primary-small" [disabled]="updateBusy()" (click)="startAgentUpdate()">{{updateBusy()?'Updating…':'Update Agent'}}</button>
+                  } @else if(d.agent_update?.blockers?.length){
+                    <div class="update-blockers">Blocked: @for(b of d.agent_update?.blockers||[];track b;let last=$last){<span>{{updateBlockerLabel(b)}}{{last?'':'; '}}</span>}</div>
+                  }
+                  @if(updateStatus()){<div class="update-status">{{updateStatus()}}</div>}
+                  @if(updateError()){<div class="inline-error">{{updateError()}}</div>}
+                </div>
+              }
               <div class="details-divider"></div>
               <div class="section-eyebrow">ADVERTISED DEVICE CAPABILITIES</div>
               <div class="capability-grid">
@@ -296,8 +307,9 @@
          <div class="setup-step"><span class="step-index">02</span><div><strong>Approve enrollment</strong><p>Open the enrollment link printed on the device, compare the verification code and approve the device.</p><button type="button" class="subtle-action" (click)="overlay.set('none');openPending()">Review pending requests ({{pending().length}}) ↗</button></div></div>
          <div class="setup-step"><span class="step-index">03</span><div><strong>Confirm connection</strong><p>When the device shows Online here, its Agent is connected. Approval alone is not proof of connectivity.</p></div></div>
        } @else if(windowsInstallChecked()&&windowsAvailable()){
-         <p class="platform-intro">Install the signed Windows x64 Agent in your normal user PowerShell. Standard permission is supported; Full Control requires a separately accepted local helper.</p>
-         <div class="setup-step"><span class="step-index">01</span><div><strong>Install the Agent</strong><p>Copy this one command, or download the verified PowerShell installer and run it in PowerShell.</p>
+         <p class="platform-intro">Install the signed Windows x64 Agent in PowerShell. Full Control is prepared with one Administrator (UAC) approval; Standard permission remains available without elevation.</p>
+         <label class="check-label"><input type="checkbox" [ngModel]="windowsStandardOnly()" (ngModelChange)="windowsStandardOnly.set($event)"/> Standard permission only (skip Administrator UAC prompt)</label>
+         <div class="setup-step"><span class="step-index">01</span><div><strong>Install the Agent</strong><p>Copy this single PowerShell command, or download the verified installer and run it in normal user PowerShell.</p>
            <div class="command-copy"><code>{{windowsCmd()}}</code><button type="button" (click)="copy(windowsCmd())">Copy</button></div>
            <a class="subtle-action" href="/install/windows-standard-ready" download="commandcore-install.ps1">Download Windows installer (.ps1)</a>
          </div></div>

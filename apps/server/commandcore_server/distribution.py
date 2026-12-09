@@ -434,6 +434,43 @@ def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, s
     return urls
 
 
+def resolve_published_update_feed(
+    directory: str,
+    public_base_url: str,
+    *,
+    platform: str = "linux",
+) -> tuple[str, str] | None:
+    """Return (version, manifest_url) for a verified, same-origin published Agent feed."""
+    if not directory or not public_base_url:
+        return None
+    root = Path(directory).resolve()
+    if not root.is_dir():
+        return None
+    origin = public_base_url.rstrip("/")
+    try:
+        if (platform or "").strip().lower() == "windows":
+            _standard_windows_script(root, origin)
+            cfg = json.loads(
+                _read_published(root, "windows-standard-onboarding.json", 65536).decode(
+                    "utf-8"
+                )
+            )
+            version = str(cfg.get("version") or "").strip()
+            if not version:
+                return None
+            return version, f"{origin}/releases/windows-agent/{version}/manifest.json"
+        _standard_linux_script(root, origin)
+        manifest = json.loads(
+            _read_published(root, "manifest.json", 1048576).decode("utf-8")
+        )
+        version = str(manifest.get("version") or "").strip()
+        if not version:
+            return None
+        return version, f"{origin}/releases/agent/manifest.json"
+    except Exception:
+        return None
+
+
 def install_distribution_routes(
     app: FastAPI, directory: str, *, public_base_url: str = ""
 ) -> None:

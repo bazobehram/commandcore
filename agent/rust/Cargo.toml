@@ -1,6 +1,6 @@
 [package]
 name = "commandcore-agent-rust"
-version = "0.9.0-rc8"
+version = "0.9.0-rc9"
 edition = "2021"
 default-run = "commandcore-agent-rust"
 publish = false
@@ -11,7 +11,7 @@ description = "CommandCore native Rust Agent candidate"
 # Disabled in shipped binaries; no signed production helper, elevated job
 # execution, production key/policy ACL validation or Full Control acceptance.
 [features]
-default = ["windows-helper-ipc-experimental"]
+default = ["windows-helper-ipc-experimental", "windows-helper-service-candidate"]
 windows-helper-ipc-experimental = ["dep:windows-sys"]
 # Separate Windows helper SCM service binary (supports both CommandCorePrivilegedHelper and diagnostic candidate).
 windows-helper-service-candidate = ["windows-helper-ipc-experimental"]

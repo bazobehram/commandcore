@@ -146,7 +146,7 @@ class Settings:
         else None
     )
     recommended_agent_version: str = os.getenv(
-        "COMMANDCORE_RECOMMENDED_AGENT_VERSION", "0.9.0-rc7"
+        "COMMANDCORE_RECOMMENDED_AGENT_VERSION", "0.9.0-rc9"
     )
     agent_update_manifest_url: str = os.getenv(
         "COMMANDCORE_AGENT_UPDATE_MANIFEST_URL", ""
