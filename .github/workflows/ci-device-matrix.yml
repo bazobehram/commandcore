@@ -120,7 +120,7 @@ jobs:
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
 
       - name: Prepare isolated pinned Linux Rust toolchain
-        if: !matrix.is_windows
+        if: matrix.is_windows == false
         shell: bash
         run: |
           set -euo pipefail
