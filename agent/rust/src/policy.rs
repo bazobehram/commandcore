@@ -187,14 +187,16 @@ fn apply_update_trust_fallback(out: &mut LocalPolicy) {
     }
     let path = update_trust_path();
     if let Ok(meta) = fs::symlink_metadata(&path) {
-        let mut safe = meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= 16_384;
+        let base_safe = meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= 16_384;
         #[cfg(unix)]
-        {
+        let safe = {
             use std::os::unix::fs::MetadataExt;
-            safe = safe
+            base_safe
                 && [0, nix::unistd::geteuid().as_raw()].contains(&meta.uid())
-                && meta.mode() & 0o022 == 0;
-        }
+                && meta.mode() & 0o022 == 0
+        };
+        #[cfg(not(unix))]
+        let safe = base_safe;
         if safe {
             if let Ok(bytes) = fs::read(&path) {
                 if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
