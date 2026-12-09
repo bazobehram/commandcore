@@ -1,3 +1,4 @@
+try{if(typeof document!=='undefined'&&document.documentElement&&typeof localStorage!=='undefined'){const t=localStorage.getItem('cc-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}}catch{}
 'use strict';
 const params = new URLSearchParams(location.search);
 const statusNode = document.querySelector('#status');

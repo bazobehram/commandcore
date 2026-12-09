@@ -402,3 +402,157 @@ button,[role="button"],a[href],select{touch-action:manipulation}
 .active-job-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:9px;background:#fff;border:1px solid #e2ebf7}
 .active-job-row strong{display:block;font-size:12px;color:#274060}.active-job-row small{font-size:11px;color:#7890ad}
 .stop-job-btn{padding:6px 12px;font-size:11px;border-radius:8px}
+
+
+/* Unified theme toggle and cohesive dark mode */
+.quiet-nav-link{font-size:12px;font-weight:560;color:#6d7d95;text-decoration:none;padding:6px 8px;border-radius:8px;transition:color .2s,background .2s;white-space:nowrap}
+.quiet-nav-link:hover{color:#25344b;background:rgba(255,255,255,.72)}
+.theme-toggle-btn{width:34px;height:34px;border-radius:999px;border:1px solid #dce3f0;background:rgba(255,255,255,.78);color:#627088;display:grid;place-items:center;font-size:14px;transition:background .2s,color .2s,border-color .2s;flex:none}
+.theme-toggle-btn:hover{background:#ffffff;color:#25344b;border-color:#c6d3e6}
+@media(max-width:680px){.quiet-nav-link{display:none}}
+
+html[data-theme="dark"]{color-scheme:dark;background:#0f1522}
+html[data-theme="dark"] body,
+html[data-theme="dark"] app-root,
+html[data-theme="dark"] .app-shell{background:#0f1522;color:#edf2fa}
+html[data-theme="dark"] .aurora{background:radial-gradient(ellipse at 50% -11%,#1b2844 0%,#101726 50%,#0f1522 100%)}
+html[data-theme="dark"] .aurora-a{background:radial-gradient(ellipse,#24385c,transparent 70%);opacity:.42}
+html[data-theme="dark"] .aurora-b{background:radial-gradient(ellipse,#282c52,transparent 72%);opacity:.38}
+html[data-theme="dark"] .aurora-c{background:radial-gradient(ellipse,#1c3152,transparent 71%);opacity:.35}
+html[data-theme="dark"] .brand-wordmark,
+html[data-theme="dark"] .welcome h1,
+html[data-theme="dark"] .login-surface h1,
+html[data-theme="dark"] .frame-device-name,
+html[data-theme="dark"] .work-main h2,
+html[data-theme="dark"] .tile-bottom strong,
+html[data-theme="dark"] .modal-sheet h2,
+html[data-theme="dark"] .modal-sheet h3,
+html[data-theme="dark"] .account-meta strong{color:#f4f7ff}
+html[data-theme="dark"] .brand-wordmark span,
+html[data-theme="dark"] .welcome h1 em,
+html[data-theme="dark"] .login-surface h1 em,
+html[data-theme="dark"] .headline-period,
+html[data-theme="dark"] .add-link{color:#7da5e0}
+html[data-theme="dark"] .brand-context,
+html[data-theme="dark"] .welcome p,
+html[data-theme="dark"] .login-surface p,
+html[data-theme="dark"] .fleet-title,
+html[data-theme="dark"] .fleet-count,
+html[data-theme="dark"] .view-description,
+html[data-theme="dark"] .frame-subtitle,
+html[data-theme="dark"] .tile-category,
+html[data-theme="dark"] .tile-bottom small,
+html[data-theme="dark"] .quiet-nav-link,
+html[data-theme="dark"] .top-tag,
+html[data-theme="dark"] .section-eyebrow{color:#98a9c2}
+html[data-theme="dark"] .quiet-nav-link:hover{color:#f4f7ff;background:rgba(255,255,255,.08)}
+html[data-theme="dark"] .theme-toggle-btn,
+html[data-theme="dark"] .round-nav,
+html[data-theme="dark"] .account-trigger,
+html[data-theme="dark"] .avatar{background:#182235;border-color:#2a3852;color:#cbd7ea}
+html[data-theme="dark"] .theme-toggle-btn:hover,
+html[data-theme="dark"] .round-nav:hover,
+html[data-theme="dark"] .account-trigger:hover{background:#212f48;color:#ffffff;border-color:#3d5377}
+html[data-theme="dark"] kbd{background:#1b263b;border-color:#2f3f5c;color:#9eb0cb}
+html[data-theme="dark"] .device-tile,
+html[data-theme="dark"] .workspace-frame,
+html[data-theme="dark"] .account-popover,
+html[data-theme="dark"] .modal-sheet,
+html[data-theme="dark"] .palette-box,
+html[data-theme="dark"] .login-card,
+html[data-theme="dark"] .machine-empty,
+html[data-theme="dark"] .fleet-hub .hub-head{background:rgba(22,31,49,.92);border-color:#28364f;color:#edf2fa;box-shadow:0 20px 50px rgba(0,0,0,.38)}
+html[data-theme="dark"] .device-tile.active{background:#1c2940;border-color:#5a82bc;box-shadow:0 16px 38px rgba(0,0,0,.44)}
+html[data-theme="dark"] .frame-top,
+html[data-theme="dark"] .workspace-tabs,
+html[data-theme="dark"] .account-separator{border-color:#26344d}
+html[data-theme="dark"] .workspace-tabs button{color:#98a9c2}
+html[data-theme="dark"] .workspace-tabs button.current{color:#f4f7ff;border-bottom-color:#7da5e0;background:rgba(125,165,224,.1)}
+html[data-theme="dark"] .thin-track{background:#23314a}
+html[data-theme="dark"] .thin-fill{background:#7da5e0}
+html[data-theme="dark"] .permission-tag,
+html[data-theme="dark"] .update-pill,
+html[data-theme="dark"] .tile-permission,
+html[data-theme="dark"] .badge,
+html[data-theme="dark"] .chip{background:#1b2840;border-color:#2f4264;color:#c9dbf5}
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] pre,
+html[data-theme="dark"] code,
+html[data-theme="dark"] .command-box,
+html[data-theme="dark"] .running-jobs-bar,
+html[data-theme="dark"] .activity-row,
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .panel-box{background:#121a2a;border-color:#27354e;color:#e6eefc}
+html[data-theme="dark"] .account-popover button:hover,
+html[data-theme="dark"] .account-popover a:hover{background:#1e2c44;color:#ffffff}
+html[data-theme="dark"] .primary-btn,
+html[data-theme="dark"] .primary{background:#6f96cf;color:#0b1220;border-color:transparent}
+html[data-theme="dark"] .primary-btn:hover,
+html[data-theme="dark"] .primary:hover{background:#85aae0}
+
+
+/* Phase 4 browser-verified dark-mode surface contrast & mobile topbar fit */
+@media(max-width:520px){
+  .topbar{padding:0 12px;gap:6px}
+  .brand-slash,.brand-context{display:none}
+  .brand{font-size:15px;gap:6px}
+  .brand-octopus{width:26px;height:26px}
+  .top-actions{gap:4px;min-width:0}
+  .sync-state{padding:4px 7px;font-size:10px}
+  .theme-toggle-btn{width:30px;height:30px;font-size:13px}
+  .top-actions .search-trigger{padding:5px 4px;font-size:17px}
+  .account-trigger{padding:4px 6px}
+}
+@media(max-width:400px){
+  .topbar{padding:0 10px;gap:4px}
+  .brand{font-size:14px;gap:5px}
+  .brand-octopus{width:24px;height:24px}
+  .sync-state{display:none}
+  .theme-toggle-btn{width:28px;height:28px;font-size:12px}
+  .account-trigger{padding:3px 5px}
+}
+html[data-theme="dark"] .work-aside,
+html[data-theme="dark"] .execution-dock,
+html[data-theme="dark"] .execution-dock-head,
+html[data-theme="dark"] .execution-dock-body,
+html[data-theme="dark"] .spec-card,
+html[data-theme="dark"] .layer-card,
+html[data-theme="dark"] .effective-banner,
+html[data-theme="dark"] .permission-editor-box,
+html[data-theme="dark"] .manage-surface,
+html[data-theme="dark"] .identity-card,
+html[data-theme="dark"] .file-support-panel,
+html[data-theme="dark"] .scope-upgrade,
+html[data-theme="dark"] .mobile-dock,
+html[data-theme="dark"] .setup-step,
+html[data-theme="dark"] .sheet-card{background:#141e30!important;border-color:#2a3954!important;color:#edf2fa!important}
+html[data-theme="dark"] .work-aside .side-top,
+html[data-theme="dark"] .information-list dt,
+html[data-theme="dark"] .exec-empty,
+html[data-theme="dark"] .installer-note,
+html[data-theme="dark"] .sheet-disclaimer{color:#98adc9!important}
+html[data-theme="dark"] .information-list dd,
+html[data-theme="dark"] .information-list div,
+html[data-theme="dark"] .execution-dock-head,
+html[data-theme="dark"] .layer-card strong,
+html[data-theme="dark"] .spec-card strong,
+html[data-theme="dark"] .effective-banner strong{color:#f2f6ff!important;border-color:#26354f!important}
+html[data-theme="dark"] .subtle-action,
+html[data-theme="dark"] .side-foot,
+html[data-theme="dark"] .pending-link,
+html[data-theme="dark"] .platform-picker button,
+html[data-theme="dark"] .pending-actions button:first-child{background:#1b2840!important;border-color:#324566!important;color:#e6effd!important}
+html[data-theme="dark"] .subtle-action:hover,
+html[data-theme="dark"] .side-foot:hover,
+html[data-theme="dark"] .pending-link:hover,
+html[data-theme="dark"] .platform-picker button:hover{background:#243554!important;border-color:#5b83bd!important;color:#ffffff!important}
+html[data-theme="dark"] .platform-picker button.active{background:#2d456b!important;border-color:#7da5e0!important;color:#ffffff!important}
+html[data-theme="dark"] .pill-online{background:rgba(62,196,150,.16);color:#5be0b3}
+html[data-theme="dark"] .pill-online.is-offline{background:#1c273b;color:#93a5bf}
+html[data-theme="dark"] .sync-state{background:#182336;border-color:#2a3954;color:#bfd0e8}
+html[data-theme="dark"] .capability-pill{background:#182338;border-color:#2b3c58;color:#d6e3f7}
+html[data-theme="dark"] .telemetry-row span{color:#9bb0cc}
+html[data-theme="dark"] .telemetry-row strong{color:#f2f6ff}
+html[data-theme="dark"] .topbar{border-bottom-color:#23314a}

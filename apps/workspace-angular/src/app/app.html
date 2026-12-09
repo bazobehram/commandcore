@@ -6,6 +6,9 @@
       <span class="brand-wordmark">Command<span>Core</span></span><span class="brand-slash">/</span><span class="brand-context">workspace</span>
     </button>
     <div class="top-actions">
+      <a class="quiet-nav-link" href="/" title="CommandCore home">Home</a>
+      <a class="quiet-nav-link" href="/docs/" title="Documentation">Docs</a>
+      <button type="button" id="theme-toggle" class="theme-toggle-btn" (click)="toggleTheme()" [attr.aria-pressed]="theme()==='dark'" [attr.aria-label]="theme()==='dark'?'Switch to light theme':'Switch to dark theme'" [title]="theme()==='dark'?'Switch to light theme':'Switch to dark theme'">{{theme()==='dark'?'☀':'☾'}}</button>
       @if(loggedIn()){
         <span class="top-tag connection-count"><span class="status-dot" [class.is-offline]="onlineCount()===0"></span>{{onlineCount()}} / {{devices().length}} ONLINE</span>
         <span class="sync-state" [class.sync-down]="!syncHealthy()" [attr.title]="syncHealthy()?'Device state synchronized automatically every few seconds':'Connection to the control plane needs attention'"><i></i>{{syncHealthy()?'Live':'Reconnecting'}}</span>
@@ -18,6 +21,8 @@
             <div class="account-popover" role="menu" id="account-menu">
               <div class="account-meta"><span class="section-eyebrow">SIGNED IN</span><strong>{{session()?.subject||'CommandCore account'}}</strong><span class="account-scope">{{levelName(oauthProfile())}} session</span></div>
               <button role="menuitem" (click)="accountMenu.set(false);installApp()"><span>⊞</span> Install workspace app</button>
+              <a role="menuitem" href="/"><span>⌂</span> CommandCore home</a>
+              <a role="menuitem" href="/docs/"><span>▤</span> Documentation</a>
               <a role="menuitem" href="/admin"><span>⌁</span> Recovery dashboard</a>
               <div class="account-separator"></div>
               <button role="menuitem" class="account-logout" (click)="signOut()" [disabled]="logoutBusy()"><span>↪</span> {{logoutBusy()?'Signing out…':'Sign out'}}</button>

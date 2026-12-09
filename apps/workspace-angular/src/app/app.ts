@@ -37,6 +37,7 @@ export class App implements OnInit, OnDestroy {
  search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false);
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
  cancellingJobId=signal('');
+ theme=signal<'light'|'dark'>('light');
  permissionChoice='STANDARD'; userIntent=''; installPrompt:any=null;
  managerError=signal(false); permissionBusy=signal(false); permissionError=signal(''); pendingPermission:{deviceId:string;level:string;expected_profile:string|null;expected_grant:string|null}|null=null; renameValue=''; grantSubject=''; grantLevel='STANDARD'; initialPermission='FULL_CONTROL';
  selectedGrantSubject=''; grantToRemove=''; awaitingGrantRemoval=false;
@@ -144,7 +145,10 @@ export class App implements OnInit, OnDestroy {
    queueMicrotask(()=>this.syncDialogFocus(state));
   });
  }
- ngOnInit(){void this.init();}
+ ngOnInit(){this.initTheme();void this.init();}
+ initTheme(){let t:'light'|'dark'='light';try{const s=localStorage.getItem('cc-theme');if(s==='dark'||s==='light')t=s;}catch{}this.applyTheme(t);}
+ toggleTheme(){const next=this.theme()==='dark'?'light':'dark';try{localStorage.setItem('cc-theme',next);}catch{}this.applyTheme(next);}
+ private applyTheme(t:'light'|'dark'){this.theme.set(t);if(typeof document!=='undefined'&&document.documentElement){document.documentElement.dataset['theme']=t;}}
  ngOnDestroy(){this.destroyed=true;this.sessionEpoch.end();clearInterval(this.timer);clearInterval(this.fastTimer);clearInterval(this.jobsTimer);clearInterval(this.activityTimer);clearInterval(this.browserSessionsTimer);clearInterval(this.metricsTimer);clearInterval(this.browserTimer);document.removeEventListener('visibilitychange',this.onResume);window.removeEventListener('focus',this.onResume);window.removeEventListener('online',this.onResume);window.removeEventListener('keydown',this.onKey);window.removeEventListener('beforeinstallprompt',this.onInstall as any);this.modalReturnFocus=null;}
  private syncDialogFocus(state:string){
   if(this.destroyed||this.overlay()!==state)return;

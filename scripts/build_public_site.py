@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Build static CommandCore product website, Angular workspace and hosted docs."""
 
-from pathlib import Path
 import html
 import re
 import shutil
+from pathlib import Path
 
 import markdown
 
@@ -33,15 +33,39 @@ for item in ANGULAR.iterdir():
         shutil.copy2(item, OUT / item.name)
 
 style = (
-    "body{background:#0b1420;color:#e8f2f4;font:16px/1.75 system-ui,sans-serif;margin:0}"
-    "nav{padding:18px 6%;border-bottom:1px solid #2b4050;display:flex;gap:24px;flex-wrap:wrap}"
-    "a{color:#55e4cb}main{max-width:920px;margin:35px auto;padding:0 22px 60px}"
-    "h1,h2{line-height:1.3}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#132734;"
-    "border:1px solid #2e4350;padding:18px;border-radius:9px}"
-    "code{overflow-wrap:anywhere}p,li{color:#bfccd3}table{border-collapse:collapse;width:100%}"
-    "th,td{padding:7px 11px;text-align:left;border:1px solid #38515f}"
-    "blockquote{border-left:3px solid #55e4cb;margin-left:0;padding-left:16px;color:#9cb2c0}"
+    ":root{color-scheme:light;--bg:#f6f8fd;--card:#ffffff;--subtle:#eff4fc;"
+    "--border:#e0e8f3;--text:#202b3f;--strong:#25344b;--muted:#5c6f89;--accent:#587cb2}"
+    "html[data-theme='dark']{color-scheme:dark;--bg:#0f1522;--card:#161f31;--subtle:#1b263b;"
+    "--border:#27344b;--text:#edf2fa;--strong:#f6f9ff;--muted:#9aaac3;--accent:#7da5e0}"
+    "*{box-sizing:border-box}"
+    "body{background:var(--bg);color:var(--text);"
+    "font:15px/1.75 Inter,'SF Pro Display',ui-sans-serif,system-ui,-apple-system,sans-serif;margin:0}"
+    "nav{position:sticky;top:0;z-index:10;background:var(--card);padding:14px 6%;"
+    "border-bottom:1px solid var(--border);display:flex;align-items:center;"
+    "justify-content:space-between;gap:18px;flex-wrap:wrap}"
+    ".nav-left,.nav-right{display:flex;align-items:center;gap:20px;flex-wrap:wrap}"
+    ".brand{display:inline-flex;align-items:center;gap:9px;font-weight:750;color:var(--strong);"
+    "letter-spacing:-.04em;text-decoration:none;font-size:17px}"
+    ".brand img{width:28px;height:28px;object-fit:contain}"
+    "nav a{color:var(--muted);text-decoration:none;font-size:13px;font-weight:550}"
+    "nav a:hover{color:var(--accent)}"
+    ".theme-btn{width:34px;height:34px;border-radius:999px;border:1px solid var(--border);"
+    "background:var(--subtle);color:var(--muted);cursor:pointer;font-size:14px}"
+    "main{max-width:920px;margin:32px auto;padding:34px 36px 48px;background:var(--card);"
+    "border:1px solid var(--border);border-radius:18px}"
+    "h1,h2,h3{color:var(--strong);line-height:1.28;letter-spacing:-.03em}"
+    "a{color:var(--accent)}"
+    "pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--subtle);"
+    "border:1px solid var(--border);padding:16px;border-radius:12px;font-size:13px}"
+    "code{overflow-wrap:anywhere;background:var(--subtle);padding:2px 5px;border-radius:5px;font-size:.9em}"
+    "pre code{background:transparent;padding:0}"
+    "p,li{color:var(--text)}"
+    "table{border-collapse:collapse;width:100%;margin:18px 0;font-size:14px}"
+    "th,td{padding:9px 12px;text-align:left;border:1px solid var(--border)}"
+    "th{background:var(--subtle);color:var(--strong)}"
+    "blockquote{border-left:3px solid var(--accent);margin-left:0;padding:4px 0 4px 16px;color:var(--muted)}"
     "img{max-width:100%}"
+    "@media(max-width:680px){main{margin:16px 12px;padding:22px 18px;border-radius:14px}}"
 )
 docs_target = OUT / "docs"
 docs_target.mkdir(parents=True, exist_ok=True)
@@ -66,11 +90,20 @@ for source in sorted(DOCS.rglob("*")):
     document = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<meta name="theme-color" content="#f6f8fd">'
+        '<link rel="icon" type="image/x-icon" href="/favicon.ico?v=clean-teal-v2">'
         f"<title>{title} · CommandCore Docs</title><style>{style}</style>"
-        '</head><body><nav><a href="/">CommandCore</a><a href="/workspace/">Dashboard</a>'
+        '<script src="/site/theme.js?v=public-ui-20261129" defer></script>'
+        '</head><body><nav><div class="nav-left">'
+        '<a class="brand" href="/"><img src="/brand/commandcore-mark.png?v=clean-teal-v2" alt="">CommandCore</a>'
+        '<a href="/workspace/">Workspace</a>'
         '<a href="/docs/">Documentation</a>'
-        '<a href="https://github.com/bazobehram/commandcore">GitHub</a>'
-        f"</nav><main>{body}</main></body></html>"
+        '<a href="/docs/SELF_HOSTING.html">Self-hosting</a>'
+        '<a href="https://github.com/bazobehram/commandcore" target="_blank" rel="noopener noreferrer">GitHub</a>'
+        '</div><div class="nav-right">'
+        '<a href="/privacy">Privacy</a><a href="/terms">Terms</a>'
+        '<button type="button" class="theme-btn" id="theme-toggle" aria-label="Switch theme" aria-pressed="false">☾</button>'
+        f"</div></nav><main>{body}</main></body></html>"
     )
     target.with_suffix(".html").write_text(document, encoding="utf-8")
     rendered += 1
