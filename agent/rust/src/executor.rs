@@ -3,10 +3,11 @@ use crate::{
     output::OutputSink,
     policy::{is_allowed, load_local_policy, PermissionProfile},
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use regex::Regex;
 use serde_json::{json, Value};
+use std::process::Stdio;
 use std::{
     collections::HashMap,
     env, fs,
@@ -275,6 +276,48 @@ impl Executor {
             "agent.update.activate" => crate::updater::activate(args, VERSION).await,
             "agent.update.rollback" => crate::updater::rollback().await,
             "desktop.windows" => crate::desktop::windows_list().await,
+            "desktop.focus" => {
+                crate::desktop::window_focus(args["window_id"].as_str().unwrap_or_default()).await
+            }
+            "desktop.pause" => crate::desktop::pause().await,
+            "mouse.move" => {
+                crate::desktop::mouse_move(
+                    args["x"].as_i64().context("x required")?,
+                    args["y"].as_i64().context("y required")?,
+                )
+                .await
+            }
+            "mouse.drag" => {
+                crate::desktop::mouse_drag(
+                    args["from_x"].as_i64().context("from_x required")?,
+                    args["from_y"].as_i64().context("from_y required")?,
+                    args["to_x"].as_i64().context("to_x required")?,
+                    args["to_y"].as_i64().context("to_y required")?,
+                    args["button"].as_str().unwrap_or("left"),
+                )
+                .await
+            }
+            "mouse.scroll" => {
+                crate::desktop::mouse_scroll(
+                    args["direction"].as_str().unwrap_or("down"),
+                    args["steps"].as_i64().unwrap_or(3),
+                )
+                .await
+            }
+            "docker.ps" => self.docker_ps(args).await,
+            "docker.inspect" => self.docker_inspect(args).await,
+            "docker.logs" => self.docker_logs(args).await,
+            "docker.exec" => self.docker_exec(execution_id, args, output).await,
+            "docker.run" => self.docker_run(execution_id, args, output).await,
+            "services.manage" => self.services_manage(execution_id, args, output).await,
+            "system.reboot" => {
+                self.system_power(execution_id, args, output, "reboot")
+                    .await
+            }
+            "system.shutdown" => {
+                self.system_power(execution_id, args, output, "shutdown")
+                    .await
+            }
             "screen.capture" => crate::desktop::screenshot().await,
             "mouse.click" => {
                 let x = args
@@ -1314,6 +1357,335 @@ impl Executor {
         Ok(result)
     }
 
+    fn validate_docker_ref(raw: Option<&str>, field: &str) -> Result<String> {
+        let s = raw.unwrap_or_default().trim();
+        if s.is_empty()
+            || s.len() > 256
+            || s.starts_with('-')
+            || !s.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/' | '@')
+            })
+        {
+            bail!("invalid_{field}");
+        }
+        Ok(s.to_string())
+    }
+
+    async fn capture_argv(argv: &[String], timeout_secs: u64) -> Result<(i32, String, String)> {
+        let (prog, rest) = argv.split_first().context("empty argv")?;
+        let mut cmd = Command::new(prog);
+        cmd.args(rest)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let out = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
+            .await
+            .map_err(|_| anyhow!("command timed out"))??;
+        Ok((
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        ))
+    }
+
+    async fn docker_ps(&self, args: &Value) -> Result<Value> {
+        let mut argv = vec![
+            "docker".into(),
+            "ps".into(),
+            "--format".into(),
+            "{{json .}}".into(),
+        ];
+        if args["all"].as_bool().unwrap_or(false) {
+            argv.insert(2, "-a".into());
+        }
+        let (code, stdout, stderr) = Self::capture_argv(&argv, 30).await?;
+        if code != 0 {
+            bail!("{}", stderr.trim());
+        }
+        let rows: Vec<Value> = stdout
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|_| json!({"raw": l})))
+            .collect();
+        Ok(json!({"containers": rows}))
+    }
+
+    async fn docker_inspect(&self, args: &Value) -> Result<Value> {
+        let obj = Self::validate_docker_ref(args["object"].as_str(), "object")?;
+        let argv = vec!["docker".into(), "inspect".into(), "--".into(), obj.clone()];
+        let (code, stdout, stderr) = Self::capture_argv(&argv, 30).await?;
+        if code != 0 {
+            bail!("{}", stderr.trim());
+        }
+        let payload: Value =
+            serde_json::from_str(&stdout).unwrap_or_else(|_| json!({"raw": stdout}));
+        Ok(json!({"object": obj, "inspect": payload}))
+    }
+
+    async fn docker_logs(&self, args: &Value) -> Result<Value> {
+        let container = Self::validate_docker_ref(args["container"].as_str(), "container")?;
+        let tail = args["tail"].as_i64().unwrap_or(200).clamp(1, 10_000);
+        let mut argv = vec![
+            "docker".into(),
+            "logs".into(),
+            "--tail".into(),
+            tail.to_string(),
+        ];
+        if args["timestamps"].as_bool().unwrap_or(false) {
+            argv.push("--timestamps".into());
+        }
+        argv.push("--".into());
+        argv.push(container.clone());
+        let (code, stdout, stderr) = Self::capture_argv(&argv, 30).await?;
+        if code != 0 {
+            bail!("{}", stderr.trim());
+        }
+        Ok(json!({"container": container, "stdout": stdout, "stderr": stderr, "tail": tail}))
+    }
+
+    async fn docker_exec(
+        &self,
+        execution_id: &str,
+        args: &Value,
+        output: OutputSink,
+    ) -> Result<Value> {
+        let container = Self::validate_docker_ref(args["container"].as_str(), "container")?;
+        let raw = args["argv"]
+            .as_array()
+            .context("argv must be a non-empty array")?;
+        if raw.is_empty() {
+            bail!("argv must be a non-empty array");
+        }
+        let mut container_argv = Vec::with_capacity(raw.len());
+        for item in raw {
+            let s = item
+                .as_str()
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| item.to_string());
+            if s.contains('\0') {
+                bail!("argv may not contain NUL");
+            }
+            container_argv.push(s);
+        }
+        let mut argv = vec![
+            "docker".into(),
+            "exec".into(),
+            "--".into(),
+            container.clone(),
+        ];
+        argv.extend(container_argv.clone());
+        let timeout_ms = args["timeout_ms"]
+            .as_u64()
+            .unwrap_or(120_000)
+            .clamp(100, 600_000);
+        let mut res = self
+            .run_argv_stream(
+                execution_id,
+                &argv,
+                output,
+                Duration::from_millis(timeout_ms),
+            )
+            .await?;
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("container".into(), json!(container));
+            obj.insert("container_argv".into(), json!(container_argv));
+        }
+        Ok(res)
+    }
+
+    async fn docker_run(
+        &self,
+        execution_id: &str,
+        args: &Value,
+        output: OutputSink,
+    ) -> Result<Value> {
+        let image = Self::validate_docker_ref(args["image"].as_str(), "image")?;
+        let mut run_args = Vec::new();
+        if let Some(raw) = args["args"].as_array() {
+            for item in raw {
+                let s = item
+                    .as_str()
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| item.to_string());
+                if s.contains('\0') {
+                    bail!("args may not contain NUL");
+                }
+                run_args.push(s);
+            }
+        }
+        let mut argv = vec!["docker".into(), "run".into()];
+        if args["remove"].as_bool().unwrap_or(true) {
+            argv.push("--rm".into());
+        }
+        argv.push("--".into());
+        argv.push(image.clone());
+        argv.extend(run_args);
+        let timeout_ms = args["timeout_ms"]
+            .as_u64()
+            .unwrap_or(3_600_000)
+            .clamp(100, 3_600_000);
+        let mut res = self
+            .run_argv_stream(
+                execution_id,
+                &argv,
+                output,
+                Duration::from_millis(timeout_ms),
+            )
+            .await?;
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("image".into(), json!(image));
+        }
+        Ok(res)
+    }
+
+    async fn services_manage(
+        &self,
+        execution_id: &str,
+        args: &Value,
+        output: OutputSink,
+    ) -> Result<Value> {
+        let service = args["service"].as_str().unwrap_or_default().trim();
+        let action = args["action"]
+            .as_str()
+            .unwrap_or("status")
+            .trim()
+            .to_ascii_lowercase();
+        if service.is_empty()
+            || service.len() > 128
+            || service.starts_with('-')
+            || !service
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'))
+        {
+            bail!("invalid_service_name");
+        }
+        if !matches!(
+            action.as_str(),
+            "status" | "start" | "stop" | "restart" | "reload" | "enable" | "disable"
+        ) {
+            bail!("unsupported_service_action");
+        }
+        let timeout_ms = args["timeout_ms"]
+            .as_u64()
+            .unwrap_or(60_000)
+            .clamp(100, 300_000);
+        #[cfg(windows)]
+        let argv = {
+            let cmd = match action.as_str() {
+                "status" => format!("Get-Service -Name '{service}' | Select-Object Name,Status,StartType | ConvertTo-Json -Compress"),
+                "start" => format!("Start-Service -Name '{service}' -PassThru | Select-Object Name,Status | ConvertTo-Json -Compress"),
+                "stop" => format!("Stop-Service -Name '{service}' -PassThru | Select-Object Name,Status | ConvertTo-Json -Compress"),
+                "restart" | "reload" => format!("Restart-Service -Name '{service}' -PassThru | Select-Object Name,Status | ConvertTo-Json -Compress"),
+                "enable" => format!("Set-Service -Name '{service}' -StartupType Automatic; Get-Service -Name '{service}' | Select-Object Name,Status,StartType | ConvertTo-Json -Compress"),
+                "disable" => format!("Set-Service -Name '{service}' -StartupType Disabled; Get-Service -Name '{service}' | Select-Object Name,Status,StartType | ConvertTo-Json -Compress"),
+                _ => bail!("unsupported_service_action"),
+            };
+            vec![
+                "powershell.exe".into(),
+                "-NoProfile".into(),
+                "-NonInteractive".into(),
+                "-Command".into(),
+                cmd,
+            ]
+        };
+        #[cfg(not(windows))]
+        let argv = {
+            let mut v = vec!["systemctl".into(), action.clone()];
+            if action == "status" {
+                v.push("--no-pager".into());
+            }
+            v.push("--".into());
+            v.push(service.to_string());
+            v
+        };
+        let mut res = self
+            .run_argv_stream(
+                execution_id,
+                &argv,
+                output,
+                Duration::from_millis(timeout_ms),
+            )
+            .await?;
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("service".into(), json!(service));
+            obj.insert("action".into(), json!(action));
+        }
+        Ok(res)
+    }
+
+    async fn system_power(
+        &self,
+        execution_id: &str,
+        args: &Value,
+        output: OutputSink,
+        action: &str,
+    ) -> Result<Value> {
+        if !args["confirm"].as_bool().unwrap_or(false) {
+            bail!("confirm=true is required");
+        }
+        if args["dry_run"].as_bool().unwrap_or(false) {
+            return Ok(json!({"scheduled": false, "dry_run": true, "action": action}));
+        }
+        let delay = args["delay_seconds"].as_i64().unwrap_or(0).clamp(0, 3600);
+        #[cfg(windows)]
+        let argv = {
+            let flag = if action == "reboot" { "/r" } else { "/s" };
+            vec![
+                "shutdown.exe".into(),
+                flag.into(),
+                "/t".into(),
+                delay.to_string(),
+            ]
+        };
+        #[cfg(not(windows))]
+        let argv = if delay > 0 {
+            let mins = ((delay + 59) / 60).max(1);
+            let flag = if action == "reboot" { "-r" } else { "-h" };
+            vec!["shutdown".into(), flag.into(), format!("+{mins}")]
+        } else {
+            let sub = if action == "reboot" {
+                "reboot"
+            } else {
+                "poweroff"
+            };
+            vec!["systemctl".into(), sub.into()]
+        };
+        let mut res = self
+            .run_argv_stream(execution_id, &argv, output, Duration::from_secs(15))
+            .await?;
+        let ok = res["exit_code"].as_i64() == Some(0);
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("scheduled".into(), json!(ok));
+            obj.insert("delay_seconds".into(), json!(delay));
+            obj.insert("action".into(), json!(action));
+        }
+        Ok(res)
+    }
+
+    async fn run_argv_stream(
+        &self,
+        _execution_id: &str,
+        argv: &[String],
+        _output: OutputSink,
+        timeout_dur: Duration,
+    ) -> Result<Value> {
+        let (prog, rest) = argv.split_first().context("empty argv")?;
+        let mut cmd = Command::new(prog);
+        cmd.args(rest)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let out = tokio::time::timeout(timeout_dur, cmd.output())
+            .await
+            .map_err(|_| anyhow!("command timed out"))??;
+        let code = out.status.code().unwrap_or(-1);
+        Ok(json!({
+            "exit_code": code,
+            "stdout": String::from_utf8_lossy(&out.stdout),
+            "stderr": String::from_utf8_lossy(&out.stderr),
+        }))
+    }
+
     async fn agent_update_status(&self) -> Result<Value> {
         let rollout = crate::updater::read_rollout_state();
         let policy = load_local_policy();
@@ -1567,4 +1939,66 @@ async fn terminate_child(child: &mut Child, _pid: u32, _force: bool) {
 
 pub async fn capabilities() -> Value {
     runtime_capabilities(VERSION).await
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+
+    #[test]
+    fn docker_ref_validation_blocks_flags_and_shell_metacharacters() {
+        assert_eq!(
+            Executor::validate_docker_ref(Some("nginx:1.27-alpine"), "image").unwrap(),
+            "nginx:1.27-alpine"
+        );
+        assert!(Executor::validate_docker_ref(Some("--privileged"), "image").is_err());
+        assert!(Executor::validate_docker_ref(Some("foo;rm -rf /"), "container").is_err());
+        assert!(Executor::validate_docker_ref(Some(""), "object").is_err());
+    }
+
+    #[tokio::test]
+    async fn system_power_requires_confirm_and_honors_dry_run() {
+        let ex = Executor::new(1024 * 1024);
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let sink = OutputSink::new("test", tx);
+        assert!(ex
+            .system_power("e1", &json!({"confirm": false}), sink.clone(), "reboot")
+            .await
+            .is_err());
+        let dry = ex
+            .system_power(
+                "e2",
+                &json!({"confirm": true, "dry_run": true}),
+                sink,
+                "shutdown",
+            )
+            .await
+            .unwrap();
+        assert_eq!(dry["dry_run"], true);
+        assert_eq!(dry["scheduled"], false);
+        assert_eq!(dry["action"], "shutdown");
+    }
+
+    #[tokio::test]
+    async fn services_manage_rejects_invalid_service_or_action() {
+        let ex = Executor::new(1024 * 1024);
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let sink = OutputSink::new("test", tx);
+        assert!(ex
+            .services_manage(
+                "e3",
+                &json!({"service": "--all", "action": "status"}),
+                sink.clone()
+            )
+            .await
+            .is_err());
+        assert!(ex
+            .services_manage(
+                "e4",
+                &json!({"service": "ssh", "action": "drop_table"}),
+                sink
+            )
+            .await
+            .is_err());
+    }
 }

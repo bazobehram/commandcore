@@ -13,8 +13,13 @@ pub fn is_session_tool(tool: &str) -> bool {
     matches!(
         tool,
         "desktop.windows"
+            | "desktop.focus"
+            | "desktop.pause"
             | "screen.capture"
+            | "mouse.move"
             | "mouse.click"
+            | "mouse.drag"
+            | "mouse.scroll"
             | "keyboard.type"
             | "keyboard.keypress"
             | "clipboard.read"
@@ -538,6 +543,180 @@ pub async fn clipboard_write(text: &str) -> Result<Value> {
     Ok(json!({"characters": text.chars().count()}))
 }
 
+pub async fn window_focus(window_id: &str) -> Result<Value> {
+    let clean = window_id.trim();
+    if clean.is_empty()
+        || clean.len() > 64
+        || !clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, 'x' | 'X' | '-' | '_'))
+    {
+        return Err(anyhow!("invalid_window_id"));
+    }
+    #[cfg(windows)]
+    let (rc, _, err) = {
+        let script = format!(
+            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; \
+             public class CCFocus {{ [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); }}'; \
+             $p = Get-Process -Id {clean} -ErrorAction Stop; \
+             if ($p.MainWindowHandle -eq 0) {{ throw 'no_main_window' }}; \
+             [CCFocus]::SetForegroundWindow($p.MainWindowHandle) | Out-Null"
+        );
+        run_powershell(&script).await?
+    };
+    #[cfg(not(windows))]
+    let (rc, _, err) = if command_exists("wmctrl") {
+        run_argv("wmctrl", &["-i", "-a", clean], None).await?
+    } else if command_exists("xdotool") {
+        run_argv("xdotool", &["windowactivate", "--sync", clean], None).await?
+    } else {
+        return Err(anyhow!("window_focus_backend_unavailable"));
+    };
+    if rc != 0 {
+        return Err(anyhow!("{}", String::from_utf8_lossy(&err)));
+    }
+    Ok(json!({"window_id": clean, "focused": true}))
+}
+
+pub async fn pause() -> Result<Value> {
+    Ok(json!({"paused": true, "note": "Local desktop automation paused."}))
+}
+
+pub async fn mouse_move(x: i64, y: i64) -> Result<Value> {
+    #[cfg(windows)]
+    let (rc, _, err) = {
+        let script = format!(
+            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; \
+             public class CCMove {{ [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); }}'; \
+             [CCMove]::SetCursorPos({x},{y}) | Out-Null"
+        );
+        run_powershell(&script).await?
+    };
+    #[cfg(not(windows))]
+    let (rc, _, err) = if command_exists("xdotool") {
+        let xs = x.to_string();
+        let ys = y.to_string();
+        run_argv("xdotool", &["mousemove", "--sync", &xs, &ys], None).await?
+    } else {
+        return Err(anyhow!("mouse_backend_unavailable"));
+    };
+    if rc != 0 {
+        return Err(anyhow!("{}", String::from_utf8_lossy(&err)));
+    }
+    Ok(json!({"x": x, "y": y}))
+}
+
+pub async fn mouse_drag(
+    from_x: i64,
+    from_y: i64,
+    to_x: i64,
+    to_y: i64,
+    button: &str,
+) -> Result<Value> {
+    #[cfg(windows)]
+    let (rc, _, err) = {
+        let (down, up) = match button {
+            "right" => ("0x0008", "0x0010"),
+            "middle" => ("0x0020", "0x0040"),
+            _ => ("0x0002", "0x0004"),
+        };
+        let script = format!(
+            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; \
+             public class CCDrag {{ [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X,int Y); \
+             [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e); }}'; \
+             [CCDrag]::SetCursorPos({from_x},{from_y})|Out-Null; \
+             [CCDrag]::mouse_event({down},0,0,0,[UIntPtr]::Zero); \
+             Start-Sleep -Milliseconds 60; \
+             [CCDrag]::SetCursorPos({to_x},{to_y})|Out-Null; \
+             Start-Sleep -Milliseconds 60; \
+             [CCDrag]::mouse_event({up},0,0,0,[UIntPtr]::Zero)"
+        );
+        run_powershell(&script).await?
+    };
+    #[cfg(not(windows))]
+    let (rc, _, err) = if command_exists("xdotool") {
+        let btn = match button {
+            "middle" => "2",
+            "right" => "3",
+            _ => "1",
+        };
+        let fx = from_x.to_string();
+        let fy = from_y.to_string();
+        let tx = to_x.to_string();
+        let ty = to_y.to_string();
+        run_argv(
+            "xdotool",
+            &[
+                "mousemove",
+                "--sync",
+                &fx,
+                &fy,
+                "mousedown",
+                btn,
+                "mousemove",
+                "--sync",
+                &tx,
+                &ty,
+                "mouseup",
+                btn,
+            ],
+            None,
+        )
+        .await?
+    } else {
+        return Err(anyhow!("mouse_backend_unavailable"));
+    };
+    if rc != 0 {
+        return Err(anyhow!("{}", String::from_utf8_lossy(&err)));
+    }
+    Ok(json!({
+        "from_x": from_x,
+        "from_y": from_y,
+        "to_x": to_x,
+        "to_y": to_y,
+        "button": button,
+    }))
+}
+
+pub async fn mouse_scroll(direction: &str, steps: i64) -> Result<Value> {
+    let dir = direction.trim().to_ascii_lowercase();
+    let count = steps.clamp(1, 50);
+    #[cfg(windows)]
+    let (rc, _, err) = {
+        let (flag, delta): (&str, i64) = match dir.as_str() {
+            "up" => ("0x0800", 120 * count),
+            "down" => ("0x0800", -120 * count),
+            "right" => ("0x1000", 120 * count),
+            "left" => ("0x1000", -120 * count),
+            _ => return Err(anyhow!("invalid_scroll_direction")),
+        };
+        let script = format!(
+            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; \
+             public class CCScroll {{ [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f,uint dx,uint dy,int d,UIntPtr e); }}'; \
+             [CCScroll]::mouse_event({flag},0,0,{delta},[UIntPtr]::Zero)"
+        );
+        run_powershell(&script).await?
+    };
+    #[cfg(not(windows))]
+    let (rc, _, err) = if command_exists("xdotool") {
+        let btn = match dir.as_str() {
+            "up" => "4",
+            "down" => "5",
+            "left" => "6",
+            "right" => "7",
+            _ => return Err(anyhow!("invalid_scroll_direction")),
+        };
+        let reps = count.to_string();
+        run_argv("xdotool", &["click", "--repeat", &reps, btn], None).await?
+    } else {
+        return Err(anyhow!("mouse_backend_unavailable"));
+    };
+    if rc != 0 {
+        return Err(anyhow!("{}", String::from_utf8_lossy(&err)));
+    }
+    Ok(json!({"direction": dir, "steps": count}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,8 +725,13 @@ mod tests {
     fn session_tools_stay_interactive() {
         for tool in [
             "desktop.windows",
+            "desktop.focus",
+            "desktop.pause",
             "screen.capture",
+            "mouse.move",
             "mouse.click",
+            "mouse.drag",
+            "mouse.scroll",
             "keyboard.type",
             "keyboard.keypress",
             "clipboard.read",

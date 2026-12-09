@@ -752,4 +752,95 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+
+  it('surfaces pending approvals pill in the dashboard header and opens the approval dialog', async () => {
+    const routes: Record<string, Reply> = {
+      ...loggedInApi,
+      'GET /api/enrollment/pending': {
+        body: {enrollments: [{id: 'enr-1', metadata: {display_name: 'New Laptop', platform: 'Windows'}}]},
+      },
+    };
+    stubApi(routes);
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    const pill = fixture.nativeElement.querySelector('.pending-link') as HTMLButtonElement;
+    expect(pill).not.toBeNull();
+    expect(pill.textContent).toContain('1 pending approval');
+    pill.click();
+    fixture.detectChanges();
+    expect(component.overlay()).toBe('pending');
+    fixture.destroy();
+  });
+
+  it('shows Update pill in workspace header and platform-aware Windows Full Control guidance', async () => {
+    const routes: Record<string, Reply> = {
+      ...loggedInApi,
+      'GET /api/devices': {
+        body: {
+          devices: [{
+            id: 'win-dev-1',
+            display_name: 'Office PC',
+            platform: 'Windows',
+            status: 'online',
+            connected: true,
+            managed_by_me: true,
+            agent_version: '0.9.0-rc9',
+            recommended_agent_version: '0.9.0-rc10',
+            agent_update_available: true,
+            permission_profile: 'STANDARD',
+            access_max_permission_profile: 'STANDARD',
+            capabilities: {local_max_permission_profile: 'STANDARD', privileged_helper: false},
+          }],
+        },
+      },
+      'GET /api/managed-devices': {
+        body: {
+          devices: [{
+            id: 'win-dev-1',
+            display_name: 'Office PC',
+            platform: 'Windows',
+            managed_by_me: true,
+            permission_profile: 'STANDARD',
+            access_max_permission_profile: 'STANDARD',
+            capabilities: {local_max_permission_profile: 'STANDARD', privileged_helper: false},
+            grants: [{subject: 'test-account', max_permission_profile: 'STANDARD'}],
+          }],
+        },
+      },
+      'GET /api/devices/win-dev-1': {
+        body: {
+          device: {
+            id: 'win-dev-1',
+            display_name: 'Office PC',
+            platform: 'Windows',
+            managed_by_me: true,
+            permission_profile: 'STANDARD',
+            access_max_permission_profile: 'STANDARD',
+            capabilities: {local_max_permission_profile: 'STANDARD', privileged_helper: false},
+            grants: [{subject: 'test-account', max_permission_profile: 'STANDARD'}],
+          },
+        },
+      },
+      'POST /api/devices/win-dev-1/inspect': {body: {system_info: {}, system_metrics: {}}},
+    };
+    stubApi(routes);
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    const updPill = fixture.nativeElement.querySelector('.update-pill') as HTMLButtonElement;
+    expect(updPill).not.toBeNull();
+    expect(updPill.textContent).toContain('0.9.0-rc10');
+    updPill.click();
+    fixture.detectChanges();
+    expect(component.view()).toBe('hardware');
+
+    await component.show('access');
+    fixture.detectChanges();
+    const guidance = fixture.nativeElement.querySelector('.permission-editor-box details')?.textContent || '';
+    expect(guidance).toContain('CommandCorePrivilegedHelper');
+    expect(guidance).toContain('Windows setup guidance');
+    fixture.destroy();
+  });
+
 });
