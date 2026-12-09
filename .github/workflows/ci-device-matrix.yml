@@ -46,31 +46,54 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-device-matrix-${{ github.ref }}-${{ inputs.target || 'all' }}
+  group: ci-device-matrix-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan-matrix:
+    name: Plan device matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.plan.outputs.include }}
+      profile: ${{ steps.plan.outputs.profile }}
+    steps:
+      - name: Select matrix targets
+        id: plan
+        shell: bash
+        env:
+          TARGET_FILTER: ${{ inputs.target || 'all' }}
+          PROFILE_INPUT: ${{ inputs.permission_profile || 'STANDARD' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+
+          all_targets = [
+              {"target": "linux-x86_64", "runs_on": "ubuntu-24.04", "is_windows": False},
+              {"target": "linux-arm64", "runs_on": "ubuntu-22.04-arm", "is_windows": False},
+              {"target": "windows-x64", "runs_on": "windows-latest", "is_windows": True},
+          ]
+          flt = os.environ.get("TARGET_FILTER", "all").strip() or "all"
+          selected = all_targets if flt == "all" else [t for t in all_targets if t["target"] == flt]
+          if not selected:
+              raise SystemExit(f"Unknown target filter: {flt}")
+          profile = os.environ.get("PROFILE_INPUT", "STANDARD").strip() or "STANDARD"
+          if profile not in ("STANDARD", "READ_ONLY"):
+              raise SystemExit(f"Unsupported profile: {profile}")
+          print("include=" + json.dumps(selected, separators=(",", ":")))
+          print("profile=" + profile)
+          PY
+
   device-matrix:
     name: Device Matrix (${{ matrix.target }})
-    if: >-
-      github.event_name != 'workflow_dispatch' ||
-      inputs.target == 'all' ||
-      inputs.target == matrix.target
+    needs: plan-matrix
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: linux-x86_64
-            runs_on: ubuntu-24.04
-            is_windows: false
-          - target: linux-arm64
-            runs_on: ubuntu-22.04-arm
-            is_windows: false
-          - target: windows-x64
-            runs_on: windows-latest
-            is_windows: true
+        include: ${{ fromJson(needs.plan-matrix.outputs.include) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -101,7 +124,7 @@ jobs:
 
       - name: Run isolated end-to-end device lifecycle matrix
         env:
-          MATRIX_PROFILE: ${{ inputs.permission_profile || 'STANDARD' }}
+          MATRIX_PROFILE: ${{ needs.plan-matrix.outputs.profile }}
         run: >-
           python tests/device_matrix_runner.py
           --mode matrix

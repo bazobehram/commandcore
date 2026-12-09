@@ -30,16 +30,21 @@ def test_ci_device_matrix_covers_linux_arm64_and_windows() -> None:
     assert wf["permissions"] == {"contents": "read"}
     job = wf["jobs"]["device-matrix"]
     assert job["timeout-minutes"] <= 40
-    entries = job["strategy"]["matrix"]["include"]
-    targets = {entry["target"]: entry["runs_on"] for entry in entries}
-    assert targets == {
-        "linux-x86_64": "ubuntu-24.04",
-        "linux-arm64": "ubuntu-22.04-arm",
-        "windows-x64": "windows-latest",
-    }
+    # Job-level `if:` must never reference `matrix.` (invalid in GitHub Actions)
+    for job_def in wf["jobs"].values():
+        assert "matrix." not in str(job_def.get("if", ""))
     raw = MATRIX_WF.read_text(encoding="utf-8")
-    assert "tests/device_matrix_runner.py" in raw
-    assert "if: always()" in raw
+    for expected in (
+        "linux-x86_64",
+        "ubuntu-24.04",
+        "linux-arm64",
+        "ubuntu-22.04-arm",
+        "windows-x64",
+        "windows-latest",
+        "tests/device_matrix_runner.py",
+        "if: always()",
+    ):
+        assert expected in raw
 
 
 def test_launch_test_device_enforces_guardrails_and_always_cleanup() -> None:
