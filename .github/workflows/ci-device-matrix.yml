@@ -1,0 +1,123 @@
+name: CI Device Matrix
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ci-device-matrix.yml"
+      - "tests/device_matrix_runner.py"
+      - "tests/test_phase6_device_matrix_workflows.py"
+      - "agent/rust/**"
+      - "install/**"
+      - "apps/server/commandcore_server/agent_gateway.py"
+      - "apps/server/commandcore_server/enrollment.py"
+      - "apps/server/commandcore_server/fleet.py"
+      - "apps/server/commandcore_server/permissions.py"
+      - "apps/server/commandcore_server/distribution.py"
+      - "apps/server/commandcore_server/update_policy.py"
+      - "VERSION"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ci-device-matrix.yml"
+      - "tests/device_matrix_runner.py"
+      - "agent/rust/**"
+      - "install/**"
+      - "VERSION"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Device target to run (all, linux-x86_64, linux-arm64, windows-x64)"
+        type: choice
+        default: "all"
+        options:
+          - "all"
+          - "linux-x86_64"
+          - "linux-arm64"
+          - "windows-x64"
+      permission_profile:
+        description: "Permission profile ceiling to verify (STANDARD or READ_ONLY)"
+        type: choice
+        default: "STANDARD"
+        options:
+          - "STANDARD"
+          - "READ_ONLY"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-device-matrix-${{ github.ref }}-${{ inputs.target || 'all' }}
+  cancel-in-progress: true
+
+jobs:
+  device-matrix:
+    name: Device Matrix (${{ matrix.target }})
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.target == 'all' ||
+      inputs.target == matrix.target
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runs_on: ubuntu-24.04
+            is_windows: false
+          - target: linux-arm64
+            runs_on: ubuntu-22.04-arm
+            is_windows: false
+          - target: windows-x64
+            runs_on: windows-latest
+            is_windows: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Python test dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -e . -e ./agent
+
+      - name: Prepare isolated pinned Windows Rust toolchain
+        if: matrix.is_windows
+        shell: pwsh
+        run: |
+          $env:RUSTUP_HOME = Join-Path $env:RUNNER_TEMP ('cc-rustup-' + [Guid]::NewGuid().ToString('N'))
+          "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
+          $match = [regex]::Match((Get-Content rust-toolchain.toml -Raw), '(?m)^channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$')
+          if (-not $match.Success) { throw 'Expected an exact Rust toolchain version in rust-toolchain.toml' }
+          $toolchain = $match.Groups[1].Value + '-x86_64-pc-windows-msvc'
+          rustup toolchain install $toolchain --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+
+      - name: Build native Rust Agent binary
+        run: cargo build --locked --manifest-path agent/rust/Cargo.toml
+
+      - name: Run isolated end-to-end device lifecycle matrix
+        env:
+          MATRIX_PROFILE: ${{ inputs.permission_profile || 'STANDARD' }}
+        run: >-
+          python tests/device_matrix_runner.py
+          --mode matrix
+          --report-json "${{ runner.temp }}/device-matrix-${{ matrix.target }}.json"
+
+      - name: Upload device matrix verification report
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: device-matrix-report-${{ matrix.target }}
+          path: ${{ runner.temp }}/device-matrix-${{ matrix.target }}.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Clean temporary runner artifacts
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/device-matrix-${{ matrix.target }}.json" || true
