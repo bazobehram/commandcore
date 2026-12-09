@@ -12,6 +12,7 @@ param(
     [switch]$NoTask,
     [switch]$Upgrade,
     [switch]$PrepareFullControl,
+    [switch]$NoFullControlPreparation,
     [string]$HelperBinary = '',
     [string]$OwnerSid = ''
 )
@@ -45,18 +46,31 @@ if ($PrepareFullControl) {
         throw 'A valid local/domain/cloud user SID (-OwnerSid) is required for FULL_CONTROL helper setup.'
     }
     $installDir = Join-Path $env:ProgramFiles 'CommandCore'
-    $helperExe = Join-Path $installDir 'commandcore-windows-helper-service.exe'
+    $legacyHelperExe = Join-Path $installDir 'commandcore-windows-helper-service.exe'
+    $unifiedAgentExe = Join-Path $installDir 'commandcore-agent.exe'
     $dataDir = Join-Path $env:ProgramData 'CommandCore'
     $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
     $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
     $svcName = 'CommandCorePrivilegedHelper'
+    $useUnifiedSubcommand = $false
+    $helperExe = $legacyHelperExe
 
     if ($HelperBinary) {
         $resolvedHelper = (Resolve-Path -LiteralPath $HelperBinary -ErrorAction Stop).Path
         New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+        if ([IO.Path]::GetFileName($resolvedHelper) -ieq 'commandcore-windows-helper-service.exe') {
+            $helperExe = $legacyHelperExe
+            $useUnifiedSubcommand = $false
+        } else {
+            $helperExe = $unifiedAgentExe
+            $useUnifiedSubcommand = $true
+        }
         Copy-Item -LiteralPath $resolvedHelper -Destination $helperExe -Force
-    } elseif (-not (Test-Path -LiteralPath $helperExe -PathType Leaf)) {
-        throw 'A verified commandcore-windows-helper-service.exe (-HelperBinary) is required for -PrepareFullControl.'
+    } elseif (Test-Path -LiteralPath $unifiedAgentExe -PathType Leaf) {
+        $helperExe = $unifiedAgentExe
+        $useUnifiedSubcommand = $true
+    } elseif (-not (Test-Path -LiteralPath $legacyHelperExe -PathType Leaf)) {
+        throw 'A verified CommandCore binary (-HelperBinary) is required for -PrepareFullControl.'
     }
     & $icacls $installDir '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Failed to secure CommandCore helper directory ACL.' }
@@ -84,11 +98,21 @@ if ($PrepareFullControl) {
     & $icacls $keyPath '/setowner' '*S-1-5-32-544' | Out-Null
 
     $policyPath = Join-Path $dataDir 'agent-policy.json'
-    $policyJson = @{
+    $policyMap = [ordered]@{
         configured_max_permission_profile = 'FULL_CONTROL'
         remote_jobs_enabled = $true
         owner_sid = $OwnerSid
-    } | ConvertTo-Json -Depth 4
+    }
+    if ($ReleasePublicKey -and -not $ReleasePublicKey.StartsWith('__COMMANDCORE_')) {
+        try {
+            $srvUri = [Uri]$Server
+            if ($srvUri.IsAbsoluteUri -and $srvUri.Scheme -eq 'https' -and -not $srvUri.UserInfo) {
+                $policyMap['update_public_key_b64'] = $ReleasePublicKey.Trim()
+                $policyMap['update_manifest_origins'] = @($srvUri.GetLeftPart([UriPartial]::Authority).ToLowerInvariant())
+            }
+        } catch { }
+    }
+    $policyJson = $policyMap | ConvertTo-Json -Depth 4
     [IO.File]::WriteAllText($policyPath, $policyJson, [Text.UTF8Encoding]::new($false))
     & $icacls $policyPath '/inheritance:r' '/grant:r' '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:R' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Failed to secure agent-policy.json ACL.' }
@@ -102,7 +126,7 @@ if ($PrepareFullControl) {
         & $sc delete $svcName | Out-Null
         Start-Sleep -Seconds 2
     }
-    $binPath = '"' + $helperExe + '"'
+    $binPath = if ($useUnifiedSubcommand) { '"' + $helperExe + '" windows-privileged-helper' } else { '"' + $helperExe + '"' }
     New-Service -Name $svcName -BinaryPathName $binPath -DisplayName 'CommandCore Privileged Helper' -Description 'Authenticated LocalSystem privileged helper for CommandCore FULL_CONTROL' -StartupType Automatic -ErrorAction Stop | Out-Null
     & $sc failure $svcName 'reset=' '86400' 'actions=' 'restart/5000/restart/15000/restart/60000' | Out-Null
     Start-Service -Name $svcName -ErrorAction Stop
@@ -341,6 +365,7 @@ $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'active.json') -Raw 
 $resolved = [IO.Path]::GetFullPath($config.binary)
 $allowed = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'releases')) + [IO.Path]::DirectorySeparatorChar
 if (!$resolved.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid installed executable path.' }
+$env:COMMANDCORE_AGENT_STATE = $config.state
 & $resolved run --state $config.state
 exit $LASTEXITCODE
 '@ | Set-Content -LiteralPath $launcher
@@ -367,8 +392,52 @@ exit $LASTEXITCODE
             if (!$healthy) { throw 'No fresh authenticated connection health.' }
         }
     }
+    # Persist update trust alongside agent state (never overrides ProgramData\CommandCore\agent-policy.json)
+    try {
+        New-Item -ItemType Directory -Path $stateRoot -Force | Out-Null
+        $trustPath = Join-Path $stateRoot 'update-trust.json'
+        $trustDoc = [ordered]@{
+            update_public_key_b64 = $ReleasePublicKey.Trim()
+            update_manifest_origins = @($expectedOrigin.ToLowerInvariant())
+        } | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText($trustPath, $trustDoc, [Text.UTF8Encoding]::new($false))
+    } catch { }
     $complete = $true
-    Write-Output ('Installed signed user Agent ' + $metadata.version + '. FULL_CONTROL remains disabled.')
+    $fullControlReady = $false
+    if (!$NoTask -and !$NoEnroll -and !$NoFullControlPreparation -and [Environment]::UserInteractive -and $PSCommandPath) {
+        $helperSvc = Get-Service -Name 'CommandCorePrivilegedHelper' -ErrorAction SilentlyContinue
+        $needsHelper = (!$helperSvc) -or ($helperSvc.Status -ne 'Running') -or $Upgrade
+        if ($needsHelper) {
+            try {
+                Write-Output 'Requesting one-time Administrator approval (UAC) to enable local FULL_CONTROL capability...'
+                $elevArgs = @(
+                    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $PSCommandPath + '"'),
+                    '-PrepareFullControl',
+                    '-HelperBinary', ('"' + $binary + '"'),
+                    '-OwnerSid', $identity.User.Value,
+                    '-Server', $Server,
+                    '-ReleasePublicKey', $ReleasePublicKey
+                )
+                $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $elevArgs -Verb RunAs -Wait -PassThru
+                if ($proc.ExitCode -eq 0) {
+                    $fullControlReady = $true
+                    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                    Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                } else {
+                    Write-Warning ('FULL_CONTROL helper preparation exited with code ' + $proc.ExitCode + '. Agent remains connected in STANDARD mode.')
+                }
+            } catch {
+                Write-Warning ('Administrator approval was declined or unavailable (' + $_.Exception.Message + '). Agent remains connected in STANDARD mode.')
+            }
+        } else {
+            $fullControlReady = $true
+        }
+    }
+    if ($fullControlReady) {
+        Write-Output ('Installed signed user Agent ' + $metadata.version + '. FULL_CONTROL local capability is ready.')
+    } else {
+        Write-Output ('Installed signed user Agent ' + $metadata.version + '. FULL_CONTROL remains disabled.')
+    }
 } finally {
     if (!$complete) {
         if ($previous -and ($activated -or $oldTaskStopped -or $taskReplaceAttempted)) {

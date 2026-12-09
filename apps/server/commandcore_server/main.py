@@ -509,7 +509,7 @@ async def browser_security(request: Request, call_next):
     return response
 
 
-from .distribution import install_distribution_routes
+from .distribution import install_distribution_routes, resolve_published_update_feed
 from .legal_pages import install_legal_pages
 
 install_distribution_routes(
@@ -726,15 +726,43 @@ def _panel_can_authorize_full(principal: Principal) -> bool:
     )
 
 
+def _resolved_update_feed_for_device(device: dict[str, Any]) -> tuple[str, str]:
+    platform = (
+        str(
+            device.get("platform")
+            or (device.get("capabilities") or {}).get("platform")
+            or "linux"
+        )
+        .strip()
+        .lower()
+    )
+    dist_dir = os.getenv("COMMANDCORE_DISTRIBUTION_DIR", "").strip()
+    published = resolve_published_update_feed(
+        dist_dir, settings.public_base_url, platform=platform
+    )
+    if settings.agent_update_manifest_url:
+        if (
+            platform == "windows"
+            and published
+            and published[0] == settings.recommended_agent_version
+        ):
+            return published
+        return settings.recommended_agent_version, settings.agent_update_manifest_url
+    if published:
+        return published
+    return settings.recommended_agent_version, ""
+
+
 def _decorate_agent_update(
     device: dict[str, Any], *, connected: bool, principal: Principal
 ) -> None:
     device["connected"] = connected
-    device["recommended_agent_version"] = settings.recommended_agent_version
+    target_version, manifest_url = _resolved_update_feed_for_device(device)
+    device["recommended_agent_version"] = target_version
     info = manual_update_info(
         device,
-        target_version=settings.recommended_agent_version,
-        manifest_url=settings.agent_update_manifest_url,
+        target_version=target_version,
+        manifest_url=manifest_url,
         connected=connected,
         operator_full=_panel_can_authorize_full(principal),
     )
@@ -792,10 +820,11 @@ async def start_manual_agent_update(
     if not _panel_can_authorize_full(principal):
         raise HTTPException(403, "full_control_scope_required")
     device = _accessible_device(principal, device_id, allow_revoked=False)
+    target_version, manifest_url = _resolved_update_feed_for_device(device)
     info = manual_update_info(
         device,
-        target_version=settings.recommended_agent_version,
-        manifest_url=settings.agent_update_manifest_url,
+        target_version=target_version,
+        manifest_url=manifest_url,
         connected=device_id in set(await agents.online_device_ids()),
         operator_full=_panel_can_authorize_full(principal),
     )
@@ -816,8 +845,8 @@ async def start_manual_agent_update(
         rollout = db.create_fleet_rollout(
             owner_id=principal.subject,
             created_by=principal.subject,
-            target_version=settings.recommended_agent_version,
-            manifest_url=settings.agent_update_manifest_url,
+            target_version=target_version,
+            manifest_url=manifest_url,
             device_ids=[device_id],
             canary_count=1,
             ring_size=1,
@@ -831,7 +860,7 @@ async def start_manual_agent_update(
         device_id=device_id,
         arguments={
             "rollout_id": rollout["id"],
-            "target_version": settings.recommended_agent_version,
+            "target_version": target_version,
         },
         risk="high",
     )

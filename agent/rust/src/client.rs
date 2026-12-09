@@ -64,6 +64,7 @@ pub async fn connect_authenticated(
         .and_then(Value::as_str)
         .context("challenge nonce missing")?;
     let signature = sign_b64(&key, &auth_message(&state.device_id, nonce));
+    crate::updater::commit_if_activating(VERSION);
     let hello = json!({
         "type":"hello","device_id":state.device_id,"protocol_version":PROTOCOL_VERSION,
         "agent_version":VERSION,"capabilities":capabilities().await,"signature":signature,

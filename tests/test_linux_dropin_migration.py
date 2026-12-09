@@ -228,6 +228,14 @@ class LinuxDropinMigrationEndToEndTests(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+        trust_file = state / "update-trust.json"
+        self.assertTrue(trust_file.is_file())
+        self.assertEqual(trust_file.stat().st_mode & 0o777, 0o600)
+        trust_doc = json.loads(trust_file.read_text())
+        self.assertEqual(trust_doc["update_public_key_b64"], self.public_b64)
+        self.assertIn(
+            "https://commandcore.example.com", trust_doc["update_manifest_origins"]
+        )
         self.assertIn(
             "Migrated legacy systemd drop-in 30-signed-python-release.conf", res.stdout
         )

@@ -107,6 +107,9 @@ enum Commands {
         acknowledge_root_access: bool,
     },
     DisableFullControl,
+    #[cfg(windows)]
+    #[command(hide = true)]
+    WindowsPrivilegedHelper,
 }
 
 #[tokio::main]
@@ -163,6 +166,20 @@ async fn real_main() -> Result<()> {
             }
             configure_local_helper(arguments)
         }
+        #[cfg(windows)]
+        Commands::WindowsPrivilegedHelper => {
+            #[cfg(feature = "windows-helper-service-candidate")]
+            {
+                commandcore_agent_rust::windows_helper_service::run()
+                    .map_err(|e| anyhow!("Windows privileged helper service failed: {e}"))
+            }
+            #[cfg(not(feature = "windows-helper-service-candidate"))]
+            {
+                Err(anyhow!(
+                    "Windows privileged helper service feature disabled"
+                ))
+            }
+        }
         Commands::DisableFullControl => {
             configure_local_helper(vec!["disable-full-control".to_string()])
         }
@@ -194,8 +211,11 @@ async fn real_main() -> Result<()> {
             state: state_path,
             once,
         } => {
-            let code =
-                client::run_agent(state_path.unwrap_or_else(state::default_state_path), once).await;
+            let resolved_state = state_path.unwrap_or_else(state::default_state_path);
+            if std::env::var_os("COMMANDCORE_AGENT_STATE").is_none() {
+                std::env::set_var("COMMANDCORE_AGENT_STATE", &resolved_state);
+            }
+            let code = client::run_agent(resolved_state, once).await;
             if code == 0 {
                 Ok(())
             } else {

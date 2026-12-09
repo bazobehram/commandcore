@@ -186,14 +186,16 @@ impl Executor {
             {
                 return json!({"status":"error","error":"privileged_helper_unavailable_or_not_authorized"});
             }
-            return self
-                .inner
-                .helper
-                .execute_with_owner_job(execution_id, tool, args, &output, owner_job)
-                .await
-                .unwrap_or_else(
-                    |e| json!({"status":"error","error":format!("helper_error: {e}")}),
-                );
+            if !crate::updater::is_update_mutation_tool(tool) {
+                return self
+                    .inner
+                    .helper
+                    .execute_with_owner_job(execution_id, tool, args, &output, owner_job)
+                    .await
+                    .unwrap_or_else(
+                        |e| json!({"status":"error","error":format!("helper_error: {e}")}),
+                    );
+            }
         }
         let result = self.execute_local(execution_id, tool, &args, output).await;
         match result {
@@ -269,6 +271,9 @@ impl Executor {
             "git.log" => self.git_log(args).await,
             "git.run" => self.git_run(execution_id, args, output).await,
             "agent.update.status" => self.agent_update_status().await,
+            "agent.update.stage" => crate::updater::stage(args, VERSION).await,
+            "agent.update.activate" => crate::updater::activate(args, VERSION).await,
+            "agent.update.rollback" => crate::updater::rollback().await,
             "desktop.windows" => crate::desktop::windows_list().await,
             "screen.capture" => crate::desktop::screenshot().await,
             "mouse.click" => {
@@ -1310,16 +1315,12 @@ impl Executor {
     }
 
     async fn agent_update_status(&self) -> Result<Value> {
-        let path = env::var("COMMANDCORE_AGENT_ROLLOUT_STATE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("/opt/commandcore-agent/rollout.json"));
-        let rollout: Value = fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or(Value::Null);
+        let rollout = crate::updater::read_rollout_state();
         let policy = load_local_policy();
+        let trust_ok =
+            !policy.update_public_key_b64.is_empty() && !policy.update_manifest_origins.is_empty();
         Ok(
-            json!({"current_version":VERSION,"implementation":"rust","rollout":rollout,"trusted_release_key_configured":!policy.update_public_key_b64.is_empty()}),
+            json!({"current_version":VERSION,"implementation":"rust","rollout":rollout,"trusted_release_key_configured":trust_ok}),
         )
     }
 }

@@ -8,7 +8,7 @@ import { deviceDisplayRole, deviceDisplayType, deviceDisplayOS, deviceDisplayOSS
 type View = 'workspace'|'hardware'|'browser'|'activity'|'access'|'files';
 type Device = {
  id:string; display_name:string; hostname?:string; platform?:string; architecture?:string;
- status?:string; connected?:boolean; revoked_at?:string|null; is_owner?:boolean; approved_at?:string; agent_protocol_version?:string; key_generation?:number|string; recommended_agent_version?:string; agent_update_available?:boolean;
+ status?:string; connected?:boolean; revoked_at?:string|null; is_owner?:boolean; approved_at?:string; agent_protocol_version?:string; key_generation?:number|string; recommended_agent_version?:string; agent_update_available?:boolean; agent_update?:{state?:string;installed_version?:string|null;recommended_version?:string|null;available?:boolean;can_start?:boolean;blockers?:string[]};
  permission_profile?:string; access_max_permission_profile?:string; agent_version?:string; active_jobs?:any[];
  last_seen?:number|string; managed_by_me?:boolean; capabilities?:Record<string,any>; grants?:any[];
 };
@@ -34,7 +34,8 @@ export class App implements OnInit, OnDestroy {
  browserSequence=-1; browserEpoch=0; browserPaused=signal(false); browserPrivateLink=signal(''); 
  overlay=signal<'none'|'add'|'palette'|'confirm'|'pending'|'settings'|'permission-confirm'|'permission-reauthorize'|'grant-confirm'|'restore-confirm'|'audit'>('none');
  commandQuery=signal(''); typedCode=''; grantMyself=true; confirmName=''; confirmation: (()=>Promise<void>)|null=null;
- search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false);
+ search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false);
+ updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
  permissionChoice='STANDARD'; userIntent=''; installPrompt:any=null;
  managerError=signal(false); permissionBusy=signal(false); permissionError=signal(''); pendingPermission:{deviceId:string;level:string;expected_profile:string|null;expected_grant:string|null}|null=null; renameValue=''; grantSubject=''; grantLevel='STANDARD'; initialPermission='FULL_CONTROL';
  selectedGrantSubject=''; grantToRemove=''; awaitingGrantRemoval=false;
@@ -309,7 +310,7 @@ export class App implements OnInit, OnDestroy {
   }catch(e){if(!this.sessionEpoch.isCurrent(sessionVersion))return;if(isUnauthorized(e))this.endSession('Your session expired. Sign in again to continue.');else if(!quiet)this.message('Devices: '+this.err(e));}
  }
  async move(step:number){const n=this.devices().length;if(!n)return;await this.select((this.selected()+step+n)%n);}
- async select(i:number){this.selected.set(i);this.detail.set(null);this.inspect.set(null);this.resetActivity();this.browserFrame.set('');this.permissionError.set('');this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';this.mobileFocusWorkspace();if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
+ async select(i:number){this.selected.set(i);this.detail.set(null);this.inspect.set(null);this.resetActivity();this.browserFrame.set('');this.permissionError.set('');this.updateStatus.set('');this.updateError.set('');this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';this.mobileFocusWorkspace();if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
  async show(view:View){this.view.set(view);this.accountMenu.set(false);this.overlay.set('none');this.mobileFocusWorkspace();if(view==='hardware'||(view==='workspace'&&!this.inspect()))await this.loadInspect();if(view==='access')this.onAccess();if(view==='activity'||view==='workspace'||view==='files')await this.loadActivity();if(view==='browser')await this.loadBrowserSessions();}
  async loadInspect(){const sessionVersion=this.sessionEpoch.snapshot();const device=this.selectedDevice();if(!device)return;if(!this.deviceOnline(device)){this.inspect.set(null);return;}
   const generation=++this.staleInspect;
@@ -349,7 +350,7 @@ export class App implements OnInit, OnDestroy {
   this.message('Private control is ready. Open it to sign in or approve, then resume AI control there.');
  }catch(e){if(this.sessionEpoch.isCurrent(sessionVersion)&&this.browserClient()===id&&this.browserEpoch===epoch){this.browserState.set('unavailable');this.browserBusy.set(false);void this.loadBrowserSessions();}if(this.sessionEpoch.isCurrent(sessionVersion))this.message(this.err(e));}}
  async checkInstall(){this.installChecked.set(false);this.helperAvailable.set(false);this.standardAvailable.set(false);const available=async(path:string)=>{try{return (await fetch(path,{method:'HEAD',credentials:'same-origin',cache:'no-store'})).ok;}catch{return false;}};const [full,standard]=await Promise.all([available('/install/linux-ready'),available('/install/linux-standard-ready')]);this.helperAvailable.set(full);this.standardAvailable.set(standard);this.installChecked.set(true);}
- openAdd(platform?:'linux'|'windows'){const visitor=typeof navigator!=='undefined'&&/Windows/i.test(navigator.userAgent)?'windows':'linux';this.installPlatform.set(platform||visitor);this.migratePrivate.set(false);this.overlay.set('add');if(this.installPlatform()==='linux')void this.checkInstall();else void this.checkWindowsInstall();}
+ openAdd(platform?:'linux'|'windows'){const visitor=typeof navigator!=='undefined'&&/Windows/i.test(navigator.userAgent)?'windows':'linux';this.installPlatform.set(platform||visitor);this.migratePrivate.set(false);this.windowsStandardOnly.set(false);this.overlay.set('add');if(this.installPlatform()==='linux')void this.checkInstall();else void this.checkWindowsInstall();}
  async checkWindowsInstall(){
   const serial=++this.windowsInstallSerial;
   this.windowsInstallChecked.set(false);this.windowsAvailable.set(false);
@@ -359,7 +360,52 @@ export class App implements OnInit, OnDestroy {
   this.windowsAvailable.set(available);this.windowsInstallChecked.set(true);
  }
  windowsCmd():string{
-  return "$setup = Join-Path $env:TEMP ('commandcore-install-' + [Guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri '"+location.origin+"/install/windows-standard-ready' -OutFile $setup; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup";
+  const suffix=this.windowsStandardOnly()?' -NoFullControlPreparation':'';
+  return "$setup = Join-Path $env:TEMP ('commandcore-install-' + [Guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri '"+location.origin+"/install/windows-standard-ready' -OutFile $setup; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup"+suffix;
+ }
+ updateBlockerLabel(code:string):string{
+  return ({
+   no_newer_recommended_release:'Already at or ahead of the recommended release',
+   device_offline:'Device must be online',
+   signed_release_feed_not_configured:'Signed release feed is not published yet',
+   operator_full_scope_required:'Account Full Control authorization required',
+   server_full_control_required:'Device server permission must be Full Control',
+   account_full_grant_required:'Your account grant must allow Full Control',
+   local_full_control_required:'Device local ceiling must allow Full Control',
+   agent_update_not_supported:'Agent does not advertise remote update support',
+   signed_update_trust_not_configured:'Device local update trust is not configured (re-run installer with --upgrade once)'
+  } as Record<string,string>)[code]||code;
+ }
+ async startAgentUpdate(){
+  const d=this.selectedDevice();
+  if(!d||this.updateBusy()||!d.agent_update?.can_start)return;
+  this.updateBusy.set(true);this.updateError.set('');this.updateStatus.set('Creating signed update rollout…');
+  try{
+   const created=await request<{rollout:{id:string}}>('/api/devices/'+encodeURIComponent(d.id)+'/agent-update','POST');
+   const rolloutId=created.rollout?.id;
+   if(!rolloutId)throw Error('Missing rollout id');
+   this.updateStatus.set('Staging signed Agent release…');
+   let step=await request<{action:string;rollout?:any}>('/api/devices/'+encodeURIComponent(d.id)+'/agent-update/'+encodeURIComponent(rolloutId)+'/advance','POST');
+   if(step.action==='staged'){
+    this.updateStatus.set('Activating signed release & restarting Agent…');
+    step=await request<{action:string;rollout?:any}>('/api/devices/'+encodeURIComponent(d.id)+'/agent-update/'+encodeURIComponent(rolloutId)+'/advance','POST');
+   }
+   if(step.action==='activating'||step.action==='completed'){
+    this.updateStatus.set('Update activated; waiting for Agent reconnect to confirm version.');
+    this.message('Agent update activated for '+d.display_name+'.');
+   }else if(step.action==='waiting'){
+    this.updateStatus.set('Update rollout queued; waiting for device.');
+   }else{
+    this.updateError.set('Update paused ('+(step.action||'unknown')+').');
+   }
+   await this.refresh(true);
+  }catch(e){
+   this.updateError.set(this.err(e));
+   this.updateStatus.set('');
+   this.message('Agent update failed: '+this.err(e));
+  }finally{
+   this.updateBusy.set(false);
+  }
  }
  openPending(){this.initialPermission=this.oauthFullReady()?'FULL_CONTROL':'STANDARD';this.overlay.set('pending');void this.refresh(true);}
  cmd(kind:'full'|'standard'|'migrate'='full'):string{

@@ -80,7 +80,10 @@ fn load_policy_at_with_requirement(path: &Path, required: bool) -> LocalPolicy {
     let loaded = read_policy(path, required);
     let v = match loaded {
         Ok(Some(v)) => v,
-        Ok(None) if !required => return constrain_environment(out),
+        Ok(None) if !required => {
+            apply_update_trust_fallback(&mut out);
+            return constrain_environment(out);
+        }
         Ok(None) | Err(_) => {
             out.configured_max = PermissionProfile::ReadOnly;
             out.policy_error = Some("invalid_or_unreadable_or_untrusted".into());
@@ -123,7 +126,116 @@ fn load_policy_at_with_requirement(path: &Path, required: bool) -> LocalPolicy {
             }
         }
     }
+    apply_update_trust_fallback(&mut out);
     constrain_environment(out)
+}
+
+pub fn update_trust_path() -> PathBuf {
+    if let Ok(v) = env::var("COMMANDCORE_AGENT_UPDATE_TRUST_PATH") {
+        if !v.trim().is_empty() {
+            return PathBuf::from(v.trim());
+        }
+    }
+    let candidate = crate::state::default_state_path()
+        .parent()
+        .map(|p| p.join("update-trust.json"))
+        .unwrap_or_else(|| PathBuf::from("update-trust.json"));
+    #[cfg(windows)]
+    {
+        if !candidate.exists() {
+            if let Ok(local) = env::var("LOCALAPPDATA") {
+                let installer_path = PathBuf::from(local)
+                    .join("CommandCore")
+                    .join("State")
+                    .join("update-trust.json");
+                if installer_path.exists() {
+                    return installer_path;
+                }
+            }
+        }
+    }
+    candidate
+}
+
+fn valid_ed25519_b64(raw: &str) -> bool {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    STANDARD
+        .decode(raw.trim())
+        .map(|b| b.len() == 32)
+        .unwrap_or(false)
+}
+
+fn valid_https_origin(raw: &str) -> Option<String> {
+    let clean = raw.trim().trim_end_matches('/').to_ascii_lowercase();
+    let parsed = url::Url::parse(&clean).ok()?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    Some(clean)
+}
+
+fn apply_update_trust_fallback(out: &mut LocalPolicy) {
+    if !out.update_public_key_b64.is_empty() && !out.update_manifest_origins.is_empty() {
+        return;
+    }
+    let path = update_trust_path();
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        let mut safe = meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= 16_384;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            safe = safe
+                && [0, nix::unistd::geteuid().as_raw()].contains(&meta.uid())
+                && meta.mode() & 0o022 == 0;
+        }
+        if safe {
+            if let Ok(bytes) = fs::read(&path) {
+                if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                    if out.update_public_key_b64.is_empty() {
+                        if let Some(k) = v.get("update_public_key_b64").and_then(Value::as_str) {
+                            if valid_ed25519_b64(k) {
+                                out.update_public_key_b64 = k.trim().to_string();
+                            }
+                        }
+                    }
+                    if out.update_manifest_origins.is_empty() {
+                        if let Some(arr) =
+                            v.get("update_manifest_origins").and_then(Value::as_array)
+                        {
+                            for item in arr {
+                                if let Some(s) = item.as_str().and_then(valid_https_origin) {
+                                    out.update_manifest_origins.insert(s);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.update_public_key_b64.is_empty() {
+        if let Ok(k) = env::var("COMMANDCORE_RELEASE_PUBLIC_KEY_B64") {
+            if valid_ed25519_b64(&k) {
+                out.update_public_key_b64 = k.trim().to_string();
+            }
+        }
+    }
+    if out.update_manifest_origins.is_empty() {
+        if let Ok(raw) = env::var("COMMANDCORE_UPDATE_MANIFEST_ORIGIN") {
+            for part in raw.split(',') {
+                if let Some(origin) = valid_https_origin(part) {
+                    out.update_manifest_origins.insert(origin);
+                }
+            }
+        }
+    }
 }
 
 fn read_policy(path: &Path, required: bool) -> Result<Option<Value>, Box<dyn std::error::Error>> {
@@ -385,6 +497,59 @@ mod tests {
         assert!(load_policy_at(&link).policy_error.is_some());
         fs::remove_file(path).unwrap();
         assert!(load_policy_at(&link).policy_error.is_some());
+    }
+
+    #[test]
+    fn update_trust_fallback_loads_valid_owner_file_and_rejects_invalid_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust_file = dir.path().join("update-trust.json");
+        let valid_key = "YjnNiMtQFxG7MhHwXLK4SDD2AiyTjgFVvqoS0t/whWE=";
+        fs::write(
+            &trust_file,
+            serde_json::json!({
+                "update_public_key_b64": valid_key,
+                "update_manifest_origins": [
+                    "https://CommandCore.App/",
+                    "http://insecure.example.com",
+                    "https://commandcore.app/with-path"
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&trust_file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        env::set_var("COMMANDCORE_AGENT_UPDATE_TRUST_PATH", &trust_file);
+        let mut out = LocalPolicy::default();
+        apply_update_trust_fallback(&mut out);
+        assert_eq!(out.update_public_key_b64, valid_key);
+        assert_eq!(out.update_manifest_origins.len(), 1);
+        assert!(out
+            .update_manifest_origins
+            .contains("https://commandcore.app"));
+
+        let mut preset = LocalPolicy {
+            update_public_key_b64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+            ..LocalPolicy::default()
+        };
+        preset
+            .update_manifest_origins
+            .insert("https://pinned.example.org".into());
+        apply_update_trust_fallback(&mut preset);
+        assert_eq!(
+            preset.update_public_key_b64,
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        );
+        assert!(preset
+            .update_manifest_origins
+            .contains("https://pinned.example.org"));
+        assert!(!preset
+            .update_manifest_origins
+            .contains("https://commandcore.app"));
+        env::remove_var("COMMANDCORE_AGENT_UPDATE_TRUST_PATH");
     }
 
     #[test]

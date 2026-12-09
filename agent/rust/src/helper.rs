@@ -435,13 +435,7 @@ pub async fn runtime_capabilities(version: &str) -> Value {
         PermissionProfile::FullControl if helper_ok => PermissionProfile::FullControl,
         _ => PermissionProfile::Standard,
     };
-    let rollout_path = env::var("COMMANDCORE_AGENT_ROLLOUT_STATE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/opt/commandcore-agent/rollout.json"));
-    let rollout: Value = fs::read(&rollout_path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Value::Null);
+    let rollout = crate::updater::read_rollout_state();
     let command_exists = |name: &str| -> bool {
         env::var_os("PATH")
             .map(|paths| env::split_paths(&paths).any(|p| p.join(name).is_file()))
