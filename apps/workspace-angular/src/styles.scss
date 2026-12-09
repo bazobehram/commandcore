@@ -505,6 +505,14 @@ html[data-theme="dark"] .primary:hover{background:#85aae0}
   .top-actions .search-trigger{padding:5px 4px;font-size:17px}
   .account-trigger{padding:4px 6px}
 }
+@media(max-width:400px){
+  .topbar{padding:0 10px;gap:4px}
+  .brand{font-size:14px;gap:5px}
+  .brand-octopus{width:24px;height:24px}
+  .sync-state{display:none}
+  .theme-toggle-btn{width:28px;height:28px;font-size:12px}
+  .account-trigger{padding:3px 5px}
+}
 html[data-theme="dark"] .work-aside,
 html[data-theme="dark"] .execution-dock,
 html[data-theme="dark"] .execution-dock-head,
