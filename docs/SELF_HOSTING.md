@@ -1,140 +1,172 @@
-# Self-hosting
+# Self-Hosting CommandCore
 
-CommandCore is designed to be self-hosted. The server can run from source or in
-a container, while enrolled devices connect outbound over authenticated WSS.
+CommandCore's managed cloud (`https://commandcore.app`) and self-hosted open-source deployments share the exact same codebase, MCP contract, security model, and native Rust agents. You can deploy CommandCore completely independently on your own server and domain with zero runtime dependencies on any external CommandCore infrastructure.
 
-## Minimal architecture
+## 1. Architecture Overview
 
-~~~text
-MCP clients
-    |
- HTTPS + OAuth
-    v
-reverse proxy
-    |
-    v
-CommandCore server ---- SQLite
-    ^
-    |
- outbound WSS
-    |
-CommandCore agents
-~~~
+```text
+MCP clients (ChatGPT, Claude Code, Antigravity, Cursor, VS Code, etc.)
+        |
+   HTTPS + OAuth
+        v
+Reverse Proxy (Caddy / Nginx with TLS)
+        |
+        v
+CommandCore Server (127.0.0.1:8787) ---- SQLite (/data/commandcore.sqlite3)
+        ^
+        |
+  Outbound WSS (/agent)
+        |
+CommandCore Rust Agents (Linux x86_64/arm64, Windows x86_64)
+```
 
-The server should normally listen only on an internal interface. A reverse proxy
-terminates public TLS and forwards HTTPS/WSS to CommandCore.
+- **No inbound ports on enrolled devices:** Agents connect outbound over authenticated WSS (`wss://<your-domain>/agent`) using Ed25519 device keys.
+- **Loopback-only application port:** The default `docker-compose.yml` binds CommandCore strictly to `127.0.0.1:8787` with `no-new-privileges:true` and `cap_drop: [ALL]`.
 
-## Development start
+## 2. Resource Requirements
 
-~~~bash
+| Component | Minimum | Recommended | Storage |
+|---|---|---|---|
+| CommandCore control plane (server + SQLite + web UI) | 1 vCPU, 512 MB RAM | 2 vCPU, 1 GB RAM | 2 GB SSD (DB + logs) |
+| Reverse proxy (Caddy or Nginx) | 0.25 vCPU, 128 MB RAM | 0.5 vCPU, 256 MB RAM | 100 MB |
+| Native Rust Agent (per Linux/Windows device) | < 1% idle CPU, ~25 MB RAM | 64 MB RAM headroom | ~50 MB |
+| Optional Standalone Browser worker (isolated) | 2 vCPU, 2 GB RAM | 4 vCPU, 4 GB RAM | 4 GB |
+
+## 3. Quickstart with Docker Compose
+
+### Step 1 — Clone and configure `.env`
+
+```bash
+git clone https://github.com/bazobehram/commandcore.git
+cd commandcore
 cp .env.example .env
-./scripts/generate-secret.sh   # generate COMMANDCORE_API_TOKEN
-./scripts/generate-secret.sh   # generate a different COMMANDCORE_PANEL_SESSION_SECRET
-# Put both secrets and the deployment URLs into .env.
-# Bootstrap and recovery stay disabled by default.
+chmod 600 .env
+```
 
+Generate two distinct high-entropy secrets and place them into `.env`:
+
+```bash
+./scripts/generate-secret.sh   # -> COMMANDCORE_API_TOKEN
+./scripts/generate-secret.sh   # -> COMMANDCORE_PANEL_SESSION_SECRET
+```
+
+Set your canonical public URLs in `.env`:
+
+```dotenv
+COMMANDCORE_PUBLIC_BASE_URL=https://commandcore.example.com
+COMMANDCORE_MCP_BASE_URL=https://commandcore.example.com/mcp
+COMMANDCORE_AGENT_BASE_URL=wss://commandcore.example.com/agent
+COMMANDCORE_PANEL_COOKIE_SECURE=true
+```
+
+> For local-only loopback evaluation (without HTTPS), use `http://127.0.0.1:8787`, `ws://127.0.0.1:8787/agent`, and set `COMMANDCORE_PANEL_COOKIE_SECURE=false` **only** for loopback HTTP testing.
+
+### Step 2 — Start with TLS Reverse Proxy
+
+**Option A — Automatic HTTPS with Caddy (recommended):**
+
+```bash
+cp docs/self-hosting/Caddyfile.example ./Caddyfile
+# Edit ./Caddyfile and replace commandcore.example.com with your domain
+docker compose -f docker-compose.yml -f docs/self-hosting/docker-compose.caddy.yml up -d --build
+```
+
+**Option B — Existing Nginx + Certbot:**
+
+```bash
 docker compose up -d --build
-~~~
+# Adapt docs/self-hosting/nginx.conf.example into /etc/nginx/sites-enabled/commandcore.conf
+# Reload nginx after verifying with `nginx -t`
+```
 
-The example Compose file binds the server to localhost by default. Do not expose
-the internal application port directly to the internet.
+### Step 3 — Verify Health
 
-`/healthz` confirms that the server started; it does not confirm operator login,
-OAuth, device enrollment, or agent release distribution. The default template has
-OAuth and bootstrap disabled, so configure a deliberate login path before
-expecting to use the panel. For local HTTP evaluation, use loopback deployment
-URLs and set `COMMANDCORE_PANEL_COOKIE_SECURE=false` only for that local HTTP
-environment. Keep secure cookies enabled for HTTPS deployments.
+```bash
+curl -fsS http://127.0.0.1:8787/healthz
+# Expected: {"status":"ok","version":"...","agents_online":0}
+```
 
-The server does not automatically manage its host. Install and enroll an agent on
-that host if desired, or enroll agents on other computers. A Linux server can be
-used with a Windows agent, but Windows remains preview. See
-[Installation](INSTALLATION.md) and [installation readiness](INSTALLATION_READINESS.md).
+## 4. Authentication & MCP Integration
 
-## Public URL
+CommandCore separates website authentication, MCP client authorization, and device permission profiles:
 
-Use one canonical deployment origin, for example:
+1. **First-time bootstrap (fail-closed by default):** `COMMANDCORE_PUBLIC_BOOTSTRAP_ENABLED` and `COMMANDCORE_RECOVERY_ENABLED` default to `false`. Enable bootstrap deliberately only during your controlled initial setup window, then set it back to `false`.
+2. **Remote MCP OAuth/OIDC:** Set `COMMANDCORE_OAUTH_ENABLED=true` along with `COMMANDCORE_OAUTH_ISSUER`, `COMMANDCORE_OAUTH_AUDIENCE`, `COMMANDCORE_OAUTH_JWKS_URL`, `COMMANDCORE_OAUTH_AUTHORIZATION_SERVERS`, and `COMMANDCORE_PANEL_OAUTH_CLIENT_ID` from your chosen OIDC provider. See [OAUTH_MCP.md](OAUTH_MCP.md).
+3. **Connecting MCP clients:** Point any standards-compliant MCP client (ChatGPT, Claude custom connectors, Claude Code, Antigravity, Cursor, VS Code) to:
+   - `https://<your-domain>/mcp`
+   - See provider guides under [`docs/clients/`](clients/).
 
-~~~text
-https://commandcore.example.com
-~~~
+## 5. Self-Hosted Signed Agent Distribution & Local Trust
 
-Typical resources:
+Self-hosted operators do **not** need to trust or download binaries from `commandcore.app`. You can sign and serve your own Linux (`x86_64`, `arm64`) and Windows (`x86_64`) Agent releases:
 
-~~~text
-https://commandcore.example.com/
-https://commandcore.example.com/mcp
-wss://commandcore.example.com/agent
-~~~
+1. **Generate an offline Ed25519 signing keypair** on a dedicated offline workstation (never store the private key on the internet-facing server):
+   ```bash
+   openssl genpkey -algorithm ED25519 -out release-ed25519-private.pem
+   chmod 600 release-ed25519-private.pem
+   ```
+2. **Build and sign** your native Rust Agent manifests using the release scripts documented in [RELEASE_SIGNING.md](RELEASE_SIGNING.md) and [RELEASE_DOWNLOADS.md](RELEASE_DOWNLOADS.md).
+3. **Mount the signed distribution directory read-only** in `docker-compose.yml` (`./distribution:/distribution:ro`) and set `COMMANDCORE_DISTRIBUTION_DIR=/distribution` in `.env`.
+4. CommandCore automatically verifies signatures and serves `/install/linux`, `/install/linux-ready`, `/install/windows-standard-ready`, `/releases/agent/manifest.json`, and `/releases/windows-agent/<version>/manifest.json` from your own domain.
 
-The example domain is documentation only. CommandCore must not hard-code the
-operator's real domain.
+### Device Permissions (`READ_ONLY`, `STANDARD`, `FULL_CONTROL`)
 
-## Authentication
+- `FULL_CONTROL` is an explicit local opt-in protected by an authenticated OS-native privileged helper (`commandcore-helper.service` on Linux, `CommandCorePrivilegedHelper` LocalSystem service on Windows).
+- Never run the network-facing user agent as `root` or Administrator directly.
+- Once local administrator/UAC approval prepares the helper, device owners can switch between `READ_ONLY`, `STANDARD`, and `FULL_CONTROL` directly from the web dashboard without reinstalling the agent.
 
-The example configuration keeps public bootstrap and recovery disabled. For a
-controlled first-time bootstrap, set a strong unique API token and deliberately
-enable public bootstrap only for the onboarding window. Disable it again before
-normal remote operation. Keep recovery disabled except during an explicit recovery
-procedure.
+## 6. Storage, Backup & Restore
 
-For production remote MCP access, configure a standards-based OAuth/OIDC provider.
-CommandCore validates the issuer, audience/resource, signature, expiry, and
-required scopes, then applies independent device grants and local/server
-permission ceilings.
+Operational state lives in SQLite at `/data/commandcore.sqlite3` (and compact UI task history at `/data/ui-tasks.sqlite3`) inside the `commandcore-data` Docker volume. Device private keys remain strictly on enrolled devices and are never stored on the server.
 
-Provider-specific setup belongs in deployment documentation rather than core
-authorization logic. See OAUTH_MCP.md.
+### Online Backup (Zero Downtime)
 
-## Persistence
+```bash
+mkdir -p ./backups && chmod 700 ./backups
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+docker compose exec -T commandcore python3 -c "
+import sqlite3
+src = sqlite3.connect('/data/commandcore.sqlite3')
+dst = sqlite3.connect('/tmp/backup.sqlite3')
+src.backup(dst)
+dst.close(); src.close()
+"
+docker compose cp commandcore:/tmp/backup.sqlite3 "./backups/commandcore-${TS}.sqlite3"
+docker compose exec -T commandcore rm -f /tmp/backup.sqlite3
+chmod 600 "./backups/commandcore-${TS}.sqlite3"
+```
 
-The server stores operational state in SQLite, including:
+Back up your `.env` (encrypted, outside Git) alongside the SQLite snapshot.
 
-- device public identity and lifecycle state;
-- account-to-device grants;
-- permission profiles;
-- selections;
-- audit metadata;
-- rollout state.
+### Verified Restore
 
-Back up the database using SQLite's online backup mechanism or a controlled
-quiesced copy. Test restore procedures periodically.
+```bash
+docker compose stop commandcore
+docker run --rm -v "$(docker compose config --volumes | head -n1 | xargs -I{} echo $(basename "$PWD")_{}):/data"   -v "$PWD/backups:/backups:ro" alpine:3.21   sh -c 'cp "/backups/commandcore-<TIMESTAMP>.sqlite3" /data/commandcore.sqlite3 && chmod 600 /data/commandcore.sqlite3'
+docker compose start commandcore
+curl -fsS http://127.0.0.1:8787/healthz
+```
 
-Device private keys stay on devices and are not stored in the control-plane
-database.
+## 7. Updating & Rolling Back
 
-## Network requirements
+1. Take an online backup (Section 6) before upgrading.
+2. Pull the reviewed release tag or commit and rebuild:
+   ```bash
+   git fetch --tags
+   git checkout <release-tag>
+   docker compose up -d --build
+   curl -fsS http://127.0.0.1:8787/healthz
+   ```
+3. **Rollback:** Check out the previous tag, run `docker compose up -d --build`, and restore the pre-upgrade SQLite backup if a schema change occurred.
 
-Required:
+## 8. Uninstalling
 
-- client -> reverse proxy over HTTPS;
-- agent -> reverse proxy/server over outbound HTTPS/WSS;
-- server -> configured OAuth/JWKS endpoints as required by the identity provider.
+```bash
+# Stop and remove containers (preserves data volume by default)
+docker compose down
 
-Not required:
+# To permanently delete all server data volumes as well:
+docker compose down -v
+```
 
-- inbound command ports on enrolled devices;
-- inbound SSH to enrolled devices;
-- public exposure of the internal CommandCore application port.
-
-## TLS
-
-Production deployments must use valid TLS. Do not disable certificate or hostname
-verification to work around configuration problems.
-
-## FULL_CONTROL
-
-FULL_CONTROL is an explicit local opt-in. On Linux, the network-facing agent stays
-unprivileged and delegates allowed privileged work to a separate authenticated
-local helper.
-
-Do not run the internet-facing agent as root for convenience.
-
-## Backups and recovery
-
-Back up configuration templates and the SQLite database, but keep runtime secrets
-and private signing keys out of source control.
-
-Release-signing private keys should be offline or isolated from the internet-facing
-server. If a device identity is lost, prefer revocation and re-enrollment over
-copying unknown private state between machines.
+To remove enrolled agents from devices, run the platform uninstaller (`uninstall-linux.sh` or `uninstall-windows.ps1`) documented in [INSTALLATION.md](INSTALLATION.md).

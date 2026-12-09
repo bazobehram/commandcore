@@ -161,7 +161,7 @@ Mandatory automated identity policy:
 - Native desktop capabilities work on supported graphical environments.
 - No regression in existing Private functionality.
 
-**Current status:** Server-side parity deployed live on Production at `74f963dc0a64` (78/78 MCP tools, Standalone Browser v2 dynamic worker pool active, inline receipt/timeline/shell framing parity verified). Full 47/47 Rust agent device tool parity (including `desktop.focus`, `desktop.pause`, `mouse.{move,drag,scroll}`, `docker.*`, `services.manage`, `system.{reboot,shutdown}`, plus Linux `XAUTHORITY` / `XDG_RUNTIME_DIR` discovery and `xsel`/`scrot` backends) is implemented for the coordinated `0.9.0-rc10` signed native release.
+**Current status:** In progress — not yet fully accepted. Server-side parity is deployed live on Production (`74f963dc0a64`, 78/78 MCP tools, Standalone Browser v2 dynamic worker pool active, inline receipt/timeline/shell framing parity verified). Full 47/47 Rust agent device tool parity (including `desktop.focus`, `desktop.pause`, `mouse.{move,drag,scroll}`, `docker.*`, `services.manage`, `system.{reboot,shutdown}`, plus Linux `XAUTHORITY` / `XDG_RUNTIME_DIR` discovery and `xsel`/`scrot` backends) is built and SLSA-provenance verified for `0.9.0-rc10`. Full Phase 3 acceptance awaits coordinated `0.9.0-rc10` offline signing, Production publication, and live native behavioral checks on graphical Linux and Windows hardware.
 
 ---
 
@@ -190,7 +190,7 @@ Mandatory automated identity policy:
 
 - A new user can understand and operate CommandCore without reading technical documentation.
 
-**Current status:** Implemented in `0.9.0-rc10` (pending approvals header indicator, Workspace header update pill, platform-aware Windows/Linux Full Control guidance, unified Windows availability badge, clearer capability/update UX, `aria-current` navigation semantics, and keyboard `:focus-visible` outlines; 34/34 Angular tests passing).
+**Current status:** Engineering implementation complete and verified in CI/unit tests (35/35 Angular Workspace tests + clean production bundle + owner-scoped `POST /api/jobs/{execution_id}/cancel` with Live Activity running-operations Stop button, pending-approvals dashboard indicator + `⌘K` shortcut, Workspace header `Update` pill, platform-aware Windows/Linux Full Control guidance, unified Windows `Available` badge, accessible sign-in error alerts, `aria-current` navigation semantics, and keyboard `:focus-visible` outlines). Remaining Phase 9 acceptance items: real-device mobile viewport verification, end-to-end live Stop/Resume/Take Control UX walk-through, and first-time user onboarding usability test.
 
 ---
 
@@ -214,6 +214,8 @@ Mandatory automated identity policy:
 **Acceptance:**
 
 - An independent user can deploy CommandCore on a clean server, connect devices, configure permissions, and use MCP without accessing managed infrastructure.
+
+**Current status:** Engineering implementation complete and verified via isolated clean Docker Compose test (`docker-compose.yml` hardened with `127.0.0.1` loopback bind, `no-new-privileges:true`, `cap_drop: [ALL]`; drop-in Caddy and Nginx TLS reverse-proxy templates under `docs/self-hosting/`; complete `docs/SELF_HOSTING.md` covering resource requirements, TLS, OAuth/MCP, local offline release signing, online `sqlite3 .backup` + restore, update/rollback, and uninstall; clean container verified `/healthz` `200`, unauthenticated `/mcp` `401`, online backup `PRAGMA integrity_check=ok`, and restart recovery). Remaining Phase 9 acceptance item: clean external-server deployment with public TLS domain, OIDC login, and live device enrollment.
 
 ---
 

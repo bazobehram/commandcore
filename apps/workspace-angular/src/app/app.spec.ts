@@ -843,4 +843,51 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+
+  it('displays running operations in Activity and sends POST /api/jobs/:id/cancel on Stop', async () => {
+    const calls: string[] = [];
+    const routes: Record<string, Reply> = {
+      ...loggedInApi,
+      'GET /api/devices': {
+        body: {
+          devices: [{id: 'dev-run-1', display_name: 'Build Box', platform: 'Linux', status: 'online', connected: true}],
+        },
+      },
+      'GET /api/devices/dev-run-1': {
+        body: {
+          device: {
+            id: 'dev-run-1',
+            display_name: 'Build Box',
+            platform: 'Linux',
+            status: 'online',
+            connected: true,
+            active_jobs: [{id: 'exec-99', tool: 'shell.exec', status: 'running'}],
+          },
+        },
+      },
+      'GET /api/devices/dev-run-1/activity': {body: {events: []}},
+      'POST /api/devices/dev-run-1/inspect': {body: {system_info: {}, system_metrics: {}}},
+      'POST /api/jobs/exec-99/cancel': {body: {ok: true, execution_id: 'exec-99', status: 'cancelled'}},
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = (init?.method || 'GET').toUpperCase();
+      calls.push(`${method} ${url}`);
+      const reply = routes[`${method} ${url}`] ?? {status: 200, body: {}};
+      return new Response(JSON.stringify(reply.body ?? {}), {status: reply.status ?? 200, headers: {'content-type': 'application/json'}});
+    }));
+    const fixture = TestBed.createComponent(App);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(component.loggedIn()).toBe(true));
+    await component.show('activity');
+    fixture.detectChanges();
+    const stopBtn = fixture.nativeElement.querySelector('.stop-job-btn') as HTMLButtonElement;
+    expect(stopBtn).not.toBeNull();
+    stopBtn.click();
+    await vi.waitFor(() => expect(component.cancellingJobId()).toBe(''));
+    expect(calls).toContain('POST /api/jobs/exec-99/cancel');
+    fixture.destroy();
+  });
+
 });

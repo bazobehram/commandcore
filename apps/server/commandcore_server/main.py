@@ -1187,6 +1187,24 @@ async def api_jobs(
     }
 
 
+@app.post("/api/jobs/{execution_id}/cancel")
+async def cancel_active_job(
+    execution_id: str,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, Any]:
+    cancelled = await agents.cancel_job(principal.subject, execution_id)
+    if not cancelled:
+        raise HTTPException(404, "active_job_not_found")
+    _audit_admin(
+        principal,
+        tool="panel.job.cancel",
+        device_id=None,
+        arguments={"execution_id": execution_id},
+        risk="medium",
+    )
+    return {"ok": True, "execution_id": execution_id, "status": "cancelled"}
+
+
 @app.get("/api/enrollment-tokens")
 async def enrollment_tokens(
     principal: Principal = Depends(require_admin),
