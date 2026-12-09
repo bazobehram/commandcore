@@ -1,3 +1,4 @@
+try{if(typeof document!=='undefined'&&document.documentElement&&typeof localStorage!=='undefined'){const t=localStorage.getItem('cc-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}}catch{}
 'use strict';
 const title = document.querySelector('#finish-title');
 const message = document.querySelector('#finish-message');

@@ -890,4 +890,20 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+
+  it('toggles light and dark theme and persists cc-theme in localStorage', () => {
+    localStorage.removeItem('cc-theme');
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.initTheme();
+    expect(app.theme()).toBe('light');
+    expect(document.documentElement.dataset['theme']).toBe('light');
+    app.toggleTheme();
+    expect(app.theme()).toBe('dark');
+    expect(document.documentElement.dataset['theme']).toBe('dark');
+    expect(localStorage.getItem('cc-theme')).toBe('dark');
+    app.toggleTheme();
+    expect(app.theme()).toBe('light');
+    expect(localStorage.getItem('cc-theme')).toBe('light');
+  });
 });

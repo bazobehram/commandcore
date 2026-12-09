@@ -1,3 +1,4 @@
+try{const t=localStorage.getItem('cc-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch{}
 const $=id=>document.getElementById(id);
 let token=location.hash.slice(1)||sessionStorage.getItem('commandcore.enrollment');
 if(location.hash){history.replaceState(null,'',location.pathname);if(token.length>=40&&token.length<=100)sessionStorage.setItem('commandcore.enrollment',token)}
