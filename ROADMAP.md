@@ -279,6 +279,12 @@ Mandatory automated identity policy:
 
 - No unresolved critical or high-risk release-blocking security defects. Important controls have negative tests and verifiable enforcement.
 
+**Status (Phase 7 — Engineering & Audit Complete):**
+- Remediated rate-limiting gaps on `POST /api/session` and `POST /api/agent/enroll` (`429 Retry-After: 60`) and added cross-origin login CSRF defense on `POST /api/session`.
+- Added comprehensive two-account negative security test suite (`tests/test_phase7_security_audit.py`) covering 27 REST/MCP IDOR endpoints, delegated-grant escalation prevention, cookie/CSRF/OAuth boundaries, enrollment replay & WebSocket Ed25519/revocation enforcement, Browser SSRF egress blocking, rate limits, audit redaction, and container hardening invariants.
+- Confirmed zero unresolved critical/high defects across `secret_scan.py --history`, `pip-audit`, `cargo audit`, and `check_workflow_action_pins.py`; documented full audit in `docs/SECURITY_AUDIT.md`.
+- Live two-account Production acceptance walkthrough recorded for Phase 9.
+
 ---
 
 ### Phase 8 — Repository Cleanup & Documentation
