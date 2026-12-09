@@ -570,7 +570,25 @@ async def healthz() -> dict[str, Any]:
 
 
 @app.post("/api/session")
-async def panel_login(req: PanelLoginRequest) -> JSONResponse:
+async def panel_login(req: PanelLoginRequest, request: Request) -> JSONResponse:
+    if (
+        request.headers.get("origin")
+        or (
+            request.headers.get("sec-fetch-site")
+            and request.headers.get("sec-fetch-site", "").lower()
+            not in {"same-origin", "none"}
+        )
+    ) and not _same_origin(request):
+        return JSONResponse({"error": "cross-origin login denied"}, status_code=403)
+    peer = request.client.host if request.client else "unknown"
+    try:
+        enrollment_service.rate_limit(peer, "panel-session-login", 20)
+    except ValueError:
+        return JSONResponse(
+            {"error": "rate_limited"},
+            status_code=429,
+            headers={"Retry-After": "60"},
+        )
     if not settings.public_bootstrap_enabled or not constant_time_token_equal(
         req.token, settings.api_token
     ):
@@ -1260,7 +1278,16 @@ async def cancel_enrollment(
 
 
 @app.post("/api/agent/enroll")
-async def enroll(req: EnrollmentRequest) -> JSONResponse:
+async def enroll(req: EnrollmentRequest, request: Request) -> JSONResponse:
+    peer = request.client.host if request.client else "unknown"
+    try:
+        enrollment_service.rate_limit(peer, "agent-enroll", 30)
+    except ValueError:
+        return JSONResponse(
+            {"error": "rate_limited"},
+            status_code=429,
+            headers={"Retry-After": "60"},
+        )
     if req.protocol_version != "1":
         return JSONResponse(
             {"error": "unsupported_agent_protocol", "supported": ["1"]}, status_code=400
