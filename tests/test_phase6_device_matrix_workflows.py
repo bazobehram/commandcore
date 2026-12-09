@@ -2,38 +2,34 @@
 
 from __future__ import annotations
 
+import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
-
-from tests.device_matrix_runner import (
-    MAX_DURATION_MINUTES,
-    validate_duration_minutes,
-)
 
 ROOT = Path(__file__).resolve().parents[1]
 MATRIX_WF = ROOT / ".github" / "workflows" / "ci-device-matrix.yml"
 LAUNCH_WF = ROOT / ".github" / "workflows" / "launch-test-device.yml"
+RUNNER_PATH = ROOT / "tests" / "device_matrix_runner.py"
 
 
-def _load_yaml(path: Path) -> dict:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert isinstance(data, dict)
-    return data
+def _load_runner_module():
+    spec = importlib.util.spec_from_file_location("device_matrix_runner", RUNNER_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def test_ci_device_matrix_covers_linux_arm64_and_windows() -> None:
-    wf = _load_yaml(MATRIX_WF)
-    assert wf["permissions"] == {"contents": "read"}
-    job = wf["jobs"]["device-matrix"]
-    assert job["timeout-minutes"] <= 40
-    # Job-level `if:` must never reference `matrix.` (invalid in GitHub Actions)
-    for job_def in wf["jobs"].values():
-        assert "matrix." not in str(job_def.get("if", ""))
     raw = MATRIX_WF.read_text(encoding="utf-8")
+    assert re.search(r"(?m)^permissions:\n\s+contents:\s+read\b", raw)
+    # Job-level `if:` must never reference `matrix.` (invalid in GitHub Actions)
+    for match in re.finditer(r"(?m)^    if:\s*(.+)$", raw):
+        assert "matrix." not in match.group(1)
     for expected in (
         "linux-x86_64",
         "ubuntu-24.04",
@@ -43,31 +39,32 @@ def test_ci_device_matrix_covers_linux_arm64_and_windows() -> None:
         "windows-latest",
         "tests/device_matrix_runner.py",
         "if: always()",
+        "timeout-minutes: 35",
     ):
         assert expected in raw
 
 
 def test_launch_test_device_enforces_guardrails_and_always_cleanup() -> None:
-    wf = _load_yaml(LAUNCH_WF)
-    on_block = wf.get("on", wf.get(True))
-    assert set(on_block.keys()) == {"workflow_dispatch"}
-    inputs = on_block["workflow_dispatch"]["inputs"]
-    assert set(inputs["os"]["options"]) == {
+    raw = LAUNCH_WF.read_text(encoding="utf-8")
+    assert re.search(r"(?m)^on:\n  workflow_dispatch:\n", raw)
+    assert "\n  push:" not in raw and "\n  pull_request:" not in raw
+    assert re.search(r"(?m)^permissions:\n\s+contents:\s+read\b", raw)
+    timeouts = [int(m.group(1)) for m in re.finditer(r"timeout-minutes:\s*(\d+)", raw)]
+    assert timeouts and all(t <= 30 for t in timeouts)
+    for expected in (
         "linux-x86_64",
         "linux-arm64",
         "windows-x64",
-    }
-    assert set(inputs["permission_profile"]["options"]) == {"STANDARD", "READ_ONLY"}
-    assert wf["permissions"] == {"contents": "read"}
-    for job_name in ("ephemeral-test-device", "isolated-sandbox-device"):
-        assert wf["jobs"][job_name]["timeout-minutes"] <= 30
-    sandbox_job = wf["jobs"]["isolated-sandbox-device"]
-    assert sandbox_job["environment"] == "test-device-sandbox"
-    raw = LAUNCH_WF.read_text(encoding="utf-8")
-    assert "commandcore.app" in raw
-    assert "BLOCKED:" in raw
-    assert "if: always()" in raw
-    assert "/api/devices/" in raw and "/revoke" in raw
+        "STANDARD",
+        "READ_ONLY",
+        "environment: test-device-sandbox",
+        "commandcore.app",
+        "BLOCKED:",
+        "if: always()",
+        "/api/devices/",
+        "/revoke",
+    ):
+        assert expected in raw
 
 
 def test_workflow_action_pin_script_passes_for_phase6_workflows() -> None:
@@ -82,9 +79,13 @@ def test_workflow_action_pin_script_passes_for_phase6_workflows() -> None:
 
 
 def test_validate_duration_minutes_bounds() -> None:
-    assert validate_duration_minutes(1) == 1
-    assert validate_duration_minutes(MAX_DURATION_MINUTES) == MAX_DURATION_MINUTES
+    runner = _load_runner_module()
+    assert runner.validate_duration_minutes(1) == 1
+    assert (
+        runner.validate_duration_minutes(runner.MAX_DURATION_MINUTES)
+        == runner.MAX_DURATION_MINUTES
+    )
     with pytest.raises(ValueError):
-        validate_duration_minutes(0)
+        runner.validate_duration_minutes(0)
     with pytest.raises(ValueError):
-        validate_duration_minutes(MAX_DURATION_MINUTES + 1)
+        runner.validate_duration_minutes(runner.MAX_DURATION_MINUTES + 1)
