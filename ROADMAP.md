@@ -310,6 +310,12 @@ Mandatory automated identity policy:
 
 - A new developer can understand, build, test, deploy, and contribute to the project using repository documentation.
 
+**Status (Phase 8 — Complete):**
+- Pruned 65 confirmed closed-PR obsolete remote branches and closed superseded draft PR #153 (`docs/m1-hosted-legal-pages-draft`, replaced by approved live `/privacy` and `/terms` pages); preserved open reviewable PR #264 and full repository history.
+- Clarified the canonical Rust Agent (`agent/rust/`) vs legacy Python reference/migration-fallback boundary in `docs/AGENT_ARCHITECTURE.md`.
+- Reconciled `README.md`, `docs/README.md`, `AGENTS.md`, and `ROADMAP.md` to link self-hosting (`docs/SELF_HOSTING.md`), CI device matrix (`docs/CI_DEVICE_MATRIX.md`), security audit (`docs/SECURITY_AUDIT.md`), contribution/DCO (`CONTRIBUTING.md`), license (`LICENSE`), and vulnerability reporting (`SECURITY.md`).
+- Added automated documentation and repository hygiene verification (`tests/test_phase8_docs_hygiene.py`); verified zero private data or secret leaks (`public_repo_check.py`, `secret_scan.py --history`).
+
 ---
 
 ### Phase 9 — Final E2E Acceptance, V1 Release & OpenAI Submission

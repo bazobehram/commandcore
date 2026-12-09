@@ -271,11 +271,12 @@ distinguishes protocol support from live acceptance evidence.
 
 | Platform | Status | Notes |
 |---|---|---|
-| Linux x86_64 | Supported candidate | Python reference + native Rust agent |
-| Linux ARM64 | Supported candidate | Native Rust agent |
-| Windows | Preview | Core enrollment/runtime work exists; release gates remain |
-| macOS | Planned | No supported agent release yet |
-| Interactive desktop | Experimental | Not part of stable support promise |
+| Linux x86_64 | Supported release candidate | Signed native Rust agent (`agent/rust/`) + privileged helper |
+| Linux ARM64 | Supported release candidate | Signed native Rust agent (`agent/rust/`) + privileged helper |
+| Windows x86_64 | Release candidate | Native Rust agent + single-command PowerShell installer; interactive UAC acceptance gated for V1 |
+| macOS | Planned | Scheduled post-V1 (Phase 11 in `ROADMAP.md`) |
+| Android / iOS / iPadOS | Planned | Companion app & mobile capabilities scheduled post-V1 (Phase 12 in `ROADMAP.md`) |
+| Interactive desktop | Supported where GUI session exists | Explicit capability reporting; headless hosts report desktop tools unavailable |
 
 ## CommandCore and Desktop Commander
 
@@ -298,9 +299,13 @@ Start with the [documentation index](docs/README.md). Important references:
 - [Agent architecture](docs/AGENT_ARCHITECTURE.md)
 - [Observability](docs/OBSERVABILITY.md)
 - [Operator guide](docs/OPERATOR_GUIDE.md)
+- [Self-hosting guide](docs/SELF_HOSTING.md)
+- [CI device matrix & test devices](docs/CI_DEVICE_MATRIX.md)
+- [Security audit report](docs/SECURITY_AUDIT.md)
 - [Development](docs/DEVELOPMENT.md)
 - [Release process](docs/RELEASE.md)
-- [Roadmap](docs/ROADMAP.md)
+- [Master Roadmap](ROADMAP.md)
+- [Security policy](SECURITY.md) & [Privacy / Terms](apps/server/commandcore_server/legal_pages.py)
 
 ## Contributing
 
