@@ -27,6 +27,7 @@ class PendingJob:
     execution_id: str
     device_id: str
     future: asyncio.Future[JobResult]
+    owner_id: str = ""
     connection: Any = None
     stdout_parts: list[str] = field(default_factory=list)
     stderr_parts: list[str] = field(default_factory=list)
@@ -57,6 +58,39 @@ class AgentManager:
     async def online_device_ids(self) -> list[str]:
         async with self._lock:
             return sorted(self.connections.keys())
+
+    async def cancel_job(self, owner_id: str, execution_id: str) -> bool:
+        """Cancel a running job owned by owner_id and notify its Agent."""
+        async with self._lock:
+            pending = self.jobs.get(execution_id)
+            if pending is None or pending.owner_id != owner_id or pending.future.done():
+                return False
+            conn = pending.connection
+        if conn is not None:
+            try:
+
+                async def _send_cancel() -> None:
+                    async with conn.send_lock:
+                        await conn.websocket.send_json(
+                            {"type": "job.cancel", "execution_id": execution_id}
+                        )
+
+                await asyncio.wait_for(_send_cancel(), timeout=3.0)
+            except Exception:  # noqa: BLE001, S110 - best-effort cancel signal
+                pass
+        if not pending.future.done():
+            pending.future.set_result(
+                JobResult(
+                    execution_id=execution_id,
+                    status="cancelled",
+                    result=None,
+                    exit_code=None,
+                    stdout="".join(pending.stdout_parts),
+                    stderr="".join(pending.stderr_parts),
+                    error="cancelled_by_user",
+                )
+            )
+        return True
 
     def active_job_count(self) -> int:
         return sum(1 for job in self.jobs.values() if not job.future.done())
@@ -549,6 +583,7 @@ class AgentManager:
             execution_id=execution_id,
             device_id=device_id,
             future=loop.create_future(),
+            owner_id=owner_id,
             connection=conn,
         )
         try:

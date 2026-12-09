@@ -1,0 +1,25 @@
+# Optional TLS reverse-proxy overlay for self-hosting CommandCore on your own domain.
+# Usage:
+#   cp docs/self-hosting/Caddyfile.example ./Caddyfile
+#   # Edit Caddyfile with your real domain (e.g. commandcore.example.com)
+#   docker compose -f docker-compose.yml -f docs/self-hosting/docker-compose.caddy.yml up -d
+services:
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      commandcore:
+        condition: service_healthy
+
+volumes:
+  caddy-data:
+  caddy-config:

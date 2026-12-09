@@ -36,6 +36,7 @@ export class App implements OnInit, OnDestroy {
  commandQuery=signal(''); typedCode=''; grantMyself=true; confirmName=''; confirmation: (()=>Promise<void>)|null=null;
  search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false);
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
+ cancellingJobId=signal('');
  permissionChoice='STANDARD'; userIntent=''; installPrompt:any=null;
  managerError=signal(false); permissionBusy=signal(false); permissionError=signal(''); pendingPermission:{deviceId:string;level:string;expected_profile:string|null;expected_grant:string|null}|null=null; renameValue=''; grantSubject=''; grantLevel='STANDARD'; initialPermission='FULL_CONTROL';
  selectedGrantSubject=''; grantToRemove=''; awaitingGrantRemoval=false;
@@ -375,6 +376,20 @@ export class App implements OnInit, OnDestroy {
    agent_update_not_supported:'Agent does not advertise remote update support',
    signed_update_trust_not_configured:'Device local update trust is not configured (re-run installer with --upgrade once)'
   } as Record<string,string>)[code]||code;
+ }
+ activeJobs():any[]{return Array.isArray(this.detail()?.active_jobs)?this.detail()!.active_jobs!:[];}
+ async cancelJob(executionId:string){
+  if(!executionId||this.cancellingJobId())return;
+  this.cancellingJobId.set(executionId);
+  try{
+   await request('/api/jobs/'+encodeURIComponent(executionId)+'/cancel','POST');
+   this.message('Stop signal sent to operation.');
+   await Promise.all([this.loadSelectedJobs(),this.loadActivity()]);
+  }catch(e){
+   this.message('Could not stop operation: '+this.err(e));
+  }finally{
+   this.cancellingJobId.set('');
+  }
  }
  async startAgentUpdate(){
   const d=this.selectedDevice();

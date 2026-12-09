@@ -397,3 +397,8 @@ button,[role="button"],a[href],select{touch-action:manipulation}
 .inline-error{font-size:11px;color:#a83232;font-weight:600}
 .workspace-tabs button:focus-visible,.mobile-dock button:focus-visible,.update-pill:focus-visible,.pending-link:focus-visible,.permission-shortcut:focus-visible,.primary-small:focus-visible,.subtle-action:focus-visible,.platform-picker button:focus-visible,.x-close:focus-visible{outline:3px solid #517fb9;outline-offset:2px}
 @media(max-width:720px){.fleet-heading{flex-wrap:wrap}.fleet-operations{flex-wrap:wrap}.frame-controls{width:100%;justify-content:flex-start}}
+
+.active-jobs-strip{margin:14px 0 18px;padding:14px 16px;border-radius:12px;border:1px solid #cddff7;background:#f2f7ff;display:flex;flex-direction:column;gap:10px}
+.active-job-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:9px;background:#fff;border:1px solid #e2ebf7}
+.active-job-row strong{display:block;font-size:12px;color:#274060}.active-job-row small{font-size:11px;color:#7890ad}
+.stop-job-btn{padding:6px 12px;font-size:11px;border-radius:8px}

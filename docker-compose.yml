@@ -8,8 +8,15 @@ services:
       COMMANDCORE_DB: /data/commandcore.sqlite3
       COMMANDCORE_HOST: 0.0.0.0
       COMMANDCORE_PORT: 8787
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     volumes:
       - commandcore-data:/data
+      # Optional: mount locally signed Agent release artifacts (read-only) and set
+      # COMMANDCORE_DISTRIBUTION_DIR=/distribution in .env for self-hosted /install/* feeds.
+      # - ./distribution:/distribution:ro
     ports:
       - "127.0.0.1:8787:8787"
     healthcheck:
