@@ -65,7 +65,9 @@ def test_server_only_merge_dispatches_admission_never_signing():
     with (
         mock.patch.object(mod, "github_api", side_effect=fake_api),
         mock.patch.object(
-            mod, "mint_scoped_deploy_token", return_value="ghs_short_lived"
+            mod,
+            "mint_scoped_deploy_token",
+            return_value=("ghs_short_lived", "commandcore-release-dispatch", 999999),
         ),
         mock.patch.object(mod, "revoke_installation_token") as revoke,
     ):
@@ -190,7 +192,11 @@ def test_native_release_with_newer_version_dispatches_both_and_revokes_token():
 
     with (
         mock.patch.object(mod, "github_api", side_effect=fake_api),
-        mock.patch.object(mod, "mint_scoped_deploy_token", return_value="ghs_short"),
+        mock.patch.object(
+            mod,
+            "mint_scoped_deploy_token",
+            return_value=("ghs_short", "commandcore-release-dispatch", 999999),
+        ),
         mock.patch.object(mod, "revoke_installation_token") as revoke,
     ):
         res = mod.evaluate_and_dispatch(
@@ -242,3 +248,30 @@ def test_release_dispatch_workflow_uses_github_app_not_pat():
     assert "DEPLOY_DISPATCH_TOKEN" not in wf
     assert "environment: ghcr-publish" in wf
     assert "pull_request:" not in wf
+
+
+def test_dedicated_dispatch_app_rejects_broad_permissions_and_primary_bot():
+    good = {
+        "id": 12345,
+        "app_slug": "commandcore-release-dispatch",
+        "repository_selection": "selected",
+        "suspended_at": None,
+        "permissions": {"actions": "write", "metadata": "read"},
+    }
+    assert mod.verify_dedicated_dispatch_installation(good) == (
+        12345,
+        "commandcore-release-dispatch",
+    )
+
+    for field, bad_val in (
+        ("app_slug", "commandercore-bot"),
+        ("repository_selection", "all"),
+        ("permissions", {"actions": "write", "contents": "write", "metadata": "read"}),
+        ("suspended_at", "2026-12-10T00:00:00Z"),
+    ):
+        bad = dict(good, **{field: bad_val})
+        try:
+            mod.verify_dedicated_dispatch_installation(bad)
+            raise AssertionError(f"expected rejection for {field}={bad_val}")
+        except RuntimeError:
+            pass
