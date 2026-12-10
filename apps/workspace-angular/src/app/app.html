@@ -122,7 +122,6 @@
                 </div>
                 <div class="work-actions">
                   <button class="subtle-action" (click)="show('activity')"><span>↗</span> View execution activity</button>
-                  <button class="subtle-action" (click)="show('browser')"><span>◎</span> Browser sessions</button>
                 </div>
               </div>
               <aside class="work-aside">
@@ -196,21 +195,6 @@
               </div>
               <p class="view-description capability-footnote">Capabilities are reported by the device; actual operations follow your device's permission profile and local policy.</p>
               <button class="subtle-action" (click)="show('access')">Manage device permissions ↗</button>
-            </div>
-          } @else if(view()==='browser'){
-            <div class="browser-pane">
-              <div class="pane-heading"><div><div class="section-eyebrow">REMOTE BROWSER / VERIFIED SESSIONS</div><h2>Browser control<span class="headline-period">.</span></h2><p class="view-description">Live AI browser sessions; sensitive human-controlled pages remain private.</p></div></div>
-              <div class="browser-session-state"><img [src]="logoFor(browserState()==='awaiting_human'?'attention':browserBusy()?'working':browserClient()?'online':'idle')" alt="" aria-hidden="true"/><div><strong>{{browserState()==='awaiting_human'?'Human control active':browserBusy()?'Agent is working':browserClient()?'Session connected':'No active browser session'}}</strong><small>{{browserClient()?(browserAction()||'Waiting for the next browser action'):'Start a Browser session from your connected AI client'}}</small></div></div>
-              <div class="browser-toolbar">
-                <label>SESSION <select [ngModel]="browserClient()" (ngModelChange)="chooseBrowser($event)"><option value="">Choose a session</option>@for(s of browsers();track s.client_id){<option [value]="s.client_id">{{(s.session_id||s.client_id).slice(0,12)}}</option>}</select></label>
-                <div class="browser-tools"><button (click)="browserPaused.set(!browserPaused());!browserPaused()&&refreshBrowserFrame()" [disabled]="!browserClient()">{{browserPaused()?'▶ Resume view':'Ⅱ Pause view'}}</button><button class="handoff" (click)="handoff()" [disabled]="!browserClient()||browserState()==='awaiting_human'">↗ Human control</button></div>
-              </div>
-              <div class="browser-canvas">
-               @if(browserState()==='awaiting_human'){
-                  <div class="browser-placeholder"><img class="browser-placeholder-octopus" src="/brand/octopus-attention.svg?v=20261029-v8" alt=""/><strong>Private human control</strong><p>AI viewing is paused. Resume AI control from the private Browser console when finished.</p>@if(browserPrivateLink()){<a class="inline-link" [href]="browserPrivateLink()" target="_blank" rel="noopener noreferrer">Open private console ↗</a>}</div>
-               } @else if(browserFrame()) {<img [src]="browserFrame()" alt="Live remote Browser screenshot" class="browser-shot"/>}
-               @else {<div class="browser-placeholder"><img class="browser-placeholder-octopus" src="/brand/octopus-idle.svg?v=20261029-v8" alt=""/><strong>{{browserState()==='unavailable'?'Browser viewer unavailable':'No live browser frame'}}</strong><p>{{browserState()==='empty'?'Open a Browser session from your connected AI client to see it here.':'Only sessions owned by your authenticated account can be viewed.'}}</p></div>}
-              </div><div class="browser-bottom"><span>{{browserPage()||'No page selected'}}</span><span>{{browserAction()||browserState()}}</span></div>
             </div>
           } @else if(view()==='activity'){
             <div class="detail-pane"><div class="pane-heading"><div><div class="section-eyebrow">AUDITABLE EXECUTION</div><h2>Activity stream<span class="headline-period">.</span></h2><p class="view-description">Real tool activity associated with this device. Content may be omitted by account visibility policy.</p></div></div>
@@ -356,7 +340,6 @@
     <nav class="mobile-dock" aria-label="Mobile workspace navigation">
       <button type="button" [class.active]="view()==='workspace'" [attr.aria-current]="view()==='workspace'?'page':null" (click)="show('workspace')" aria-label="Workspace"><span>◈</span><small>Home</small></button>
       <button type="button" [class.active]="view()==='hardware'" [attr.aria-current]="view()==='hardware'?'page':null" (click)="show('hardware')" aria-label="Hardware"><span>▤</span><small>Device</small></button>
-      <button type="button" [class.active]="view()==='browser'" [attr.aria-current]="view()==='browser'?'page':null" (click)="show('browser')" aria-label="Browser"><span>◎</span><small>Browser</small></button>
       <button type="button" [class.active]="view()==='activity'" [attr.aria-current]="view()==='activity'?'page':null" (click)="show('activity')" aria-label="Activity"><span>≋</span><small>Activity</small></button>
       <button type="button" [class.active]="view()==='access'" [attr.aria-current]="view()==='access'?'page':null" (click)="show('access')" aria-label="Access"><span>◇</span><small>Access</small></button>
     </nav>
@@ -367,7 +350,7 @@
    <div class="modal-backdrop" (click)="overlay.set('none')"></div>
    @if(overlay()==='palette'){
     <div class="command-palette" role="dialog" aria-modal="true" tabindex="-1" aria-label="Command palette"><div class="palette-search"><span>⌕</span><input type="search" placeholder="Jump to a workspace…" [ngModel]="commandQuery()" (ngModelChange)="commandQuery.set($event)" (keydown.enter)="runPalette(commandQuery())" autofocus/><kbd>ESC</kbd></div>
-      @for(item of ['Workspace','Hardware','Browser','Activity','Access','Files','Add device','Pending approvals'];track item){@if(!commandQuery()||item.toLowerCase().includes(commandQuery().toLowerCase())){<button (click)="runPalette(item)"><span class="palette-glyph">↗</span>{{item}} <span>↵</span></button>}}
+      @for(item of ['Workspace','Hardware','Activity','Access','Files','Add device','Pending approvals'];track item){@if(!commandQuery()||item.toLowerCase().includes(commandQuery().toLowerCase())){<button (click)="runPalette(item)"><span class="palette-glyph">↗</span>{{item}} <span>↵</span></button>}}
       <div class="palette-footer">COMMANDCORE / NAVIGATE</div></div>
    } @else if(overlay()==='add'){
      <div class="sheet" role="dialog" aria-modal="true" aria-label="Add device">

@@ -67,7 +67,6 @@ async function main() {
       assert.ok(layout.accountLeft >= 0 && layout.accountRight <= width, `Account menu control outside viewport at ${width}: ${JSON.stringify(layout)}`);
       assert.ok(layout.scrollWidth <= width + 2, `Unexpected horizontal document overflow at ${width}: ${JSON.stringify(layout)}`);
 
-      await page.getByRole('button', { name: /Browser/ }).first().click();
       await page.locator('.brand').focus();
       await page.keyboard.press('Space');
       await page.locator('.workspace-tabs button.current').first().waitFor();

@@ -16,10 +16,6 @@ def web_asset(name: str) -> Path:
         "onboarding.js",
         "panel.css",
         "panel.js",
-        "browser-widget.html",
-        "browser-live-v26.html",
-        "browser-live-v27.html",
-        "browser-live-v28.html",
         "operation-receipt.html",
         "operation-receipt-v1.html",
         "operation-receipt-v2.html",
@@ -28,8 +24,6 @@ def web_asset(name: str) -> Path:
         "commandcore-widget.html",
         "shell-compact-v25.html",
         "shell-compact-v26.html",
-        "browser-console.js",
-        "browser-console.css",
         "commandcore-logo.webp",
         "commandcore-icon.png",
         "commandcore-mark.svg",
@@ -37,7 +31,7 @@ def web_asset(name: str) -> Path:
     }:
         raise ValueError("unknown web asset")
     # Historical resource URIs share the reviewed unified widget.
-    if name in {"activity-widget.html", "browser-widget.html"}:
+    if name == "activity-widget.html":
         name = "commandcore-widget.html"
     source = Path(__file__).resolve().parents[2] / "web" / name
     return (

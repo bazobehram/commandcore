@@ -136,4 +136,4 @@ Automation already covers parts of this matrix in
 Those are helpful characterization tests, **not** live Better Auth acceptance.
 
 Related: [OAuth/MCP](OAUTH_MCP.md), [ChatGPT](clients/CHATGPT.md),
-[Security model](SECURITY_MODEL.md), [Browser](BROWSER.md).
+[Security model](SECURITY_MODEL.md), Browser (retired pre-V1).

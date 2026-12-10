@@ -12,6 +12,7 @@ on:
       - 'scripts/package_unsigned_native_candidate.py'
       - 'tests/test_package_unsigned_native_candidate.py'
       - 'install/linux.sh'
+      - 'install/uninstall-linux.sh'
       - 'apps/server/commandcore_server/distribution.py'
       - 'scripts/prepare_linux_release_review.py'
       - 'VERSION'

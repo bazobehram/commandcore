@@ -16,7 +16,7 @@ notes are not installation instructions or evidence of current release status.
    HTTPS/WSS, authentication, and server operations
 5. [Platform support](PLATFORM_SUPPORT.md) — supported, preview, and experimental
    capabilities; do not interpret compilation as real-platform acceptance
-6. [Managed Browser](BROWSER.md) — optional, operator-provisioned Browser and
+6. Managed Browser (retired pre-V1) — optional, operator-provisioned Browser and
    its security/isolation requirements
 
 The **signed Agent download feed is not enabled by default**. A healthy server
@@ -58,7 +58,7 @@ Security reports **must not** be placed in public issues. Read
 - [MCP contract](MCP_CONTRACT.md) and [device protocol](DEVICE_PROTOCOL.md)
 - [Device enrollment](DEVICE_ENROLLMENT.md) and [permissions](PERMISSIONS.md)
 - [Security audit report](SECURITY_AUDIT.md), [security model](SECURITY_MODEL.md), [threat model](THREAT_MODEL.md), and
-  [Browser security review](BROWSER_SECURITY_REVIEW.md)
+  Browser security review (retired pre-V1)
 - [Operator guide](OPERATOR_GUIDE.md) and [observability](OBSERVABILITY.md)
 - [Agent updates](AGENT_UPDATE.md), [fleet rollouts](FLEET_ROLLOUTS.md),
   and [managed job semantics](JOB_SEMANTICS.md)
