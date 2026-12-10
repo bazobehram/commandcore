@@ -581,9 +581,8 @@ pub(crate) mod service {
         if !current_process_is_local_system()? {
             return Err(denied("LocalSystem required"));
         }
-        let config = Arc::new(ProtectedPrivilegedConfig::open().map_err(|e| {
+        let config = Arc::new(ProtectedPrivilegedConfig::open().inspect_err(|e| {
             eprintln!("CommandCorePrivilegedHelper config error: {}", e.kind());
-            e
         })?);
         let gate = Arc::new(Mutex::new(PrivilegedHelperGate::default()));
         let executor = Executor::new(10 * 1024 * 1024);

@@ -40,7 +40,10 @@ def test_rust_windows_scm_entrypoint_and_policy_acl_protections() -> None:
     policy_rs = (ROOT / "agent/rust/src/policy.rs").read_text(encoding="utf-8")
     assert "&parent_dir" in policy_rs
     assert "Readers::NonPrivilegedReadExecute" in policy_rs
-    assert 'out.policy_error = Some("invalid_or_unreadable_or_untrusted".into());' in policy_rs
+    assert (
+        'out.policy_error = Some("invalid_or_unreadable_or_untrusted".into());'
+        in policy_rs
+    )
     assert "out.remote_jobs_enabled = false;" in policy_rs
 
 
@@ -58,7 +61,9 @@ def test_windows_installer_update_trust_ordering_rollback_and_repair() -> None:
         "Stop-AndDeleteService -ServiceName $svcName",
         ps1.index("if ($PrepareFullControl)"),
     )
-    copy_idx = ps1.index("Copy-Item -LiteralPath $resolvedHelper -Destination $helperExe")
+    copy_idx = ps1.index(
+        "Copy-Item -LiteralPath $resolvedHelper -Destination $helperExe"
+    )
     assert stop_idx < copy_idx
 
     for required in (
