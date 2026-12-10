@@ -30,7 +30,6 @@ CommandCore Rust Agents (Linux x86_64/arm64, Windows x86_64)
 | CommandCore control plane (server + SQLite + web UI) | 1 vCPU, 512 MB RAM | 2 vCPU, 1 GB RAM | 2 GB SSD (DB + logs) |
 | Reverse proxy (Caddy or Nginx) | 0.25 vCPU, 128 MB RAM | 0.5 vCPU, 256 MB RAM | 100 MB |
 | Native Rust Agent (per Linux/Windows device) | < 1% idle CPU, ~25 MB RAM | 64 MB RAM headroom | ~50 MB |
-| Optional Standalone Browser worker (isolated) | 2 vCPU, 2 GB RAM | 4 vCPU, 4 GB RAM | 4 GB |
 
 ## 3. Quickstart with Docker Compose
 

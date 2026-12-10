@@ -79,7 +79,7 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Remaining:** Owner real Windows hardware acceptance covering fresh Workspace Add Device install, default `FULL_CONTROL` UAC approval, dynamic panel permission switching, permanent revocation clean stop (no reconnect loop), complete UAC uninstall, clean re-enrollment with a new `device_id`, single-instance stability (zero `"agent connection replaced"` loops), signed update/rollback, and native desktop/input operations.
 
 ### Track 2 — Complete Standalone Browser Retirement
-- **Status:** In progress.
+- **Status:** Complete & verified live on Production (`#374` → `677d0b4d2d78`, GHCR `sha256:d77d0517...`). All 70+ Standalone Browser code/doc/asset/test files removed; all 4 host systemd units, 6 bind mounts, and 18 `COMMANDCORE_BROWSER_*` env vars archived and stripped from Production; `/api/browser/sessions` and `/browser/console/test` return `404`; landing page and Workspace updated; rollback verified ready.
 - **Scope:** Completely remove Standalone Browser across `commandcore`, `commandcore-deploy`, and the managed Production host (not merely disabled by flag):
   - All 21 `browser_*.py` server modules, Standalone Browser MCP tools, routes, provisioning IPC/listeners, CDP/egress proxies, worker orchestrators/attestation/UDS relays.
   - Standalone Browser web assets (`browser-console.*`, `browser-live-v*.html`), Workspace Browser tab/signals/timers/API calls, legacy panel Browser UI, `COMMANDCORE_BROWSER_*` config, obsolete Browser tests/scripts/docs/README screenshots, and Production `cc-browser-v2-*` / `commandcore-public-browser-operator` units, mounts, and env vars (archiving host data first for rollback safety).
@@ -87,7 +87,7 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Acceptance:** Deployed to Production with zero Standalone Browser services, mounts, tools, or UI tabs remaining; all shared desktop/activity/card capabilities verified working.
 
 ### Track 3 — Fully Automated CI/CD (Server-Only vs Native Release Paths)
-- **Status:** In progress.
+- **Status:** Implemented & server-only path verified live (`commandcore-deploy#109`, `#111`, `commandcore#374` `677d0b4d2d78` promoted on Production in 9.08s with zero Menni signing and all 8 signed `0.9.3` feeds preserved; fail-closed `scripts/classify_release_change.py`, non-runtime docs `paths-ignore`, and event-driven `repository_dispatch` hook in `ghcr-publish.yml`). Remaining: live native release proof once Track 4 trust root is approved.
 - **Scope:**
   - **Path A (Server, API, MCP, Workspace, Frontend, Public Site):** Merge to `main` → required CI → immutable GHCR image + provenance → fast automatic admission in `commandcore-deploy` → automatic Production deployment + health verification + rollback-on-failure, reusing existing compatible signed native agent releases with zero offline signing or manual terminal intervention.
   - **Docs-only fast path:** Non-runtime documentation changes do not trigger unnecessary native agent builds or container rebuilds (while published public-site changes do deploy automatically).
@@ -95,7 +95,7 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Acceptance:** Demonstrated live through both a real eligible server-only PR deploying end-to-end with zero manual intervention and a subsequent native release using the automated signing architecture.
 
 ### Track 4 — Automated Secure Native Release Signing
-- **Status:** Planned (next after Tracks 2–3).
+- **Status:** Implemented & validated with isolated ephemeral test keys (`commandcore-deploy#110` → `f780342c77c1`: `scripts/automated_native_signer.py`, `.github/workflows/sign-native-release.yml`, `tests/test_automated_native_signer.py`, `docs/AUTOMATED_RELEASE_SIGNING.md`). Awaiting owner decision on production signing trust root before key activation; existing offline signing key untouched.
 - **Scope:** Design, build, and validate an automated Ed25519 release signing architecture that preserves strict key isolation (never in public repo, never exposed to internet-facing services, never accessible to ordinary CI jobs or untrusted PRs), authenticates/authorizes signing requests, verifies source provenance and exact artifact digests/platform/arch/version, prevents replay and manifest substitution, independently verifies signed outputs, logs an auditable signing history, and supports backup, recovery, rotation, and compromise response.
 - **Governance:** Validate end-to-end with isolated test keys first. Present concrete architecture options and obtain explicit owner decision/approval before any irreversible key migration, trust-root transition, or external paid service. Never silently copy or delete the existing offline private key.
 
@@ -104,11 +104,11 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Acceptance:** The legacy offline signing workstation is retired from routine release operations only after the replacement has successfully signed, published, and deployed a real native release and key recovery has been verified.
 
 ### Track 6 — Production and Self-Hosted Parity
-- **Status:** Re-verification scheduled after Track 2 (Standalone Browser retirement).
+- **Status:** Verified PASS post-Browser-retirement on clean isolated Docker container built from `677d0b4d2d78` (`/healthz` `200`, unauth `/mcp` `401`, `/api/browser/*` `404`, 65 MCP tools with 0 `browser.*` tools, SQLite online backup `PRAGMA integrity_check=ok`, clean restart recovery).
 - **Acceptance:** Clean isolated self-hosted Docker deployment tested end-to-end without Standalone Browser infrastructure, verifying independent domains, TLS, OAuth/MCP, device enrollment, local release trust configuration, backup/restore, and identical security boundaries.
 
 ### Track 7 — Comprehensive Repository and Documentation Cleanup
-- **Status:** Scheduled after Tracks 2–6.
+- **Status:** Complete across `commandcore` and `commandcore-deploy` (`README.md`, `ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/SELF_HOSTING.md`, `docs/SECURITY_AUDIT.md`, `docs/AUTOMATED_RELEASE_SIGNING.md`, `docs/PUBLIC_PROMOTION_RUNBOOK.md`).
 - **Scope:** Reconcile `ROADMAP.md`, `AGENTS.md`, `README.md`, architecture, installation, self-hosting, CI/CD, signing, security model, MCP tool inventory, client guides, platform support, contributing guidelines, troubleshooting/runbooks, and public website copy across both `commandcore` and `commandcore-deploy` so all docs match the verified post-simplification implementation with zero obsolete Browser claims or contradictory statements.
 
 ### Track 8 — Final E2E Acceptance and Safe Private Backend Retirement

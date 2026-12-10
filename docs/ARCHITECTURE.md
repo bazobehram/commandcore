@@ -98,7 +98,7 @@ SQLite tables include devices, grants, enrollment tokens, selection handles, job
 
 ## Capability model
 
-Implemented capability families include filesystem, shell, process, system, transfer, Git, Docker, Linux services/packages/power and Agent update lifecycle. Interactive desktop/screen/keyboard/mouse/clipboard capabilities are experimental and advertised only when a usable backend exists. The **optional managed Browser** has a separate owner-bound worker architecture; it is not an Agent-hosted browser and is not enabled by default. Capability/version advertisement lets old and new Agents coexist. See BROWSER.md (retired pre-V1) for operator prerequisites and deployment limits.
+Implemented capability families include filesystem, shell, process, system, transfer, Git, Docker, Linux services/packages/power and Agent update lifecycle. Interactive desktop/screen/keyboard/mouse/clipboard capabilities are experimental and advertised only when a usable backend exists. Capability/version advertisement lets old and new Agents coexist. Standalone server-side Browser was retired pre-V1; browser interaction takes place through native desktop and application tools on authorized devices.
 
 ## Native Agent
 
@@ -125,12 +125,8 @@ on the server/Agent boundary; the Angular UI is not a security authority.
 | Privileged Linux helper | `agent/` helper implementation and local policy | Root operations require authenticated IPC and explicit local opt-in |
 | Angular workspace UI and session privacy | `apps/workspace-angular/src/app/app.ts`, `api-client.ts`, `session-epoch.ts` | No stale account data after logout/401; no client-side privilege escalation |
 | Legacy operator/recovery UI | `apps/web/panel.js` and related legacy assets | Do not remove recovery workflows before an accepted replacement |
-| Managed Browser orchestration | `browser_gateway.py`, `browser_worker_pool.py`, `browser_worker_binding.py` | OAuth owner binding, verified worker identity, no direct untrusted CDP |
-| Chromium DevTools Protocol command transport and errors | `browser_cdp.py`, `browser_errors.py` | Bounded per-command deadline and explicitly pinned target; neither module decides authorization |
-| First-party Browser viewer and handoff | `browser_viewer.py` and Browser approval/policy modules | Issuer/subject/session checks; private control blocks AI access |
 
-All short server paths in the last two rows are under
-`apps/server/commandcore_server/`. Module size alone is not a refactoring
+Module size alone is not a refactoring
 requirement; add behavior-preserving tests before splitting security-sensitive
 responsibilities. Refer to [DEVELOPMENT.md](DEVELOPMENT.md) and
 [SECURITY_MODEL.md](SECURITY_MODEL.md).
@@ -151,25 +147,12 @@ External AI client -- OAuth JWT --> HTTPS MCP endpoint
                                                            |
                                        optional locally approved root helper
 
-Browser request --> server authorization --> owner-bound worker pool
-                                               | worker proof + egress policy
-                                               v
-                                        isolated Browser worker / Steel
-                                               |
-                                        public HTTPS-only proxy
-                                  (no private/LAN/metadata destinations)
 
 Angular UI -- same-origin session cookie --> server panel/API
        |                                  |
        +-- session-epoch privacy guard    +-- authoritative OAuth/ownership checks
 ```
 
-Browser workers are separately provisioned and operator-attested. They do not
-control the user's existing desktop Chrome. A first-party preview or Browser
-handoff must re-check the OAuth issuer and subject; a known `client_id` is
-not proof of ownership. Physical isolation and proxy policy require deployment
-acceptance beyond passing Python route tests. See
-BROWSER_SECURITY_REVIEW.md (retired pre-V1).
 
 ### Public and private deployments
 

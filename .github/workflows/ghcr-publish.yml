@@ -218,3 +218,19 @@ jobs:
             ${{ runner.temp }}/commandcore-image.txt
             ${{ runner.temp }}/runtime-release-parity.json
             ${{ runner.temp }}/workspace-release/commandcore-workspace.zip
+      - name: Notify private release admission pipeline (event-driven)
+        if: github.repository == 'bazobehram/commandcore' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          DEPLOY_DISPATCH_TOKEN: ${{ secrets.DEPLOY_DISPATCH_TOKEN }}
+          COMMIT: ${{ github.sha }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DEPLOY_DISPATCH_TOKEN}" ]]; then
+            echo "DEPLOY_DISPATCH_TOKEN not configured; relying on scheduled admission."
+            exit 0
+          fi
+          curl -fsSL -X POST             -H "Authorization: Bearer ${DEPLOY_DISPATCH_TOKEN}"             -H "Accept: application/vnd.github+json"             -H "X-GitHub-Api-Version: 2022-11-28"             "https://api.github.com/repos/bazobehram/commandcore-deploy/dispatches"             -d "{"event_type":"ghcr-image-published","client_payload":{"source_commit":"${COMMIT}","image_digest":"${DIGEST}","publication_run_id":"${RUN_ID}"}}"
+          echo "Triggered commandcore-deploy repository_dispatch for ${COMMIT}"
