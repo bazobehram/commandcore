@@ -88,6 +88,7 @@ fn load_policy_at_with_requirement(path: &Path, required: bool) -> LocalPolicy {
             out.configured_max = PermissionProfile::ReadOnly;
             out.policy_error = Some("invalid_or_unreadable_or_untrusted".into());
             out.remote_jobs_enabled = false;
+            apply_update_trust_fallback(&mut out);
             return constrain_environment(out);
         }
     };
@@ -314,10 +315,14 @@ fn read_policy(path: &Path, required: bool) -> Result<Option<Value>, Box<dyn std
         }
         #[cfg(all(windows, feature = "windows-helper-ipc-experimental"))]
         {
-            use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+            use std::os::windows::{
+                fs::{MetadataExt, OpenOptionsExt},
+                io::AsRawHandle,
+            };
             use windows_sys::Win32::Storage::FileSystem::{
                 GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-                FILE_ATTRIBUTE_REPARSE_POINT,
+                FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE,
             };
             if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 return Err("untrusted policy reparse point".into());
@@ -328,9 +333,28 @@ fn read_policy(path: &Path, required: bool) -> Result<Option<Value>, Box<dyn std
             {
                 return Err("untrusted policy link count".into());
             }
+            let parent_path = path.parent().ok_or("no policy parent")?;
+            let parent_dir = fs::OpenOptions::new()
+                .access_mode(FILE_GENERIC_READ)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(parent_path)
+                .map_err(|_| "unreadable Windows policy directory")?;
+            let parent_meta = parent_dir.metadata()?;
+            if !parent_meta.is_dir()
+                || parent_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            {
+                return Err("untrusted Windows policy directory".into());
+            }
+            crate::windows_helper_config::check_acl(
+                &parent_dir,
+                true,
+                crate::windows_helper_config::Readers::NonPrivilegedReadExecute,
+            )
+            .map_err(|_| "untrusted Windows policy directory ACL")?;
             crate::windows_helper_config::check_acl(
                 &file,
-                false,
+                true,
                 crate::windows_helper_config::Readers::NonPrivilegedReadExecute,
             )
             .map_err(|_| "untrusted Windows policy ACL")?;
@@ -415,6 +439,9 @@ pub fn is_allowed(profile: PermissionProfile, tool: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn present_invalid_policy_fails_closed() {
@@ -529,6 +556,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&trust_file, fs::Permissions::from_mode(0o600)).unwrap();
         }
+        let _guard = ENV_LOCK.lock().unwrap();
         env::set_var("COMMANDCORE_AGENT_UPDATE_TRUST_PATH", &trust_file);
         let mut out = LocalPolicy::default();
         apply_update_trust_fallback(&mut out);
@@ -557,6 +585,43 @@ mod tests {
             .update_manifest_origins
             .contains("https://commandcore.app"));
         env::remove_var("COMMANDCORE_AGENT_UPDATE_TRUST_PATH");
+    }
+
+    #[test]
+    fn invalid_policy_fails_closed_while_preserving_update_trust_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy_file = dir.path().join("policy.json");
+        fs::write(&policy_file, "not valid json").unwrap();
+        let trust_file = dir.path().join("update-trust.json");
+        let valid_key = "YjnNiMtQFxG7MhHwXLK4SDD2AiyTjgFVvqoS0t/whWE=";
+        fs::write(
+            &trust_file,
+            serde_json::json!({
+                "update_public_key_b64": valid_key,
+                "update_manifest_origins": ["https://commandcore.app"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&trust_file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let _guard = ENV_LOCK.lock().unwrap();
+        env::set_var("COMMANDCORE_AGENT_UPDATE_TRUST_PATH", &trust_file);
+        let policy = load_policy_at(&policy_file);
+        env::remove_var("COMMANDCORE_AGENT_UPDATE_TRUST_PATH");
+        assert_eq!(policy.configured_max, PermissionProfile::ReadOnly);
+        assert!(!policy.remote_jobs_enabled);
+        assert_eq!(
+            policy.policy_error.as_deref(),
+            Some("invalid_or_unreadable_or_untrusted")
+        );
+        assert_eq!(policy.update_public_key_b64, valid_key);
+        assert!(policy
+            .update_manifest_origins
+            .contains("https://commandcore.app"));
     }
 
     #[test]

@@ -227,7 +227,7 @@
                   </div>
                 }
               </div>
-              @if(d.capabilities?.['policy_error']){<div class="health-warning" role="status">Local policy error: {{d.capabilities?.['policy_error']}}</div>}
+              @if(d.capabilities?.['policy_error']){<div class="health-warning" role="status"><strong>Local policy error ({{d.capabilities?.['policy_error']}}):</strong> {{policyErrorLabel(d.capabilities?.['policy_error'])}}</div>}
               @if(managerError()){<div class="form-error" role="alert">Device management data could not be loaded. Permission controls may be unavailable. <button class="subtle-action" (click)="refresh()">Retry device management ↻</button></div>}
               @if(d.managed_by_me){
                 <div class="permission-editor-box">
@@ -243,9 +243,32 @@
                   @if(permissionError()){<div class="form-error" role="alert">{{permissionError()}}</div>}
                   @if(localFullReady()&&!oauthFullReady()){
                     <div class="scope-upgrade"><span class="scope-upgrade-symbol">↗</span><div><strong>External API connection restriction</strong><p>Full Control requires the OAuth application's requested API scope. Device permissions remain managed here.</p></div><button (click)="beginFullOAuthReconnection()">Reconnect API client</button></div>
-                  } @else if(!localFullReady()){
-                    <p class="local-setup-note">This device cannot currently enable Full Control. Local ceiling: <strong>{{levelName(localCeiling())}}</strong>. Helper: <strong>{{helperReady()?'available':'not ready'}}</strong>. Connection: <strong>{{d.connected?'Online':'Offline'}}</strong>.</p>
-                    <details><summary>Full Control requirements</summary>@if(isWindowsDevice(d)){<p>Full Control needs an online Windows agent with an approved local ceiling and the running CommandCorePrivilegedHelper service. The web panel cannot silently raise these local limits. Re-running the installer preserves your device identity.</p><button type="button" class="subtle-action" (click)="openAdd('windows')">Windows setup guidance ↗</button>}@else{<p>Full Control needs an online Linux agent with an approved local ceiling and healthy privileged helper. The web panel cannot silently raise these local limits. Existing agents retain their identity.</p><button type="button" class="subtle-action" (click)="openAdd('linux')">Linux setup guidance ↗</button>}</details>
+                  } @else if(needsLocalRepair()){
+                    <p class="local-setup-note">Local device capability status — Ceiling: <strong>{{levelName(localCeiling())}}</strong> · Helper: <strong>{{helperReady()?'available':'not ready'}}</strong> · Update trust: <strong>{{updateTrustReady()?'configured':'missing'}}</strong> · Connection: <strong>{{d.connected?'Online':'Offline'}}</strong>.</p>
+                    <div class="local-repair-box" data-testid="local-repair-flow">
+                      <div class="section-eyebrow">EXISTING DEVICE · IDENTITY PRESERVED</div>
+                      <h4>{{d.capabilities?.['policy_error']?'Repair local policy & helper':'Enable Full Control or repair local setup'}}</h4>
+                      @if(isWindowsDevice(d)){
+                        <p>Run this command in normal user PowerShell on <strong>{{d.display_name}}</strong>. It preserves your existing device identity, repairs signed update trust, and requests one Windows Administrator (UAC) approval.</p>
+                        <div class="segmented" role="group" aria-label="Windows local repair action">
+                          <button type="button" [class.active]="windowsRepairMode()==='enable_full'" (click)="windowsRepairMode.set('enable_full')">Enable / Repair Full Control</button>
+                          <button type="button" [class.active]="windowsRepairMode()==='reset_standard'" (click)="windowsRepairMode.set('reset_standard')">Reset to Standard</button>
+                        </div>
+                        <div class="command-copy"><code>{{windowsRepairCmd()}}</code><button type="button" (click)="copy(windowsRepairCmd())">Copy</button></div>
+                        <div class="repair-actions">
+                          <a class="subtle-action" href="/install/windows-standard-ready" download="commandcore-install.ps1">Download Windows installer (.ps1)</a>
+                          <button type="button" class="subtle-action" (click)="refresh(true)">Check device status ↻</button>
+                        </div>
+                        <details><summary>Full Control requirements</summary><p>Full Control needs an online Windows agent with an approved local ceiling and the running CommandCorePrivilegedHelper service. The web panel cannot silently raise these local limits. Repair preserves your device identity.</p><button type="button" class="subtle-action" (click)="openAdd('windows')">Windows setup guidance ↗</button></details>
+                      }@else{
+                        <p>Run this command on <strong>{{d.display_name}}</strong> to install or repair the signed Linux agent, privileged helper, and update trust while preserving your device identity.</p>
+                        <div class="command-copy"><code>{{linuxRepairCmd()}}</code><button type="button" (click)="copy(linuxRepairCmd())">Copy</button></div>
+                        <div class="repair-actions">
+                          <button type="button" class="subtle-action" (click)="refresh(true)">Check device status ↻</button>
+                        </div>
+                        <details><summary>Full Control requirements</summary><p>Full Control needs an online Linux agent with an approved local ceiling and healthy privileged helper. The web panel cannot silently raise these local limits. Existing agents retain their identity.</p><button type="button" class="subtle-action" (click)="openAdd('linux')">Linux setup guidance ↗</button></details>
+                      }
+                    </div>
                   }
                   @if(myGrantNeedsRestore()){<div class="restore-access"><strong>Grant missing for your account</strong><p>The device is still registered. Reconnect your account without reinstalling its agent.</p><button (click)="beginRestoreMyGrant()" [disabled]="permissionBusy()">Restore my access ↗</button></div>}
                 </div>

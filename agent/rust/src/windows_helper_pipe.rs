@@ -118,7 +118,7 @@ fn local_path(path: &Path) -> io::Result<()> {
 /// Open the first, local-only pipe instance with an explicit protected DACL.
 /// The SID must come from independently trusted local owner configuration.
 pub fn create_probe_pipe(path: &Path, owner: &WindowsAccountSid) -> io::Result<NamedPipeServer> {
-    create_pipe_instance(path, owner, true)
+    create_pipe_instance(path, owner, true, 2)
 }
 
 /// The current instance must remain alive until the replacement is created.
@@ -126,13 +126,24 @@ pub(crate) fn create_next_probe_pipe(
     path: &Path,
     owner: &WindowsAccountSid,
 ) -> io::Result<NamedPipeServer> {
-    create_pipe_instance(path, owner, false)
+    create_pipe_instance(path, owner, false, 2)
+}
+
+/// Privileged helper named pipe with headroom for concurrent probes and jobs.
+#[cfg(feature = "windows-helper-service-candidate")]
+pub(crate) fn create_privileged_pipe(
+    path: &Path,
+    owner: &WindowsAccountSid,
+    first: bool,
+) -> io::Result<NamedPipeServer> {
+    create_pipe_instance(path, owner, first, 32)
 }
 
 fn create_pipe_instance(
     path: &Path,
     owner: &WindowsAccountSid,
     first: bool,
+    max_instances: usize,
 ) -> io::Result<NamedPipeServer> {
     local_path(path)?;
     let mut descriptor = null_mut();
@@ -161,7 +172,7 @@ fn create_pipe_instance(
         ServerOptions::new()
             .first_pipe_instance(first)
             .reject_remote_clients(true)
-            .max_instances(2)
+            .max_instances(max_instances)
             .create_with_security_attributes_raw(
                 path,
                 (&mut attrs as *mut SECURITY_ATTRIBUTES).cast(),
@@ -179,24 +190,34 @@ pub fn connect_probe_pipe(path: &Path) -> io::Result<NamedPipeClient> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    // SAFETY: validated NUL-terminated local pipe, non-inheritable handle,
-    // overlapped mode required by Tokio.
-    let handle = unsafe {
-        CreateFileW(
-            name.as_ptr(),
-            CLIENT_ACCESS,
-            0,
-            null(),
-            OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
-            null_mut(),
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
+    // Retry briefly on ERROR_PIPE_BUSY (231) during server pipe-instance handoff.
+    let mut attempts = 0u32;
+    loop {
+        // SAFETY: validated NUL-terminated local pipe, non-inheritable handle,
+        // overlapped mode required by Tokio.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                CLIENT_ACCESS,
+                0,
+                null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                null_mut(),
+            )
+        };
+        if handle != INVALID_HANDLE_VALUE {
+            // SAFETY: transfer ownership of the newly opened overlapped handle.
+            return unsafe { NamedPipeClient::from_raw_handle(handle) };
+        }
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() == Some(231) && attempts < 10 {
+            attempts += 1;
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        return Err(err);
     }
-    // SAFETY: transfer ownership of the newly opened overlapped handle.
-    unsafe { NamedPipeClient::from_raw_handle(handle) }
 }
 
 fn thread_token() -> io::Result<OwnedHandle> {

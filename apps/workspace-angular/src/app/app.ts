@@ -34,7 +34,7 @@ export class App implements OnInit, OnDestroy {
  browserSequence=-1; browserEpoch=0; browserPaused=signal(false); browserPrivateLink=signal(''); 
  overlay=signal<'none'|'add'|'palette'|'confirm'|'pending'|'settings'|'permission-confirm'|'permission-reauthorize'|'grant-confirm'|'restore-confirm'|'audit'>('none');
  commandQuery=signal(''); typedCode=''; grantMyself=true; confirmName=''; confirmation: (()=>Promise<void>)|null=null;
- search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false);
+ search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full');
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
  cancellingJobId=signal('');
  theme=signal<'light'|'dark'>('light');
@@ -128,6 +128,8 @@ export class App implements OnInit, OnDestroy {
    return Object.keys(ranks).find(k=>ranks[k]===Math.min(...layers.map(v=>ranks[v])))||'UNKNOWN';
  });
  canFull=computed(()=>this.localFullReady()&&!!this.selectedDevice()?.managed_by_me);
+ updateTrustReady=computed(()=>this.selectedDevice()?.capabilities?.['agent_update_trust_configured']!==false);
+ needsLocalRepair=computed(()=>{const d=this.selectedDevice();if(!d)return false;return !this.localFullReady()||!!d.capabilities?.['policy_error']||d.capabilities?.['agent_update_trust_configured']===false;});
  canStandard=computed(()=>this.localCeiling()!=='READ_ONLY');
  myGrantNeedsRestore=computed(()=>!!this.selectedDevice()?.managed_by_me&&!this.ownGrant());
  updateAvailable=computed(()=>this.selectedDevice()?.agent_update_available===true);
@@ -368,6 +370,18 @@ export class App implements OnInit, OnDestroy {
   const suffix=this.windowsStandardOnly()?' -NoFullControlPreparation':'';
   return "$setup = Join-Path $env:TEMP ('commandcore-install-' + [Guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri '"+location.origin+"/install/windows-standard-ready' -OutFile $setup; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup"+suffix;
  }
+ windowsRepairCmd():string{
+  const flag=this.windowsRepairMode()==='reset_standard'?' -ResetLocalPolicyToStandard':' -EnableFullControl';
+  return "$setup = Join-Path $env:TEMP ('commandcore-install-' + [Guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri '"+location.origin+"/install/windows-standard-ready' -OutFile $setup; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup"+flag;
+ }
+ linuxRepairCmd():string{
+  return 'curl -fsSL '+location.origin+'/install/linux-ready | bash -s -- --upgrade';
+ }
+ policyErrorLabel(code:string|null|undefined):string{
+  if(!code)return '';
+  if(code==='invalid_or_unreadable_or_untrusted')return 'Local policy file failed ACL/integrity validation; remote jobs are paused until repaired or reset to Standard.';
+  return code;
+ }
  updateBlockerLabel(code:string):string{
   return ({
    no_newer_recommended_release:'Already at or ahead of the recommended release',
@@ -378,7 +392,7 @@ export class App implements OnInit, OnDestroy {
    account_full_grant_required:'Your account grant must allow Full Control',
    local_full_control_required:'Device local ceiling must allow Full Control',
    agent_update_not_supported:'Agent does not advertise remote update support',
-   signed_update_trust_not_configured:'Device local update trust is not configured (re-run installer with --upgrade once)'
+   signed_update_trust_not_configured:'Device local update trust is not configured (use Repair local setup in the Access tab)'
   } as Record<string,string>)[code]||code;
  }
  activeJobs():any[]{return Array.isArray(this.detail()?.active_jobs)?this.detail()!.active_jobs!:[];}

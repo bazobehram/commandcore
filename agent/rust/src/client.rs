@@ -33,7 +33,7 @@ pub type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub async fn connect_authenticated(
     state: &AgentState,
     private_key_b64: &str,
-) -> Result<(Ws, Value)> {
+) -> Result<(Ws, Value, Value)> {
     let key = signing_key_from_seed_b64(private_key_b64).map_err(|e| anyhow!(e))?;
     let mut request = state.agent_url.clone().into_client_request()?;
     request.headers_mut().insert(
@@ -65,9 +65,10 @@ pub async fn connect_authenticated(
         .context("challenge nonce missing")?;
     let signature = sign_b64(&key, &auth_message(&state.device_id, nonce));
     crate::updater::commit_if_activating(VERSION);
+    let caps = capabilities().await;
     let hello = json!({
         "type":"hello","device_id":state.device_id,"protocol_version":PROTOCOL_VERSION,
-        "agent_version":VERSION,"capabilities":capabilities().await,"signature":signature,
+        "agent_version":VERSION,"capabilities":caps,"signature":signature,
     });
     tokio::time::timeout(
         Duration::from_secs(15),
@@ -85,7 +86,7 @@ pub async fn connect_authenticated(
             "Agent authorization rejected: stage=authentication"
         ));
     }
-    Ok((ws, ack))
+    Ok((ws, ack, caps))
 }
 
 pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
@@ -145,7 +146,7 @@ pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
             current.private_key_b64.clone()
         };
         match connect_authenticated(&current, &selected).await {
-            Ok((ws, ack)) => {
+            Ok((ws, ack, caps)) => {
                 if used_pending {
                     let generation = ack
                         .get("key_generation")
@@ -160,7 +161,13 @@ pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
                 }
                 prefer_pending = false;
                 backoff = 1;
-                if let Err(e) = write_health(&health_path(&state_path), &current, true, None) {
+                if let Err(e) = write_health_with_capabilities(
+                    &health_path(&state_path),
+                    &current,
+                    true,
+                    None,
+                    Some(&caps),
+                ) {
                     eprintln!("health marker warning: {e}");
                 }
                 println!(
@@ -171,7 +178,13 @@ pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
                     "CONNECTION",
                     json!({"status":"connected", "device_id":current.device_id}),
                 );
-                let result = run_connection(ws, current.clone(), executor.clone()).await;
+                let result = run_connection(
+                    ws,
+                    current.clone(),
+                    health_path(&state_path),
+                    executor.clone(),
+                )
+                .await;
                 let _ = write_health(
                     &health_path(&state_path),
                     &current,
@@ -215,7 +228,7 @@ pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
     }
 }
 
-async fn run_connection(ws: Ws, state: AgentState, executor: Executor) -> Result<()> {
+async fn run_connection(ws: Ws, state: AgentState, hp: PathBuf, executor: Executor) -> Result<()> {
     let (mut sink, mut stream) = ws.split();
     let (tx, mut rx) = mpsc::channel::<Value>(64);
     let transport_failed = CancellationToken::new();
@@ -238,11 +251,16 @@ async fn run_connection(ws: Ws, state: AgentState, executor: Executor) -> Result
         writer_failed.cancel();
     });
     let hb_tx = tx.clone();
+    let hb_state = state.clone();
+    let hb_health = hp;
     let heartbeat = tokio::spawn(async move {
         loop {
             sleep(Duration::from_secs(15)).await;
+            let live_caps = capabilities().await;
+            let _ =
+                write_health_with_capabilities(&hb_health, &hb_state, true, None, Some(&live_caps));
             if hb_tx
-                .send(json!({"type":"heartbeat","capabilities":capabilities().await}))
+                .send(json!({"type":"heartbeat","capabilities":live_caps}))
                 .await
                 .is_err()
             {
@@ -379,6 +397,16 @@ pub fn write_health(
     connected: bool,
     detail: Option<&str>,
 ) -> Result<()> {
+    write_health_with_capabilities(path, state, connected, detail, None)
+}
+
+pub fn write_health_with_capabilities(
+    path: &Path,
+    state: &AgentState,
+    connected: bool,
+    detail: Option<&str>,
+    caps: Option<&Value>,
+) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -393,6 +421,22 @@ pub fn write_health(
             .as_object_mut()
             .unwrap()
             .insert("detail".into(), Value::String(detail.into()));
+    }
+    if let Some(caps) = caps {
+        if let Some(obj) = payload.as_object_mut() {
+            for key in [
+                "local_max_permission_profile",
+                "configured_max_permission_profile",
+                "privileged_helper",
+                "policy_error",
+                "remote_jobs_enabled",
+                "agent_update_trust_configured",
+            ] {
+                if let Some(val) = caps.get(key) {
+                    obj.insert(key.into(), val.clone());
+                }
+            }
+        }
     }
     #[cfg(target_os = "linux")]
     {

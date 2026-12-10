@@ -253,6 +253,35 @@ pub fn run() -> io::Result<()> {
     Ok(())
 }
 
+/// Unified `commandcore-agent.exe windows-privileged-helper` LocalSystem SCM entrypoint.
+pub fn run_privileged_helper() -> io::Result<()> {
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.len() != 2
+        || args[1] != "windows-privileged-helper"
+        || !current_process_is_local_system()?
+    {
+        return Err(denied());
+    }
+    let mut privileged_name: Vec<u16> = crate::windows_privileged_helper::PRIVILEGED_SERVICE_NAME
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let table = [
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: privileged_name.as_mut_ptr(),
+            lpServiceProc: Some(privileged_service_main),
+        },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: null_mut(),
+            lpServiceProc: None,
+        },
+    ];
+    if unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Read-only test preflight; never creates directories or changes ACLs.
 pub fn candidate_test_directory() -> io::Result<std::path::PathBuf> {
     crate::windows_helper_product_path::checked_product_directory()

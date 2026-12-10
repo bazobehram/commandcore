@@ -559,3 +559,14 @@ html[data-theme="dark"] .topbar{border-bottom-color:#23314a}
 
 html[data-theme="dark"] .form-error{background:rgba(217,75,75,.16);border-color:rgba(242,115,115,.38);color:#ffb4b4}
 html[data-theme="dark"] .health-warning{background:rgba(217,154,43,.16);border-color:rgba(242,188,82,.35);color:#ffd98a}
+
+.local-repair-box{margin-top:14px;padding:16px;border-radius:14px;border:1px solid var(--border);background:var(--surface-muted,#f8fafc);display:grid;gap:10px}
+.local-repair-box h4{margin:0;font-size:15px;font-weight:650;color:var(--ink)}
+.local-repair-box p{margin:0;font-size:13px;line-height:1.5;color:var(--muted)}
+.local-repair-box .segmented{display:inline-flex;gap:6px;flex-wrap:wrap}
+.local-repair-box .segmented button{padding:6px 11px;border-radius:999px;border:1px solid var(--border);background:var(--surface,#fff);color:var(--ink);font-size:12px;cursor:pointer}
+.local-repair-box .segmented button.active{background:var(--accent,#587cb2);border-color:var(--accent,#587cb2);color:#fff}
+.repair-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+:root[data-theme="dark"] .local-repair-box{background:rgba(15,23,42,.55);border-color:rgba(148,163,184,.22)}
+:root[data-theme="dark"] .local-repair-box .segmented button{background:rgba(30,41,59,.85);color:#e2e8f0;border-color:rgba(148,163,184,.28)}
+:root[data-theme="dark"] .local-repair-box .segmented button.active{background:#587cb2;border-color:#587cb2;color:#fff}

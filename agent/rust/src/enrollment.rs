@@ -101,7 +101,7 @@ pub async fn enroll_url(
         && !identity.device_token.is_empty()
         && saved.get("enrollment_id").and_then(Value::as_str).is_some()
     {
-        if let Ok((mut ws, _)) =
+        if let Ok((mut ws, _, _)) =
             client::connect_authenticated(&identity, &identity.private_key_b64).await
         {
             ws.close(None).await?;

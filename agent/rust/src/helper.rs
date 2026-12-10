@@ -460,6 +460,7 @@ pub async fn runtime_capabilities(version: &str) -> Value {
         "agent_update":true,"agent_update_version":"1",
         "configured_max_permission_profile":policy.configured_max.as_str(),
         "policy_error":policy.policy_error,
+        "remote_jobs_enabled":policy.remote_jobs_enabled,
         "local_max_permission_profile":effective.as_str(),
         "privileged_helper_version":probe.get("helper_version").cloned().unwrap_or(Value::Null),
         "filesystem_version":"1","shell_version":"1","process_version":"1","system_version":"1","transfer_version":"1",
