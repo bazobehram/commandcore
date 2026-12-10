@@ -57,6 +57,7 @@ html[data-theme="dark"] .brand-pane{
 .auth-card h1,.auth-card h2{margin:10px 0 8px;font-size:28px;letter-spacing:-.04em;color:var(--text-strong)}
 .subtitle{margin:0 0 24px;font-size:14px;line-height:1.65;color:var(--muted)}
 .primary-button,.secondary-button{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:12px 16px;border-radius:11px;font:inherit;font-size:14px;font-weight:640;cursor:pointer;transition:background .2s,border-color .2s,transform .15s}
+.primary-button svg,.secondary-button svg,.google-mark{width:18px;height:18px;flex:none;display:block}
 .primary-button{background:var(--btn-primary-bg);color:var(--btn-primary-text);border:1px solid transparent}
 .primary-button:hover:not(:disabled){background:var(--btn-primary-hover);transform:translateY(-1px)}
 .secondary-button{background:var(--surface-soft);color:var(--text-strong);border:1px solid var(--line)}

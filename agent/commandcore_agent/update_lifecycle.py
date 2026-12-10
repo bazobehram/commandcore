@@ -67,7 +67,14 @@ def _semver_key(value: str) -> tuple[int, int, int, int, tuple[tuple[int, str], 
         return major, minor, patch, 1, ()
     parts = []
     for part in prerelease.split("."):
-        parts.append((0, f"{int(part):020d}") if part.isdigit() else (1, part))
+        if part.isdigit():
+            parts.append((0, f"{int(part):020d}"))
+        else:
+            m = re.fullmatch(r"([A-Za-z-]+)(0|[1-9][0-9]*)", part)
+            if m:
+                parts.append((1, f"{m.group(1)}.{int(m.group(2)):020d}"))
+            else:
+                parts.append((2, part))
     return major, minor, patch, 0, tuple(parts)
 
 

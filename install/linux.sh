@@ -323,8 +323,11 @@ def version(value):
     for identifier in prerelease.split('.') if prerelease else []:
         if identifier.isdigit():
             if len(identifier)>1 and identifier.startswith('0'): raise SystemExit('Invalid numeric prerelease identifier')
-            identifiers.append((0,int(identifier)))
-        else: identifiers.append((1,identifier))
+            identifiers.append((0,int(identifier),''))
+        else:
+            m=re.fullmatch(r'([A-Za-z-]+)(0|[1-9][0-9]*)',identifier)
+            if m: identifiers.append((1,m.group(1),int(m.group(2))))
+            else: identifiers.append((2,identifier,0))
     return tuple(map(int,found.group(1,2,3)))+(prerelease is None,tuple(identifiers))
 if not sys.argv[1].startswith('releases/') or version(sys.argv[2])<=version(sys.argv[1][9:]): raise SystemExit('Upgrade must be newer than installed release')
 PY

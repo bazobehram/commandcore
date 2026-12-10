@@ -93,7 +93,7 @@ for source in sorted(DOCS.rglob("*")):
         '<meta name="theme-color" content="#f6f8fd">'
         '<link rel="icon" type="image/x-icon" href="/favicon.ico?v=clean-teal-v2">'
         f"<title>{title} · CommandCore Docs</title><style>{style}</style>"
-        '<script src="/site/theme.js?v=public-ui-20261129" defer></script>'
+        '<script src="/site/theme.js?v=unified-20261210" defer></script>'
         '</head><body><nav><div class="nav-left">'
         '<a class="brand" href="/"><img src="/brand/commandcore-mark.png?v=clean-teal-v2" alt="">CommandCore</a>'
         '<a href="/workspace/">Workspace</a>'
