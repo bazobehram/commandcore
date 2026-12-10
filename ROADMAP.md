@@ -345,6 +345,11 @@ Mandatory automated identity policy:
 - The owner will perform final independent device onboarding and usability tests. Do not claim V1 readiness solely because CI is green.
 - After successful final acceptance: release V1, complete OpenAI submission, migrate remaining devices from Private as appropriate, back up and archive Private CommandCore, and decommission the obsolete Private backend without disrupting unrelated services.
 
+**Status (Phase 9 — In Progress, `0.9.1` Pre-V1 Acceptance Release):**
+- Unified visual design across all 6 live surfaces on `https://commandcore.app` (`/`, `/workspace/`, `/identity/login`, `/enroll/`, `/docs/`, `/privacy`, `/terms`) verified PASS in real browser across Light/Dark and Desktop/Mobile.
+- Live Phase 9 testing caught and fixed the `rc9 → rc10` SemVer prerelease comparison defect (`commandcore#368`, `946e5e06b173`).
+- Preparing `0.9.1` as the final pre-V1 acceptance release containing all native fixes (47/47 Rust agent tool parity, Linux `XAUTHORITY`/`XDG_RUNTIME_DIR` desktop discovery, and fixed `rc9 → rc10` SemVer upgrade ordering) for coordinated Menni signing, Netti deployment, and live owner E2E acceptance before cutting `1.0.0`.
+
 ---
 
 ### Phase 10 — Other MCP Platforms and Client Integrations

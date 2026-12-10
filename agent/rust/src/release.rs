@@ -211,6 +211,9 @@ mod tests {
         assert!(require_newer("0.9.0-rc10", "0.9.0-rc9").is_ok());
         assert!(require_newer("0.9.0-rc10", "0.9.0-rc8").is_ok());
         assert!(require_newer("0.9.0-rc9", "0.9.0-rc10").is_err());
+        assert!(require_newer("0.9.1", "0.9.0-rc10").is_ok());
+        assert!(require_newer("0.9.1", "0.9.0-rc9").is_ok());
+        assert!(require_newer("0.9.1-rc10", "0.9.1-rc9").is_ok());
         assert!(require_newer("1.0.0", "1.0.0-rc.10").is_ok());
         assert!(require_newer("1.0.0-rc.2", "1.0.0-rc.10").is_err());
         assert!(require_newer("1.0.0", "1.0.0").is_err());
