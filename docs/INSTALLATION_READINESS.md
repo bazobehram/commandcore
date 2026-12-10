@@ -4,7 +4,7 @@
 assessment, not the current release checklist, an independent security audit,
 or a new platform certification. In particular, the managed Browser status has
 changed since this review. See [platform support](PLATFORM_SUPPORT.md),
-[the Browser guide](BROWSER.md), and the live GitHub CI/release artifacts before
+the Browser guide (retired pre-V1), and the live GitHub CI/release artifacts before
 relying on an earlier conclusion.
 
 ## Verdict

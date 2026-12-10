@@ -225,8 +225,6 @@ describe('Workspace component: authenticated session lifecycle', () => {
     const fixture = await mountWorkspace();
     const component = fixture.componentInstance;
     component.devices.set([{ id: 'fake-device', display_name: 'Synthetic' }]);
-    component.browsers.set([{ client_id: 'synthetic-browser' }]);
-    component.browserFrame.set('synthetic-frame');
     component.activity.set([{ id: 'synthetic-operation' }]);
 
     routes['GET /api/devices'] = { status: 401, body: { detail: 'Expired session' } };
@@ -235,8 +233,6 @@ describe('Workspace component: authenticated session lifecycle', () => {
 
     expect(component.loggedIn()).toBe(false);
     expect(component.devices()).toEqual([]);
-    expect(component.browsers()).toEqual([]);
-    expect(component.browserFrame()).toBe('');
     expect(component.activity()).toEqual([]);
     expect(fixture.nativeElement.querySelector('.login-surface')).not.toBeNull();
     fixture.destroy();
@@ -351,8 +347,6 @@ describe('Workspace component: authenticated session lifecycle', () => {
     const fixture = await mountWorkspace();
     const component = fixture.componentInstance;
     component.devices.set([{ id: 'synthetic-device', display_name: 'Fixture' }]);
-    component.browsers.set([{ client_id: 'fixture-browser' }]);
-    component.browserFrame.set('private-frame');
     component.activity.set([{ tool: 'synthetic-operation' }]);
     const redirect = vi.fn();
     vi.stubGlobal('location', { replace: redirect });
@@ -364,8 +358,6 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(component.loggedIn()).toBe(false);
     expect(component.session()).toBeNull();
     expect(component.devices()).toEqual([]);
-    expect(component.browsers()).toEqual([]);
-    expect(component.browserFrame()).toBe('');
     expect(component.activity()).toEqual([]);
     expect(redirect).toHaveBeenCalledWith('/');
     fixture.destroy();
@@ -461,7 +453,7 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(brand).not.toBeNull();
     expect(brand.getAttribute('aria-label')).toBe('Go to workspace');
 
-    component.view.set('browser');
+    component.view.set('activity');
     brand.click();
     expect(component.view()).toBe('workspace');
     fixture.destroy();

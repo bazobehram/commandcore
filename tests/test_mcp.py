@@ -122,7 +122,7 @@ def test_aliases_advertise_distinct_tool_titles():
         for name in ("commandcore.watch", "commandcore.workspace", "commandcore.viewer")
     ]
     assert len(set(titles)) == len(titles)
-    for name in ("commandcore.workspace", "commandcore.viewer", "browser.search"):
+    for name in ("commandcore.workspace", "commandcore.viewer"):
         tool = by_name[name]
         assert tool["annotations"]["title"] == tool["title"]
         assert tool["_meta"]["openai/toolInvocation/invoking"] == f"{tool['title']}…"
@@ -137,45 +137,6 @@ def test_aliases_advertise_distinct_tool_titles():
         by_name["commandcore.workspace"]["securitySchemes"] == watch["securitySchemes"]
     )
     assert by_name["commandcore.viewer"]["_meta"]["ui"]["visibility"] == ["app"]
-
-
-@pytest.mark.asyncio
-async def test_browser_close_schema_preserves_stale_session_guard():
-    handler = MCPHandler(
-        SimpleNamespace(), SimpleNamespace(inc=lambda _: None), "candidate"
-    )
-
-    async def receive():
-        return {
-            "type": "http.request",
-            "body": json.dumps(
-                {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
-            ).encode(),
-            "more_body": False,
-        }
-
-    request = Request(
-        {"type": "http", "method": "POST", "path": "/mcp", "headers": []},
-        receive,
-    )
-    principal = Principal(
-        "owner", "client", "oauth2", ("commandcore:standard",), "https://idp.test"
-    )
-    response = await handler.handle(request, principal)
-    tools = json.loads(response.body)["result"]["tools"]
-    close = next(tool for tool in tools if tool["name"] == "browser.close")
-    assert close["inputSchema"] == {
-        "type": "object",
-        "properties": {
-            "session_ref": {"type": "string", "maxLength": 128},
-            "expected_session_id": {"type": "string", "minLength": 1, "maxLength": 128},
-        },
-        "required": [],
-        "additionalProperties": False,
-    }
-    assert {"type": "oauth2", "scopes": ["commandcore:standard"]} in close[
-        "securitySchemes"
-    ]
 
 
 @pytest.mark.asyncio
@@ -263,7 +224,7 @@ def test_tool_risk_annotations_cover_overwrites_public_web_and_read_only_docker(
     from commandcore_server.tools import TOOL_DEFINITIONS
 
     by_name = {tool["name"]: tool["annotations"] for tool in TOOL_DEFINITIONS}
-    for name in ("fs.write", "fs.patch", "fs.copy", "package.install", "browser.close"):
+    for name in ("fs.write", "fs.patch", "fs.copy", "package.install"):
         assert by_name[name]["readOnlyHint"] is False
         assert by_name[name]["destructiveHint"] is True
 
@@ -271,46 +232,14 @@ def test_tool_risk_annotations_cover_overwrites_public_web_and_read_only_docker(
         "docker.ps",
         "docker.inspect",
         "docker.logs",
-        "browser.observe",
-        "browser.elements",
-        "browser.links",
     ):
         assert by_name[name]["readOnlyHint"] is True
         assert by_name[name]["destructiveHint"] is False
 
     definitions = {tool["name"]: tool for tool in TOOL_DEFINITIONS}
-    standard_scope = definitions["browser.open"]["securitySchemes"]
     full_scope = [{"type": "oauth2", "scopes": ["commandcore:full"]}]
     for name in ("docker.ps", "docker.inspect", "docker.logs"):
         assert definitions[name]["securitySchemes"] == full_scope
-    for name in ("browser.observe", "browser.elements", "browser.links"):
-        assert definitions[name]["securitySchemes"] == standard_scope
-
-    for name in (
-        "browser.open",
-        "browser.observe",
-        "browser.elements",
-        "browser.frame",
-        "browser.move",
-        "browser.click",
-        "browser.type",
-        "browser.keypress",
-        "browser.scroll",
-        "browser.links",
-        "browser.follow",
-        "browser.back",
-        "browser.forward",
-    ):
-        assert by_name[name]["openWorldHint"] is True
-
-    handler = MCPHandler(
-        SimpleNamespace(), SimpleNamespace(inc=lambda _: None), "candidate"
-    )
-    browser_search = next(
-        tool for tool in handler.definitions if tool["name"] == "browser.search"
-    )
-    assert browser_search["annotations"]["openWorldHint"] is True
-    assert browser_search["securitySchemes"] == standard_scope
 
 
 def test_modern_results_can_be_stamped_with_server_info():

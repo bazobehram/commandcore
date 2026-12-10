@@ -47,7 +47,7 @@ A passing fixture does not by itself establish:
 - interactive desktop support;
 - arbitrary website automation or a turnkey managed Browser deployment;
   the optional managed Browser requires separately provisioned, verified
-  isolation and owner-control boundaries (see [Browser guide](BROWSER.md));
+  isolation and owner-control boundaries (see Browser guide (retired pre-V1));
 - compatibility with every OAuth provider or MCP client;
 - safety of enabling privileged tools on unrelated production workloads.
 

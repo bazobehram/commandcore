@@ -11,6 +11,7 @@ on:
       - 'scripts/verify_windows_helper_probe_release.py'
       - 'scripts/verify_native_agent_release.py'
       - 'install/windows.ps1'
+      - 'install/uninstall-windows.ps1'
       - 'scripts/package_installers.py'
       - 'scripts/windows_signed_installer*.py'
       - 'scripts/windows_signed_installer*.ps1'

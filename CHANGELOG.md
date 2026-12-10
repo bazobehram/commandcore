@@ -97,7 +97,7 @@ available in the repository.
 - At this 2026-10-05 release-candidate milestone, managed Browser support had
   not yet been delivered. A later, optional Linux managed Browser exists in the
   source, but remains operator-provisioned and subject to separate isolation
-  requirements; see [Managed Browser](docs/BROWSER.md).
+  requirements; see Managed Browser (retired pre-V1).
 - A public 1.0 compatibility promise has not yet been declared.
 
 ## Engineering lineage

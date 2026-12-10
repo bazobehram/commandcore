@@ -17,9 +17,6 @@ names = [
     "git.status",
     "process.start",
     "docker.ps",
-    "browser.open",
-    "browser.watch",
-    "browser.frame",
     "shell.exec",
     "activity.feed",
 ]
@@ -92,12 +89,9 @@ class ReceiptTests(unittest.IsolatedAsyncioTestCase):
             "git.status",
             "process.start",
             "docker.ps",
-            "browser.open",
         ):
             self.assertEqual(self.h.ui_specs[name][0], m.RECEIPT_UI_URI, name)
         self.assertNotIn("shell.exec", m.RECEIPT_TOOLS)
-        self.assertNotEqual(self.h.ui_specs["browser.watch"][0], m.RECEIPT_UI_URI)
-        self.assertNotIn("browser.frame", self.h.ui_specs)
         self.assertNotIn("activity.feed", self.h.ui_specs)
         for name in ("devices.list", "system.metrics"):
             d = next(d for d in self.h.definitions if d["name"] == name)

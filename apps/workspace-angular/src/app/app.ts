@@ -5,7 +5,7 @@ import { request } from './api-client';
 import { SessionEpoch, isUnauthorized } from './session-epoch';
 import { deviceDisplayRole, deviceDisplayType, deviceDisplayOS, deviceDisplayOSSymbol, isDeviceDisplayRole } from './device-presentation';
 
-type View = 'workspace'|'hardware'|'browser'|'activity'|'access'|'files';
+type View = 'workspace'|'hardware'|'activity'|'access'|'files';
 type Device = {
  id:string; display_name:string; hostname?:string; platform?:string; architecture?:string;
  status?:string; connected?:boolean; revoked_at?:string|null; is_owner?:boolean; approved_at?:string; agent_protocol_version?:string; key_generation?:number|string; recommended_agent_version?:string; agent_update_available?:boolean; agent_update?:{state?:string;installed_version?:string|null;recommended_version?:string|null;available?:boolean;can_start?:boolean;blockers?:string[]};
@@ -14,7 +14,6 @@ type Device = {
 };
 type Inspect = {system_info?:Record<string,any>;system_metrics?:Record<string,any>};
 type Pending = {id:string;metadata?:Record<string,any>;verification_code?:string;expires_at?:number};
-type BrowserSession = {client_id:string; session_id?:string;state?:string;title?:string};
 @Component({
  selector:'app-root', standalone:true, imports:[CommonModule,FormsModule],
  templateUrl:'./app.html'
@@ -29,9 +28,6 @@ export class App implements OnInit, OnDestroy {
  selected=signal(0); view=signal<View>('workspace'); inspect=signal<Inspect|null>(null);
  activity=signal<any[]>([]); activityLoading=signal(false); activityLoaded=signal(false); activityError=signal('');
  activityFilter=signal(''); activityPage=signal(1); readonly activityPageSize=12;
- browsers=signal<BrowserSession[]>([]);
- browserClient=signal(''); browserFrame=signal(''); browserPage=signal(''); browserAction=signal(''); browserState=signal('idle'); browserBusy=signal(false);
- browserSequence=-1; browserEpoch=0; browserPaused=signal(false); browserPrivateLink=signal(''); 
  overlay=signal<'none'|'add'|'palette'|'confirm'|'pending'|'settings'|'permission-confirm'|'permission-reauthorize'|'grant-confirm'|'restore-confirm'|'audit'>('none');
  commandQuery=signal(''); typedCode=''; grantMyself=true; confirmName=''; confirmation: (()=>Promise<void>)|null=null;
  search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full'); lastRevokedDevice=signal<{name:string;isWindows:boolean}|null>(null);
@@ -43,9 +39,9 @@ export class App implements OnInit, OnDestroy {
  selectedGrantSubject=''; grantToRemove=''; awaitingGrantRemoval=false;
  audit=signal<any[]>([]); auditBusy=signal(false);
  detail=signal<Device|null>(null); detailedDeviceId='';
- capabilities=['filesystem','shell','process','git','docker','services','packages','system_power','browser','desktop','screen','keyboard','mouse','clipboard','agent_update','privileged_helper'];
+ capabilities=['filesystem','shell','process','git','docker','services','packages','system_power','desktop','screen','keyboard','mouse','clipboard','agent_update','privileged_helper'];
  private staleInspect=0; private staleActivity=0;
- private timer:any; private metricsTimer:any; private browserTimer:any; private fastTimer:any; private activityTimer:any; private browserSessionsTimer:any;
+ private timer:any; private metricsTimer:any; private fastTimer:any; private activityTimer:any;
  private deviceRefreshStarted=0; private deviceRefreshApplied=0;
  private fastBusy=false; private jobsBusy=false; private jobsTimer:any; private destroyed=false;
  private modalReturnFocus:HTMLElement|null=null;
@@ -135,7 +131,7 @@ export class App implements OnInit, OnDestroy {
  updateAvailable=computed(()=>this.selectedDevice()?.agent_update_available===true);
  tabs:{key:View;label:string;icon:string}[]=[
   {key:'workspace',label:'Workspace',icon:'◈'}, {key:'hardware',label:'Hardware',icon:'▤'},
-  {key:'browser',label:'Browser',icon:'◎'},{key:'activity',label:'Activity',icon:'≋'},
+  {key:'activity',label:'Activity',icon:'≋'},
   {key:'access',label:'Access',icon:'◇'},{key:'files',label:'Files',icon:'▦'}
  ];
  constructor(){
@@ -151,7 +147,7 @@ export class App implements OnInit, OnDestroy {
  initTheme(){let t:'light'|'dark'='light';try{const s=localStorage.getItem('cc-theme');if(s==='dark'||s==='light')t=s;}catch{}this.applyTheme(t);}
  toggleTheme(){const next=this.theme()==='dark'?'light':'dark';try{localStorage.setItem('cc-theme',next);}catch{}this.applyTheme(next);}
  private applyTheme(t:'light'|'dark'){this.theme.set(t);if(typeof document!=='undefined'&&document.documentElement){document.documentElement.dataset['theme']=t;}}
- ngOnDestroy(){this.destroyed=true;this.sessionEpoch.end();clearInterval(this.timer);clearInterval(this.fastTimer);clearInterval(this.jobsTimer);clearInterval(this.activityTimer);clearInterval(this.browserSessionsTimer);clearInterval(this.metricsTimer);clearInterval(this.browserTimer);document.removeEventListener('visibilitychange',this.onResume);window.removeEventListener('focus',this.onResume);window.removeEventListener('online',this.onResume);window.removeEventListener('keydown',this.onKey);window.removeEventListener('beforeinstallprompt',this.onInstall as any);this.modalReturnFocus=null;}
+ ngOnDestroy(){this.destroyed=true;this.sessionEpoch.end();clearInterval(this.timer);clearInterval(this.fastTimer);clearInterval(this.jobsTimer);clearInterval(this.activityTimer);clearInterval(this.metricsTimer);document.removeEventListener('visibilitychange',this.onResume);window.removeEventListener('focus',this.onResume);window.removeEventListener('online',this.onResume);window.removeEventListener('keydown',this.onKey);window.removeEventListener('beforeinstallprompt',this.onInstall as any);this.modalReturnFocus=null;}
  private syncDialogFocus(state:string){
   if(this.destroyed||this.overlay()!==state)return;
   if(state==='none'){
@@ -204,7 +200,7 @@ export class App implements OnInit, OnDestroy {
   }
  };
  private onInstall=(event:Event)=>{event.preventDefault();this.installPrompt=event;};
- private onResume=()=>{if(!document.hidden&&this.loggedIn()){void this.refreshDeviceStates();void this.refresh(true);void this.loadSelectedJobs();if(this.view()==='activity'||this.view()==='workspace'||this.view()==='files')void this.loadActivity();if(this.view()==='browser')void this.loadBrowserSessions();}};
+ private onResume=()=>{if(!document.hidden&&this.loggedIn()){void this.refreshDeviceStates();void this.refresh(true);void this.loadSelectedJobs();if(this.view()==='activity'||this.view()==='workspace'||this.view()==='files')void this.loadActivity();}};
  toggleAccount(){this.overlay.set('none');this.accountMenu.update(x=>!x);}
 
  mobileFocusWorkspace(){if(typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(max-width:720px)').matches){requestAnimationFrame(()=>document.querySelector('.workspace-frame')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth',block:'start'}));}}
@@ -212,13 +208,10 @@ export class App implements OnInit, OnDestroy {
  /** Clear user-specific cached data immediately when authentication ends. */
  private endSession(message=''){
   this.sessionEpoch.end();
-  this.staleInspect++;this.staleActivity++;this.browserEpoch++;
+  this.staleInspect++;this.staleActivity++;
   this.loggedIn.set(false);this.session.set(null);this.error.set(message);
   this.devices.set([]);this.pending.set([]);this.detail.set(null);this.inspect.set(null);
   this.activity.set([]);this.activityLoaded.set(false);this.activityError.set('');
-  this.browsers.set([]);this.browserClient.set('');this.browserFrame.set('');
-  this.browserPrivateLink.set('');this.browserPage.set('');this.browserAction.set('');
-  this.browserState.set('idle');this.browserBusy.set(false);this.browserSequence=-1;
   this.jobsById.set({});this.audit.set([]);this.roleOverrides.set({});this.lastRevokedDevice.set(null);
   this.pendingPermission=null;this.confirmation=null;this.typedCode='';this.grantSubject='';
   this.grantToRemove='';this.selectedGrantSubject='';this.commandQuery.set('');
@@ -234,9 +227,7 @@ export class App implements OnInit, OnDestroy {
    this.jobsTimer=setInterval(()=>{if(!document.hidden)void this.refreshActiveJobs();},8000);
    void this.refreshActiveJobs();
    this.metricsTimer=setInterval(()=>{if(this.loggedIn()&&!document.hidden&&(this.view()==='workspace'||this.view()==='hardware'))void this.loadInspect();},45000);
-   this.browserSessionsTimer=setInterval(()=>{if(this.loggedIn()&&!document.hidden&&this.view()==='browser')void this.loadBrowserSessions();},10000);
-   this.browserTimer=setInterval(()=>{if(this.loggedIn()&&!document.hidden&&this.view()==='browser'&&!this.browserPaused())void this.refreshBrowserFrame();},2800);
-   document.addEventListener('visibilitychange',this.onResume);window.addEventListener('focus',this.onResume);window.addEventListener('online',this.onResume);
+     document.addEventListener('visibilitychange',this.onResume);window.addEventListener('focus',this.onResume);window.addEventListener('online',this.onResume);
   }catch(e){if(isUnauthorized(e))this.endSession('Session expired. Sign in again.');else if(!this.loggedIn())this.error.set(this.err(e));else this.message(this.err(e));}finally{this.loading.set(false);}
  }
  async signOut(){
@@ -317,8 +308,8 @@ export class App implements OnInit, OnDestroy {
   }catch(e){if(!this.sessionEpoch.isCurrent(sessionVersion))return;if(isUnauthorized(e))this.endSession('Your session expired. Sign in again to continue.');else if(!quiet)this.message('Devices: '+this.err(e));}
  }
  async move(step:number){const n=this.devices().length;if(!n)return;await this.select((this.selected()+step+n)%n);}
- async select(i:number){this.selected.set(i);this.detail.set(null);this.inspect.set(null);this.resetActivity();this.browserFrame.set('');this.permissionError.set('');this.updateStatus.set('');this.updateError.set('');this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';this.mobileFocusWorkspace();if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
- async show(view:View){this.view.set(view);this.accountMenu.set(false);this.overlay.set('none');this.mobileFocusWorkspace();if(view==='hardware'||(view==='workspace'&&!this.inspect()))await this.loadInspect();if(view==='access')this.onAccess();if(view==='activity'||view==='workspace'||view==='files')await this.loadActivity();if(view==='browser')await this.loadBrowserSessions();}
+ async select(i:number){this.selected.set(i);this.detail.set(null);this.inspect.set(null);this.resetActivity();this.permissionError.set('');this.updateStatus.set('');this.updateError.set('');this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';this.mobileFocusWorkspace();if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
+ async show(view:View){this.view.set(view);this.accountMenu.set(false);this.overlay.set('none');this.mobileFocusWorkspace();if(view==='hardware'||(view==='workspace'&&!this.inspect()))await this.loadInspect();if(view==='access')this.onAccess();if(view==='activity'||view==='workspace'||view==='files')await this.loadActivity();}
  async loadInspect(){const sessionVersion=this.sessionEpoch.snapshot();const device=this.selectedDevice();if(!device)return;if(!this.deviceOnline(device)){this.inspect.set(null);return;}
   const generation=++this.staleInspect;
   try{const result=await request<Inspect>('/api/devices/'+encodeURIComponent(device.id)+'/inspect','POST');if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleInspect&&this.selectedDevice()?.id===device.id)this.inspect.set(result);}catch{if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleInspect)this.inspect.set(null);}
@@ -330,32 +321,6 @@ export class App implements OnInit, OnDestroy {
   this.activity.set(Array.isArray(result)?result:Array.isArray(result.events)?result.events:Array.isArray(result.activity)?result.activity:Array.isArray(result.rows)?result.rows:[]);
   this.activityPage.set(Math.min(this.activityPage(),Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize))));
  }catch(e){if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleActivity){this.activityError.set(this.err(e));this.activityLoaded.set(true);}}finally{if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleActivity)this.activityLoading.set(false);}}
- async loadBrowserSessions(){const sessionVersion=this.sessionEpoch.snapshot();if(!this.sessionEpoch.isCurrent(sessionVersion))return;try{const result=await request<any>('/api/browser/sessions');if(!this.sessionEpoch.isCurrent(sessionVersion))return;this.browsers.set(result.sessions||[]);
-  const existing=this.browserClient();const next=(result.sessions||[]).find((s:BrowserSession)=>s.client_id===existing)?.client_id || result.sessions?.[0]?.client_id || '';
-  if(next!==existing){this.browserEpoch++;this.browserClient.set(next);this.browserSequence=-1;this.browserFrame.set('');this.browserPrivateLink.set('');this.browserPage.set('');}
-  if(next)await this.refreshBrowserFrame();else {this.browserFrame.set('');this.browserPrivateLink.set('');this.browserState.set(result.enabled===false?'unavailable':'empty');}
- }catch(e){if(this.sessionEpoch.isCurrent(sessionVersion)){this.browsers.set([]);this.browserState.set('unavailable');this.message(this.err(e));}}}
- async chooseBrowser(id:string){this.browserEpoch++;this.browserClient.set(id);this.browserSequence=-1;this.browserFrame.set('');this.browserPrivateLink.set('');this.browserPage.set('');await this.refreshBrowserFrame();}
- async refreshBrowserFrame(){const sessionVersion=this.sessionEpoch.snapshot();const id=this.browserClient(),epoch=this.browserEpoch;if(!id||this.browserPaused()||this.browserState()==='requesting_human')return;
-  try{const data=await request<any>('/api/browser/frame?client_id='+encodeURIComponent(id)+'&after_sequence='+this.browserSequence);
-   if(!this.sessionEpoch.isCurrent(sessionVersion)||this.browserClient()!==id||this.browserEpoch!==epoch||this.browserPaused())return;const state=String(data.state||'ready');this.browserState.set(state);this.browserBusy.set(data.busy===true);
-   if(state==='awaiting_human'){this.browserFrame.set('');this.browserPage.set('Private human control is active');return;}
-   this.browserPrivateLink.set('');
-   if(data.changed&&typeof data.screenshot_base64==='string'&&/^[A-Za-z0-9+/=]+$/.test(data.screenshot_base64)){
-    this.browserFrame.set('data:image/png;base64,'+data.screenshot_base64);
-    this.browserSequence=Number.isInteger(data.sequence)?data.sequence:this.browserSequence;
-    this.browserPage.set(String(data.title||'')+(data.url?' · '+String(data.url):''));
-   }
-   this.browserAction.set(String(data.action||''));
-  }catch(e){if(!this.sessionEpoch.isCurrent(sessionVersion)||this.browserClient()!==id||this.browserEpoch!==epoch||this.browserPaused())return;this.browserState.set('unavailable');this.message('Browser: '+this.err(e));}
- }
- async handoff(){const sessionVersion=this.sessionEpoch.snapshot();if(!this.sessionEpoch.isCurrent(sessionVersion)||!this.browserClient()||this.browserState()==='awaiting_human'||this.browserState()==='requesting_human')return;const id=this.browserClient(),epoch=++this.browserEpoch;this.browserFrame.set('');this.browserState.set('requesting_human');this.browserBusy.set(true);try{
-  const data=await request<any>('/api/browser/handoff','POST',{client_id:id});
-  if(!this.sessionEpoch.isCurrent(sessionVersion)||this.browserClient()!==id||this.browserEpoch!==epoch)return;
-  if(typeof data.handoff_path!=='string'||!/^\/browser\/console\/[A-Za-z0-9_-]+$/.test(data.handoff_path))throw Error('Invalid private-control URL');
-  this.browserPrivateLink.set(data.handoff_path);this.browserFrame.set('');this.browserState.set('awaiting_human');this.browserBusy.set(false);
-  this.message('Private control is ready. Open it to sign in or approve, then resume AI control there.');
- }catch(e){if(this.sessionEpoch.isCurrent(sessionVersion)&&this.browserClient()===id&&this.browserEpoch===epoch){this.browserState.set('unavailable');this.browserBusy.set(false);void this.loadBrowserSessions();}if(this.sessionEpoch.isCurrent(sessionVersion))this.message(this.err(e));}}
  async checkInstall(){this.installChecked.set(false);this.helperAvailable.set(false);this.standardAvailable.set(false);const available=async(path:string)=>{try{return (await fetch(path,{method:'HEAD',credentials:'same-origin',cache:'no-store'})).ok;}catch{return false;}};const [full,standard]=await Promise.all([available('/install/linux-ready'),available('/install/linux-standard-ready')]);this.helperAvailable.set(full);this.standardAvailable.set(standard);this.installChecked.set(true);}
  openAdd(platform?:'linux'|'windows'){const visitor=typeof navigator!=='undefined'&&/Windows/i.test(navigator.userAgent)?'windows':'linux';this.installPlatform.set(platform||visitor);this.migratePrivate.set(false);this.windowsStandardOnly.set(false);this.overlay.set('add');if(this.installPlatform()==='linux')void this.checkInstall();else void this.checkWindowsInstall();}
  async checkWindowsInstall(){
@@ -556,7 +521,7 @@ export class App implements OnInit, OnDestroy {
  async revokeDevice(){const d=this.selectedDevice();if(!d)return;const revokedInfo={name:d.display_name||d.id,isWindows:this.isWindowsDevice(d)};try{await request('/api/managed-devices/'+encodeURIComponent(d.id)+'/revoke','POST');this.lastRevokedDevice.set(revokedInfo);this.message('Device revoked. Run the uninstall or re-enroll command below on the machine.');await this.refresh();}catch(e){this.message(this.err(e));throw e;}}
  async renameDevice(name:string){const d=this.selectedDevice();if(!d||!name.trim())return;try{await request('/api/managed-devices/'+encodeURIComponent(d.id),'PATCH',{display_name:name.trim()});this.message('Name updated');await this.refresh();this.renameValue=name.trim();}catch(e){this.message(this.err(e));}}
  isWindowsDevice(d:Device|null|undefined):boolean{return /win/i.test(String(d?.platform||d?.capabilities?.['platform']||''));}
- runPalette(term:string){const q=term.toLowerCase();this.overlay.set('none');if(q.includes('pending')||q.includes('approv'))this.openPending();else if(q.includes('browser'))void this.show('browser');else if(q.includes('activity'))void this.show('activity');else if(q.includes('hardware'))void this.show('hardware');else if(q.includes('access')||q.includes('permission'))void this.show('access');else if(q.includes('device')||q.includes('add'))this.openAdd();else if(q.includes('file'))void this.show('files');else void this.show('workspace');}
+ runPalette(term:string){const q=term.toLowerCase();this.overlay.set('none');if(q.includes('pending')||q.includes('approv'))this.openPending();else if(q.includes('activity'))void this.show('activity');else if(q.includes('hardware'))void this.show('hardware');else if(q.includes('access')||q.includes('permission'))void this.show('access');else if(q.includes('device')||q.includes('add'))this.openAdd();else if(q.includes('file'))void this.show('files');else void this.show('workspace');}
  message(value:string){this.notice.set(value);setTimeout(()=>{if(this.notice()===value)this.notice.set('');},6500);}
  err(e:unknown){return e instanceof Error?e.message:String(e);}
  pct(n:any){return Number.isFinite(+n)?Math.max(0,Math.min(100,+n)):0;}

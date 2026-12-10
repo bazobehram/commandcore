@@ -234,7 +234,7 @@
     "title": "Write clipboard"
   },
   "commandcore.watch": {
-    "description": "Combined, read-only MCP Apps dashboard with Live Activity and optional Live Browser monitor. Browser control still requires its own OAuth scope.",
+    "description": "Read-only MCP Apps dashboard with Live Activity for enrolled devices.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -401,7 +401,7 @@
     "title": "Read live execution timeline"
   },
   "execution.timeline.watch": {
-    "description": "Open one conversation-scoped live operation timeline with verified device activity, bounded authorized terminal output and file summaries. Activity and Browser existing views remain available.",
+    "description": "Open one conversation-scoped live operation timeline with verified device activity, bounded authorized terminal output and file summaries.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},

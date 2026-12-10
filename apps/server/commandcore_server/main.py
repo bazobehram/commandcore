@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -26,15 +25,6 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .agent_gateway import AgentManager
 from .auth import ADMIN_SCOPE, ALL_SCOPES, OAuthSettings, OAuthVerifier, scope_allows
-from .browser_console import install_browser_console
-from .browser_gateway import BROWSER_TOOL_NAMES, BrowserGateway
-from .browser_provision_api import BrowserOAuthProvisioner
-from .browser_viewer import install_browser_viewer
-from .browser_worker_attestation import WorkerAttestationVerifier
-from .browser_worker_attestation_ed25519 import Ed25519WorkerAttestationVerifier
-from .browser_worker_binding import BrowserWorkerBinding
-from .browser_worker_dynamic import RefreshingOwnerBrowserWorkerPool
-from .browser_worker_pool import OwnerBrowserWorkerPool
 from .config import Settings
 from .db import Database, token_hash
 from .fleet import FleetRolloutService
@@ -59,116 +49,14 @@ validate_pilot(settings)
 db = Database(settings.db_path)
 metrics = Metrics()
 agents = AgentManager(db, metrics, settings.max_job_output_bytes)
-browser = (
-    (
-        RefreshingOwnerBrowserWorkerPool(
-            settings.browser_worker_manifest,
-            settings.browser_worker_binding_key,
-            settings.browser_allow_hosts,
-            settings.public_base_url,
-            relay_root=(
-                settings.browser_uds_relay_root
-                if settings.browser_uds_relay_enabled
-                else ""
-            ),
-            relay_operator_uid=settings.browser_uds_relay_operator_uid,
-            relay_operator_gid=settings.browser_uds_relay_operator_gid,
-            publication_identity=(
-                (
-                    settings.browser_uds_relay_operator_uid,
-                    settings.browser_publication_gid,
-                )
-                if settings.browser_uds_relay_enabled
-                else None
-            ),
-            attestation=Ed25519WorkerAttestationVerifier(
-                settings.browser_attestation_path,
-                settings.browser_attestation_public_key,
-            ),
-        )
-        if settings.browser_dynamic_workers_enabled
-        else OwnerBrowserWorkerPool.from_manifest(
-            settings.browser_worker_manifest,
-            settings.browser_worker_binding_key,
-            settings.browser_allow_hosts,
-            settings.public_base_url,
-            attestation=(
-                (
-                    Ed25519WorkerAttestationVerifier(
-                        settings.browser_attestation_path,
-                        settings.browser_attestation_public_key,
-                    )
-                    if settings.browser_attestation_public_key
-                    else WorkerAttestationVerifier(
-                        settings.browser_attestation_path,
-                        settings.browser_attestation_key,
-                    )
-                )
-                if settings.oauth_enabled
-                else None
-            ),
-        )
-    )
-    if settings.browser_enabled and settings.browser_worker_manifest
-    else (
-        BrowserGateway(
-            base_url=settings.browser_steel_url,
-            cdp_url=settings.browser_cdp_url,
-            allow_hosts=settings.browser_allow_hosts,
-            public_base_url=settings.public_base_url,
-            egress_proxy_url=settings.browser_egress_proxy_url,
-            worker_binding=(
-                BrowserWorkerBinding(
-                    settings.browser_worker_binding_path,
-                    settings.browser_worker_id,
-                    settings.browser_worker_binding_key,
-                    require_claimed=settings.oauth_enabled,
-                )
-                if settings.browser_worker_binding_path
-                else None
-            ),
-        )
-        if settings.browser_enabled
-        else None
-    )
-)
-provisioner = (
-    BrowserOAuthProvisioner(
-        worker_pool=browser,
-        provision_secret_path=settings.browser_provision_key_file,
-        socket_path=settings.browser_provision_socket,
-        operator_uid=settings.browser_provision_operator_uid,
-        operator_gid=settings.browser_provision_operator_gid,
-    )
-    if settings.browser_enabled and settings.browser_provision_api_enabled
-    else None
-)
 tools = ToolService(
     db,
     agents,
     settings.selection_ttl_seconds,
-    browser=browser,
     public_base_url=settings.public_base_url,
-    browser_provisioner=provisioner,
 )
-visible_tools = (
-    TOOL_DEFINITIONS
-    if browser
-    else [t for t in TOOL_DEFINITIONS if t["name"] not in BROWSER_TOOL_NAMES]
-)
-visible_core_tools = CORE_TOOL_DEFINITIONS + (
-    [
-        {
-            **t,
-            "description": "CommandCore canonical endpoint /mcp/core. "
-            + t["description"],
-        }
-        for t in TOOL_DEFINITIONS
-        if t["name"] in BROWSER_TOOL_NAMES
-    ]
-    if browser
-    else []
-)
+visible_tools = TOOL_DEFINITIONS
+visible_core_tools = CORE_TOOL_DEFINITIONS
 fleet = FleetRolloutService(db, agents)
 branding_icons = [
     {
@@ -463,21 +351,9 @@ async def heartbeat_monitor() -> None:
         db.expire_stale_devices(time.time() - settings.heartbeat_timeout_seconds)
 
 
-async def browser_idle_monitor() -> None:
-    while True:
-        await asyncio.sleep(30)
-        if browser is not None:
-            try:
-                await tools.expire_idle_browser_sessions()
-            except Exception:  # noqa: BLE001 - keep the cleanup monitor alive, no details
-                logging.getLogger(__name__).warning("Browser idle cleanup deferred")
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     tasks = [asyncio.create_task(heartbeat_monitor())]
-    if browser is not None:
-        tasks.append(asyncio.create_task(browser_idle_monitor()))
     try:
         yield
     finally:
@@ -494,7 +370,7 @@ app = FastAPI(title="CommandCore", version=__version__, lifespan=lifespan)
 
 
 @app.middleware("http")
-async def browser_security(request: Request, call_next):
+async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -532,10 +408,6 @@ enrollment_service = install_routes(
     web_asset("onboarding.html"),
     agents,
 )
-
-
-install_browser_console(app, browser, require_principal, _same_origin, db)
-install_browser_viewer(app, browser, require_principal, _same_origin, db)
 
 
 @app.get("/.well-known/oauth-protected-resource")

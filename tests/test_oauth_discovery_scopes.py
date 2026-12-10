@@ -93,7 +93,6 @@ def test_real_protected_resource_metadata_uses_configured_scopes(
         "COMMANDCORE_MCP_BASE_URL": "https://mcp.example/mcp",
         "COMMANDCORE_OAUTH_AUDIENCE": "https://mcp.example/mcp",
         "COMMANDCORE_OAUTH_JWKS_URL": "https://issuer.example/jwks",
-        "COMMANDCORE_BROWSER_ENABLED": "false",
         "COMMANDCORE_PUBLIC_BOOTSTRAP_ENABLED": "false",
         "COMMANDCORE_RECOVERY_ENABLED": "false",
     }
