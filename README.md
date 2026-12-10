@@ -36,26 +36,15 @@ Ask an MCP-connected assistant to list your authorized machines and see their op
 
 <sub>Recorded demo: FULL_CONTROL is enabled on the author's test devices; this is not the default permission recommendation.</sub>
 
-### 2. Open a live Browser inside the same conversation
+### 2. Monitor your devices from the web workspace
 
-The assistant opens a managed Browser session, reports the result, and shows a live view in ChatGPT. Human control is explicitly separate from AI control.
-
-<p align="center">
-  <a href="assets/readme/browser-chatgpt-response.png"><img src="assets/readme/browser-chatgpt-response.png" alt="Actual ChatGPT CommandCore browser.open operation and browser session result" height="420"></a>
-  <a href="assets/readme/browser-live-panel.png"><img src="assets/readme/browser-live-panel.png" alt="Actual CommandCore Browser panel inside ChatGPT displaying a live Google page with control and privacy buttons" height="420"></a>
-</p>
-
-<sub>Two crops from the same real demonstration frame. The managed Browser is optional and experimental; see the <a href="docs/BROWSER.md">Browser guide</a>.</sub>
-
-### 3. Monitor your devices from the web workspace
-
-The web interface provides a second view of the same devices: their online state, machine metrics, available tools, Browser sessions, and recent execution activity.
+The web interface provides a second view of the same devices: their online state, machine metrics, available tools, permission profiles, and recent execution activity.
 
 <p align="center">
-  <a href="assets/readme/workspace-overview.png"><img src="assets/readme/workspace-overview.png" alt="Actual CommandCore Workspace showing three connected machines, the selected server, hardware metrics, and navigation for Browser and Activity" width="900"></a>
+  <a href="assets/readme/workspace-overview.png"><img src="assets/readme/workspace-overview.png" alt="Actual CommandCore Workspace showing three connected machines, the selected server, hardware metrics, and navigation for Hardware, Activity, Access, and Files" width="900"></a>
 </p>
 
-### 4. Follow work through execution and verification
+### 3. Follow work through execution and verification
 
 In this recorded example, the assistant set up a small test application and checked its service and HTTP result. The verification status and output are taken from that session. Private deployment paths and command arguments shown in the image have been anonymized.
 
@@ -143,9 +132,7 @@ The current Linux implementation covers:
 - fleet/canary rollout primitives;
 - optional privilege-separated Linux FULL_CONTROL.
 
-The optional managed Browser supports public web search, page inspection,
-scoped links, navigation history, and private human control. See the
-Browser guide (retired pre-V1) for its deployment boundary and limits.
+Standalone Browser was retired pre-V1 so CommandCore focuses exclusively on real user-authorized devices, native desktop control, and locally installed device browsers.
 Interactive desktop control and some platform administration remain experimental. The project
 does not claim support from compilation alone; see the
 [platform matrix](docs/PLATFORM_SUPPORT.md).
