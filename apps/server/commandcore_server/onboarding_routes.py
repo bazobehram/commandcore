@@ -698,7 +698,7 @@ def install_routes(
         manager(principal, device_id)
         if not db.revoke_device(settings.bootstrap_subject, device_id):
             raise HTTPException(409, "device already revoked")
-        await agents.disconnect_device(device_id)
+        await agents.disconnect_device(device_id, revoked=True)
         with db.lock, db.conn:
             service._audit(
                 principal.subject, "enrollment.device.revoke", device_id, device_id

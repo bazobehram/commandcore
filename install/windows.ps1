@@ -12,6 +12,7 @@ param(
     [switch]$NoTask,
     [switch]$Upgrade,
     [switch]$Repair,
+    [switch]$Reenroll,
     [switch]$EnableFullControl,
     [switch]$ResetLocalPolicyToStandard,
     [switch]$PrepareFullControl,
@@ -98,6 +99,34 @@ function Stop-AndDeleteService([string]$ServiceName) {
         if (-not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) { break }
         Start-Sleep -Milliseconds 250
     }
+}
+function Stop-ManagedAgentProcesses([string]$AgentRoot) {
+    try {
+        $releasesPrefix = [IO.Path]::GetFullPath((Join-Path $AgentRoot 'releases')) + [IO.Path]::DirectorySeparatorChar
+        $procs = Get-CimInstance Win32_Process -Filter "Name='commandcore-agent.exe'" -ErrorAction SilentlyContinue
+        foreach ($p in @($procs)) {
+            $exe = [string]$p.ExecutablePath
+            if ($exe -and $exe.StartsWith($releasesPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Start-Sleep -Milliseconds 300
+    } catch { }
+}
+function Test-LocalHealthRevoked([string]$StateRoot, [string]$DeviceId) {
+    if ([string]::IsNullOrWhiteSpace($DeviceId)) { return $false }
+    $hf = Join-Path $StateRoot 'health.json'
+    if (!(Test-Path -LiteralPath $hf -PathType Leaf)) { return $false }
+    try {
+        $h = Get-Content -LiteralPath $hf -Raw | ConvertFrom-Json -ErrorAction Stop
+        if ($h.PSObject.Properties['device_id'] -and [string]$h.device_id -ceq $DeviceId) {
+            if (($h.PSObject.Properties['revoked'] -and $h.revoked -eq $true) -or
+                ($h.PSObject.Properties['detail'] -and [string]$h.detail -ceq 'device_revoked')) {
+                return $true
+            }
+        }
+    } catch { }
+    return $false
 }
 function Read-AgentHealthSnapshot([string]$StateRoot, [string]$BinaryPath) {
     $snap = $null
@@ -489,7 +518,29 @@ if (!$NoTask) {
     }
 }
 $previous = if (Test-Path -LiteralPath $activePath) { Get-Content -LiteralPath $activePath -Raw } else { $null }
-if ($previous -and ((!$Upgrade -and !$Repair) -or $NoTask -or !(Test-Path -LiteralPath (Join-Path $stateRoot 'agent.json')))) {
+$revokedLocalDetected = $false
+if (!$NoEnroll -and $enrolledDevice) {
+    if (Test-LocalHealthRevoked -StateRoot $stateRoot -DeviceId $enrolledDevice) {
+        $revokedLocalDetected = $true
+    } elseif ($previous) {
+        try {
+            $prevBin = [string](($previous | ConvertFrom-Json -ErrorAction Stop).binary)
+            $relPrefix = [IO.Path]::GetFullPath((Join-Path $root 'releases')) + [IO.Path]::DirectorySeparatorChar
+            if ($prevBin -and (Test-Path -LiteralPath $prevBin -PathType Leaf) -and
+                [IO.Path]::GetFullPath($prevBin).StartsWith($relPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $chkOut = & $prevBin check-identity --state $enrollmentPath 2>$null
+                if ($LASTEXITCODE -eq 0 -and $chkOut) {
+                    $chk = ($chkOut | Out-String) | ConvertFrom-Json -ErrorAction Stop
+                    if ($chk.PSObject.Properties['status'] -and [string]$chk.status -ceq 'revoked') {
+                        $revokedLocalDetected = $true
+                    }
+                }
+            }
+        } catch { }
+    }
+}
+$reenrollingRevoked = (!$NoEnroll -and !$NoTask -and [bool]$enrolledDevice -and ($Reenroll -or $revokedLocalDetected))
+if ($previous -and ((!$Upgrade -and !$Repair -and !$reenrollingRevoked) -or $NoTask -or !(Test-Path -LiteralPath (Join-Path $stateRoot 'agent.json')))) {
     throw 'Use -Upgrade with the existing identity and interactive logon task.'
 }
 # Upgrade is safe only if the exact existing managed task can be restored.
@@ -548,10 +599,22 @@ try {
     $metadataText = & $verifier verify-release $manifest --public-key $ReleasePublicKey --platform windows --architecture $arch
     if ($LASTEXITCODE -ne 0) { throw 'Manifest signature/metadata verification failed.' }
     $metadata = $metadataText | ConvertFrom-Json
+    if (!$NoEnroll -and $enrolledDevice -and !$revokedLocalDetected) {
+        try {
+            $chkNewRaw = & $verifier check-identity --state $enrollmentPath 2>$null
+            if ($LASTEXITCODE -eq 0 -and $chkNewRaw) {
+                $chkNew = ($chkNewRaw | Out-String) | ConvertFrom-Json -ErrorAction Stop
+                if ($chkNew.PSObject.Properties['status'] -and [string]$chkNew.status -ceq 'revoked') {
+                    $revokedLocalDetected = $true
+                    $reenrollingRevoked = (!$NoTask)
+                }
+            }
+        } catch { }
+    }
     $sameVersionRepair = $false
     if ($previous) {
         $oldVersion = [string](($previous | ConvertFrom-Json).version)
-        if ($Repair -and $metadata.version -ceq $oldVersion) {
+        if (($Repair -or $reenrollingRevoked) -and $metadata.version -ceq $oldVersion) {
             $sameVersionRepair = $true
         } else {
             & $verifier verify-release $manifest --public-key $ReleasePublicKey --platform windows --architecture $arch --newer-than $oldVersion | Out-Null
@@ -620,8 +683,8 @@ try {
         if ($oldTask) {
             Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop
             $oldTaskStopped = $true
-            Start-Sleep -Milliseconds 500
         }
+        Stop-ManagedAgentProcesses -AgentRoot $root
         $needsBinaryReplace = $true
         if (Test-Path -LiteralPath $binary -PathType Leaf) {
             if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $VerifierSha256) {
@@ -647,6 +710,22 @@ try {
     } | ConvertTo-Json -Depth 4
     [IO.File]::WriteAllText($trustPath, $trustDoc, [Text.UTF8Encoding]::new($false))
 
+    if (!$NoEnroll -and $enrolledDevice -and ($Reenroll -or $revokedLocalDetected)) {
+        $reasonLabel = if ($revokedLocalDetected) { 'was permanently revoked on ' + $expectedOrigin } else { 'is being replaced via -Reenroll for ' + $expectedOrigin }
+        Write-Output ('Existing local identity (' + $enrolledDevice + ') ' + $reasonLabel + '. Clearing old credentials and starting fresh enrollment...')
+        if ($oldTask -and !$oldTaskStopped) {
+            Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            $oldTaskStopped = $true
+        }
+        Stop-ManagedAgentProcesses -AgentRoot $root
+        foreach ($stale in @('agent.json', 'enrollment.pending.json', 'health.json', 'agent.lock')) {
+            $sp = Join-Path $stateRoot $stale
+            if (Test-Path -LiteralPath $sp -PathType Leaf) {
+                Remove-Item -LiteralPath $sp -Force -ErrorAction Stop
+            }
+        }
+        $enrolledDevice = $null
+    }
     if (!$NoEnroll -and !(Test-Path -LiteralPath (Join-Path $stateRoot 'agent.json'))) {
         & $binary enroll $Server --state (Join-Path $stateRoot 'agent.json') --no-connect
         if ($LASTEXITCODE -ne 0) { throw 'Enrollment did not complete.' }
@@ -664,6 +743,7 @@ try {
         Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop
         $oldTaskStopped = $true
     }
+    Stop-ManagedAgentProcesses -AgentRoot $root
     Move-Item -LiteralPath $next -Destination $activePath -Force
     $activated = $true
     if (!$NoTask) {
@@ -783,7 +863,7 @@ exit $LASTEXITCODE
         # and capabilities are freshly re-verified and reported to the server.
         $recheckTime = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 400
+        Stop-ManagedAgentProcesses -AgentRoot $root
         Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
         $recheckDeadline = (Get-Date).AddSeconds(30)
         while ((Get-Date) -lt $recheckDeadline) {

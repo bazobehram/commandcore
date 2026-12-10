@@ -164,15 +164,35 @@ class AgentManager:
                     )
                 )
 
-    async def disconnect_device(self, device_id: str) -> None:
+    async def disconnect_device(self, device_id: str, *, revoked: bool = False) -> None:
         async with self._lock:
             conn = self.connections.pop(device_id, None)
         if conn:
             self._fail_connection_jobs(
-                conn, "agent connection closed; command outcome is unverified"
+                conn,
+                "device revoked; command outcome is unverified"
+                if revoked
+                else "agent connection closed; command outcome is unverified",
             )
+            if revoked:
+                try:
+                    await conn.websocket.send_json(
+                        {
+                            "type": "revoked",
+                            "reason": "device_revoked",
+                            "device_id": device_id,
+                        }
+                    )
+                except Exception:  # noqa: BLE001, S110 - best-effort revocation notice
+                    pass
             try:
-                await conn.websocket.close(code=4001)
+                if revoked:
+                    try:
+                        await conn.websocket.close(code=4403, reason="device_revoked")
+                    except TypeError:
+                        await conn.websocket.close(code=4403)
+                else:
+                    await conn.websocket.close(code=4001)
             except Exception:  # noqa: BLE001, S110 - fail-closed boundary or best-effort cleanup
                 pass
         async with self._lock:

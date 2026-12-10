@@ -570,3 +570,16 @@ html[data-theme="dark"] .health-warning{background:rgba(217,154,43,.16);border-c
 :root[data-theme="dark"] .local-repair-box{background:rgba(15,23,42,.55);border-color:rgba(148,163,184,.22)}
 :root[data-theme="dark"] .local-repair-box .segmented button{background:rgba(30,41,59,.85);color:#e2e8f0;border-color:rgba(148,163,184,.28)}
 :root[data-theme="dark"] .local-repair-box .segmented button.active{background:#587cb2;border-color:#587cb2;color:#fff}
+
+.revoked-lifecycle-banner{margin:12px auto 0;max-width:1360px;padding:16px 18px;border-radius:16px;border:1px solid var(--border);background:var(--surface,#fff);box-shadow:var(--shadow-sm);display:grid;gap:12px}
+.revoked-lifecycle-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.revoked-lifecycle-head strong{display:block;font-size:15px;color:var(--ink)}
+.revoked-lifecycle-head p{margin:4px 0 0;font-size:13px;color:var(--muted)}
+.revoked-lifecycle-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.lifecycle-card{padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-muted,#f8fafc);display:grid;gap:6px}
+.lifecycle-card p{margin:0;font-size:12.5px;color:var(--muted)}
+.lifecycle-surface{display:grid;gap:12px}
+.lifecycle-cmd-group{display:grid;gap:6px}
+.lifecycle-cmd-group label{font-size:12px;font-weight:600;color:var(--muted)}
+:root[data-theme="dark"] .revoked-lifecycle-banner{background:rgba(15,23,42,.85);border-color:rgba(148,163,184,.25)}
+:root[data-theme="dark"] .lifecycle-card{background:rgba(30,41,59,.65);border-color:rgba(148,163,184,.22)}
