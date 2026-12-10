@@ -3,7 +3,6 @@
 from html.parser import HTMLParser
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "deploy/public/site"
 
@@ -26,8 +25,8 @@ def test_public_home_is_the_approved_workspace_landing():
     assert "Your AI." in html
     assert "One quiet workspace" in html
     assert "Real work, one surface" in html
-    assert "/site/landing.css?v=public-ui-20261129" in refs.refs
-    assert "/site/landing.js?v=public-ui-20261129" in refs.refs
+    assert "/site/landing.css?v=unified-20261210" in refs.refs
+    assert "/site/landing.js?v=unified-20261210" in refs.refs
     assert "/auth/login" in refs.refs
     assert "/workspace/" in refs.refs
     assert "/favicon.ico?v=clean-teal-v2" in refs.refs

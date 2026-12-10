@@ -49,6 +49,20 @@ pub fn require_newer(candidate: &str, installed: &str) -> Result<()> {
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
         (Some(a), Some(b)) => {
+            fn split_alpha_num(s: &str) -> Option<(&str, u64)> {
+                let idx = s.bytes().position(|c| c.is_ascii_digit())?;
+                if idx == 0 {
+                    return None;
+                }
+                let (prefix, digits) = s.split_at(idx);
+                if !prefix.bytes().all(|c| c.is_ascii_alphabetic() || c == b'-')
+                    || !digits.bytes().all(|c| c.is_ascii_digit())
+                    || (digits.len() > 1 && digits.starts_with('0'))
+                {
+                    return None;
+                }
+                Some((prefix, digits.parse().ok()?))
+            }
             for (x, y) in a.iter().zip(&b) {
                 let xn = x.bytes().all(|c| c.is_ascii_digit());
                 let yn = y.bytes().all(|c| c.is_ascii_digit());
@@ -56,7 +70,10 @@ pub fn require_newer(candidate: &str, installed: &str) -> Result<()> {
                     (true, true) => x.len().cmp(&y.len()).then_with(|| x.cmp(y)),
                     (true, false) => Ordering::Less,
                     (false, true) => Ordering::Greater,
-                    (false, false) => x.cmp(y),
+                    (false, false) => match (split_alpha_num(x), split_alpha_num(y)) {
+                        (Some((px, nx)), Some((py, ny))) if px == py => nx.cmp(&ny),
+                        _ => x.cmp(y),
+                    },
                 };
                 if cmp != Ordering::Equal {
                     return cmp;
@@ -191,6 +208,9 @@ mod tests {
     #[test]
     fn upgrade_order_handles_prereleases_and_rejects_downgrades() {
         assert!(require_newer("1.0.0-rc.10", "1.0.0-rc.2").is_ok());
+        assert!(require_newer("0.9.0-rc10", "0.9.0-rc9").is_ok());
+        assert!(require_newer("0.9.0-rc10", "0.9.0-rc8").is_ok());
+        assert!(require_newer("0.9.0-rc9", "0.9.0-rc10").is_err());
         assert!(require_newer("1.0.0", "1.0.0-rc.10").is_ok());
         assert!(require_newer("1.0.0-rc.2", "1.0.0-rc.10").is_err());
         assert!(require_newer("1.0.0", "1.0.0").is_err());

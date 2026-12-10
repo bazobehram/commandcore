@@ -57,3 +57,8 @@ def test_all_five_surfaces_share_light_workspace_palette_and_dark_theme_toggle()
         "/terms",
     ):
         assert token in landing_html
+
+    assert (
+        ".primary-button svg" in identity_css
+        and "width:18px;height:18px" in identity_css
+    )
