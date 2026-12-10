@@ -442,3 +442,4 @@ CommandCore does not aim to become:
 - A vendor-specific MCP fork.
 
 - Phase 9 update (`0.9.2`): Fixed real Windows onboarding & FULL_CONTROL helper blocker (`unsigned-windows-native-candidate.yml` default features, unified SCM subcommand entrypoint, named-pipe concurrency headroom, ProgramData ACL/rollback/diagnostics, update-trust ordering, and integrated Workspace elevation/repair flow).
+- Phase 9 update (`0.9.3`): Complete Windows & Linux revocation, single-instance lock, complete uninstall with UAC/sudo, clean re-enrollment after revocation, and Workspace lifecycle guidance.

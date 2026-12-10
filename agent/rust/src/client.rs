@@ -28,6 +28,81 @@ use tokio_tungstenite::{
 use tokio_util::sync::CancellationToken;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const REVOKED_ERROR_MARKER: &str = "Agent authorization permanently revoked";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnectionEnd {
+    Disconnected,
+    Revoked,
+    Replaced,
+}
+
+pub fn is_permanent_revocation_error(err: &anyhow::Error) -> bool {
+    err.to_string().starts_with(REVOKED_ERROR_MARKER)
+}
+
+pub struct InstanceLock {
+    _file: fs::File,
+}
+
+pub fn acquire_instance_lock(state_path: &Path) -> Result<Option<InstanceLock>> {
+    let lock_path = state_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("agent.lock");
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        let rc =
+            unsafe { nix::libc::flock(file.as_raw_fd(), nix::libc::LOCK_EX | nix::libc::LOCK_NB) };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::WouldBlock
+                || err.raw_os_error() == Some(nix::libc::EWOULDBLOCK)
+                || err.raw_os_error() == Some(nix::libc::EAGAIN)
+            {
+                return Ok(None);
+            }
+            return Err(err.into());
+        }
+        Ok(Some(InstanceLock { _file: file }))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        match fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(&lock_path)
+        {
+            Ok(file) => Ok(Some(InstanceLock { _file: file })),
+            Err(err) if matches!(err.raw_os_error(), Some(32) | Some(33)) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        Ok(Some(InstanceLock { _file: file }))
+    }
+}
 pub type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub async fn connect_authenticated(
@@ -49,11 +124,18 @@ pub async fn connect_authenticated(
         .context("stage=authentication: challenge timeout")?
         .context("stage=authentication: connection closed before challenge")??;
     if let Message::Close(Some(frame)) = &challenge {
-        if matches!(u16::from(frame.code), 4401 | 4403) {
+        let code = u16::from(frame.code);
+        if code == 4403 {
+            return Err(anyhow!("{REVOKED_ERROR_MARKER}: close_code=4403"));
+        }
+        if code == 4401 {
             return Err(anyhow!("Agent authorization rejected"));
         }
     }
     let challenge: Value = serde_json::from_str(challenge.to_text()?)?;
+    if challenge.get("type").and_then(Value::as_str) == Some("revoked") {
+        return Err(anyhow!("{REVOKED_ERROR_MARKER}: device_revoked"));
+    }
     if challenge.get("type").and_then(Value::as_str) != Some("challenge")
         || challenge.get("protocol_version").and_then(Value::as_str) != Some(PROTOCOL_VERSION)
     {
@@ -80,7 +162,15 @@ pub async fn connect_authenticated(
         .await
         .context("stage=authentication: hello ack timeout")?
         .context("stage=authentication: connection closed before hello ack")??;
+    if let Message::Close(Some(frame)) = &ack {
+        if u16::from(frame.code) == 4403 {
+            return Err(anyhow!("{REVOKED_ERROR_MARKER}: close_code=4403"));
+        }
+    }
     let ack: Value = serde_json::from_str(ack.to_text()?)?;
+    if ack.get("type").and_then(Value::as_str) == Some("revoked") {
+        return Err(anyhow!("{REVOKED_ERROR_MARKER}: device_revoked"));
+    }
     if ack.get("type").and_then(Value::as_str) != Some("hello.ack") {
         return Err(anyhow!(
             "Agent authorization rejected: stage=authentication"
@@ -89,7 +179,72 @@ pub async fn connect_authenticated(
     Ok((ws, ack, caps))
 }
 
+pub async fn query_identity_status(state: &AgentState) -> String {
+    let url = format!(
+        "{}/api/agent/identity-status",
+        state.control_url.trim_end_matches('/')
+    );
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return "unreachable".into(),
+    };
+    let resp = match client
+        .get(&url)
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Device {}:{}", state.device_id, state.device_token),
+        )
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return "unreachable".into(),
+    };
+    if resp.status().as_u16() == 401 {
+        return "unauthorized".into();
+    }
+    if !resp.status().is_success() {
+        return "unreachable".into();
+    }
+    match resp.json::<Value>().await {
+        Ok(v) => v
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("unreachable")
+            .to_string(),
+        Err(_) => "unreachable".into(),
+    }
+}
+
+pub async fn check_identity(state_path: &Path) -> Value {
+    let st = match state::load(state_path) {
+        Ok(s) => s,
+        Err(_) => return json!({"status": "invalid_state"}),
+    };
+    let status = query_identity_status(&st).await;
+    json!({
+        "status": status,
+        "device_id": st.device_id,
+        "control_url": st.control_url,
+    })
+}
+
 pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
+    // Prevent duplicate local Agent processes fighting over the same device state.
+    let _instance_lock = match acquire_instance_lock(&state_path) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            eprintln!("Another CommandCore Agent instance is already running for this device state; exiting.");
+            return 0;
+        }
+        Err(e) => {
+            eprintln!("Could not acquire Agent instance lock: {e}");
+            return 1;
+        }
+    };
     // Keep managed job handles and output across transport reconnects.
     let initial = match state::load(&state_path) {
         Ok(state) => state,
@@ -185,22 +340,78 @@ pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
                     executor.clone(),
                 )
                 .await;
-                let _ = write_health(
-                    &health_path(&state_path),
-                    &current,
-                    false,
-                    Some("disconnected"),
-                );
-                crate::activity::emit(
-                    "CONNECTION",
-                    json!({"status":"reconnecting", "reason":"disconnected", "retry_in_seconds":backoff}),
-                );
-                eprintln!("CommandCore Agent disconnected; reconnecting in {backoff}s");
-                if let Err(e) = result {
-                    eprintln!("Agent connection error: stage=established: {e}");
+                match result {
+                    Ok(ConnectionEnd::Revoked) => {
+                        let _ = write_health_revoked(&health_path(&state_path), &current);
+                        crate::activity::emit(
+                            "CONNECTION",
+                            json!({"status":"revoked", "device_id":current.device_id, "reason":"device_revoked"}),
+                        );
+                        eprintln!(
+                            "CommandCore device {} has been permanently revoked; stopping reconnection.",
+                            current.device_id
+                        );
+                        return 0;
+                    }
+                    Ok(ConnectionEnd::Replaced) => {
+                        let _ = write_health(
+                            &health_path(&state_path),
+                            &current,
+                            false,
+                            Some("connection_replaced"),
+                        );
+                        backoff = backoff.max(5);
+                        crate::activity::emit(
+                            "CONNECTION",
+                            json!({"status":"reconnecting", "reason":"connection_replaced", "retry_in_seconds":backoff}),
+                        );
+                        eprintln!(
+                            "CommandCore Agent connection was replaced; reconnecting in {backoff}s"
+                        );
+                    }
+                    Ok(ConnectionEnd::Disconnected) => {
+                        let _ = write_health(
+                            &health_path(&state_path),
+                            &current,
+                            false,
+                            Some("disconnected"),
+                        );
+                        crate::activity::emit(
+                            "CONNECTION",
+                            json!({"status":"reconnecting", "reason":"disconnected", "retry_in_seconds":backoff}),
+                        );
+                        eprintln!("CommandCore Agent disconnected; reconnecting in {backoff}s");
+                    }
+                    Err(e) => {
+                        let _ = write_health(
+                            &health_path(&state_path),
+                            &current,
+                            false,
+                            Some("disconnected"),
+                        );
+                        crate::activity::emit(
+                            "CONNECTION",
+                            json!({"status":"reconnecting", "reason":"disconnected", "retry_in_seconds":backoff}),
+                        );
+                        eprintln!("CommandCore Agent disconnected; reconnecting in {backoff}s");
+                        eprintln!("Agent connection error: stage=established: {e}");
+                    }
                 }
             }
             Err(e) => {
+                if is_permanent_revocation_error(&e) {
+                    executor.authorization_revoked().await;
+                    let _ = write_health_revoked(&health_path(&state_path), &current);
+                    crate::activity::emit(
+                        "CONNECTION",
+                        json!({"status":"revoked", "device_id":current.device_id, "reason":"device_revoked"}),
+                    );
+                    eprintln!(
+                        "CommandCore device {} is permanently revoked; stopping reconnection.",
+                        current.device_id
+                    );
+                    return 0;
+                }
                 let http_denied = e.chain().any(|cause| {
                     matches!(cause.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
                         Some(tokio_tungstenite::tungstenite::Error::Http(response))
@@ -208,6 +419,18 @@ pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
                 });
                 if http_denied || e.to_string().starts_with("Agent authorization rejected") {
                     executor.authorization_revoked().await;
+                    if query_identity_status(&current).await == "revoked" {
+                        let _ = write_health_revoked(&health_path(&state_path), &current);
+                        crate::activity::emit(
+                            "CONNECTION",
+                            json!({"status":"revoked", "device_id":current.device_id, "reason":"device_revoked"}),
+                        );
+                        eprintln!(
+                            "CommandCore device {} is permanently revoked; stopping reconnection.",
+                            current.device_id
+                        );
+                        return 0;
+                    }
                 }
                 if current.pending_private_key_b64.is_some() {
                     prefer_pending = !prefer_pending;
@@ -228,7 +451,12 @@ pub async fn run_agent(state_path: PathBuf, once: bool) -> i32 {
     }
 }
 
-async fn run_connection(ws: Ws, state: AgentState, hp: PathBuf, executor: Executor) -> Result<()> {
+async fn run_connection(
+    ws: Ws,
+    state: AgentState,
+    hp: PathBuf,
+    executor: Executor,
+) -> Result<ConnectionEnd> {
     let (mut sink, mut stream) = ws.split();
     let (tx, mut rx) = mpsc::channel::<Value>(64);
     let transport_failed = CancellationToken::new();
@@ -269,6 +497,8 @@ async fn run_connection(ws: Ws, state: AgentState, hp: PathBuf, executor: Execut
         }
     });
     let mut authorization_ended = false;
+    let mut permanently_revoked = false;
+    let mut replaced = false;
     let mut jobs = JoinSet::new();
     let receive_result: Result<()> = async {
         loop {
@@ -283,9 +513,14 @@ async fn run_connection(ws: Ws, state: AgentState, hp: PathBuf, executor: Execut
             let Some(message) = message else { break };
             let message = message?;
             if let Message::Close(frame) = &message {
-                authorization_ended = frame
-                    .as_ref()
-                    .is_some_and(|f| matches!(u16::from(f.code), 4001 | 4002 | 4401 | 4403));
+                let code = frame.as_ref().map(|f| u16::from(f.code));
+                if code == Some(4403) {
+                    permanently_revoked = true;
+                } else if code == Some(4002) {
+                    replaced = true;
+                }
+                authorization_ended =
+                    matches!(code, Some(4001 | 4002 | 4401 | 4403));
                 break;
             }
             if !message.is_text() {
@@ -355,6 +590,11 @@ async fn run_connection(ws: Ws, state: AgentState, hp: PathBuf, executor: Execut
                         executor.cancel(id).await;
                     }
                 }
+                "revoked" => {
+                    permanently_revoked = true;
+                    authorization_ended = true;
+                    break;
+                }
                 _ => {}
             }
         }
@@ -376,7 +616,14 @@ async fn run_connection(ws: Ws, state: AgentState, hp: PathBuf, executor: Execut
     writer.abort();
     let _ = writer.await;
     let _ = state;
-    receive_result
+    receive_result?;
+    if permanently_revoked {
+        Ok(ConnectionEnd::Revoked)
+    } else if replaced {
+        Ok(ConnectionEnd::Replaced)
+    } else {
+        Ok(ConnectionEnd::Disconnected)
+    }
 }
 
 pub fn health_path(state_path: &Path) -> PathBuf {
@@ -398,6 +645,11 @@ pub fn write_health(
     detail: Option<&str>,
 ) -> Result<()> {
     write_health_with_capabilities(path, state, connected, detail, None)
+}
+
+pub fn write_health_revoked(path: &Path, state: &AgentState) -> Result<()> {
+    let caps = json!({ "revoked": true });
+    write_health_with_capabilities(path, state, false, Some("device_revoked"), Some(&caps))
 }
 
 pub fn write_health_with_capabilities(
@@ -431,6 +683,7 @@ pub fn write_health_with_capabilities(
                 "policy_error",
                 "remote_jobs_enabled",
                 "agent_update_trust_configured",
+                "revoked",
             ] {
                 if let Some(val) = caps.get(key) {
                     obj.insert(key.into(), val.clone());
@@ -470,4 +723,35 @@ pub fn new_signing_key() -> SigningKey {
 }
 pub fn key_public_b64(key: &SigningKey) -> String {
     public_key_b64(key)
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn instance_lock_blocks_duplicate_process_and_releases_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("agent.json");
+        let first = acquire_instance_lock(&state_path).unwrap();
+        assert!(first.is_some());
+        let second = acquire_instance_lock(&state_path).unwrap();
+        assert!(second.is_none());
+        drop(first);
+        let third = acquire_instance_lock(&state_path).unwrap();
+        assert!(third.is_some());
+    }
+
+    #[test]
+    fn permanent_revocation_error_distinguished_from_transient_errors() {
+        assert!(is_permanent_revocation_error(&anyhow!(
+            "{REVOKED_ERROR_MARKER}: device_revoked"
+        )));
+        assert!(!is_permanent_revocation_error(&anyhow!(
+            "Agent authorization rejected"
+        )));
+        assert!(!is_permanent_revocation_error(&anyhow!(
+            "connection reset by peer"
+        )));
+    }
 }

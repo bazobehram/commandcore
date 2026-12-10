@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import logging
 import os
 import time
@@ -35,7 +36,7 @@ from .browser_worker_binding import BrowserWorkerBinding
 from .browser_worker_dynamic import RefreshingOwnerBrowserWorkerPool
 from .browser_worker_pool import OwnerBrowserWorkerPool
 from .config import Settings
-from .db import Database
+from .db import Database, token_hash
 from .fleet import FleetRolloutService
 from .mcp import MCPHandler
 from .metrics import Metrics
@@ -1369,7 +1370,7 @@ async def revoke(
             risk="critical",
         )
         raise HTTPException(404, "device not found or already revoked")
-    await agents.disconnect_device(device_id)
+    await agents.disconnect_device(device_id, revoked=True)
     _audit_admin(
         principal,
         tool="admin.device.revoke",
@@ -1485,6 +1486,25 @@ async def owner_job_pilot(request: Request):
         authenticate=_authenticate_bearer,
         relay=tools.relay_owner_job,
     )
+
+
+@app.get("/api/agent/identity-status", include_in_schema=False)
+async def agent_identity_status(request: Request) -> dict[str, Any]:
+    """Authenticated read-only device identity status check (never leaks arbitrary device IDs)."""
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Device ") or ":" not in auth[7:]:
+        raise HTTPException(401, "unauthorized")
+    device_id, raw_token = auth[7:].split(":", 1)
+    row = db.get_device_auth_row(device_id)
+    if not row or not hmac.compare_digest(
+        token_hash(raw_token), str(row["device_token_hash"])
+    ):
+        raise HTTPException(401, "unauthorized")
+    if row.get("revoked_at"):
+        return {"status": "revoked", "device_id": device_id}
+    if not row.get("approved_at"):
+        return {"status": "pending", "device_id": device_id}
+    return {"status": "active", "device_id": device_id}
 
 
 @app.websocket("/agent")

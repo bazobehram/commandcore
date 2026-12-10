@@ -100,6 +100,10 @@ enum Commands {
         state: Option<PathBuf>,
     },
     Capabilities,
+    CheckIdentity {
+        #[arg(long)]
+        state: Option<PathBuf>,
+    },
     EnableFullControl {
         #[arg(long, default_value = "commandcore")]
         agent_user: String,
@@ -263,6 +267,12 @@ async fn real_main() -> Result<()> {
                 "{}",
                 serde_json::to_string_pretty(&helper::runtime_capabilities(VERSION).await)?
             );
+            Ok(())
+        }
+        Commands::CheckIdentity { state: state_path } => {
+            let resolved = state_path.unwrap_or_else(state::default_state_path);
+            let result = client::check_identity(&resolved).await;
+            println!("{}", serde_json::to_string(&result)?);
             Ok(())
         }
     }

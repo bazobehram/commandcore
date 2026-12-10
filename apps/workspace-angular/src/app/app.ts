@@ -34,7 +34,7 @@ export class App implements OnInit, OnDestroy {
  browserSequence=-1; browserEpoch=0; browserPaused=signal(false); browserPrivateLink=signal(''); 
  overlay=signal<'none'|'add'|'palette'|'confirm'|'pending'|'settings'|'permission-confirm'|'permission-reauthorize'|'grant-confirm'|'restore-confirm'|'audit'>('none');
  commandQuery=signal(''); typedCode=''; grantMyself=true; confirmName=''; confirmation: (()=>Promise<void>)|null=null;
- search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full');
+ search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full'); lastRevokedDevice=signal<{name:string;isWindows:boolean}|null>(null);
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
  cancellingJobId=signal('');
  theme=signal<'light'|'dark'>('light');
@@ -219,7 +219,7 @@ export class App implements OnInit, OnDestroy {
   this.browsers.set([]);this.browserClient.set('');this.browserFrame.set('');
   this.browserPrivateLink.set('');this.browserPage.set('');this.browserAction.set('');
   this.browserState.set('idle');this.browserBusy.set(false);this.browserSequence=-1;
-  this.jobsById.set({});this.audit.set([]);this.roleOverrides.set({});
+  this.jobsById.set({});this.audit.set([]);this.roleOverrides.set({});this.lastRevokedDevice.set(null);
   this.pendingPermission=null;this.confirmation=null;this.typedCode='';this.grantSubject='';
   this.grantToRemove='';this.selectedGrantSubject='';this.commandQuery.set('');
   this.notice.set('');this.selected.set(0);this.activityLoading.set(false);
@@ -376,6 +376,18 @@ export class App implements OnInit, OnDestroy {
  }
  linuxRepairCmd():string{
   return 'curl -fsSL '+location.origin+'/install/linux-ready | bash -s -- --upgrade';
+ }
+ windowsUninstallCmd():string{
+  return "$un = Join-Path $env:TEMP ('commandcore-uninstall-' + [Guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri '"+location.origin+"/install/uninstall-windows' -OutFile $un; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $un -Complete";
+ }
+ windowsReenrollCmd():string{
+  return "$setup = Join-Path $env:TEMP ('commandcore-install-' + [Guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri '"+location.origin+"/install/windows-standard-ready' -OutFile $setup; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -Reenroll";
+ }
+ linuxUninstallCmd():string{
+  return 'curl -fsSL '+location.origin+'/install/uninstall-linux | bash -s -- --complete';
+ }
+ linuxReenrollCmd():string{
+  return 'curl -fsSL '+location.origin+'/install/linux-ready | bash -s -- --reenroll';
  }
  policyErrorLabel(code:string|null|undefined):string{
   if(!code)return '';
@@ -541,7 +553,7 @@ export class App implements OnInit, OnDestroy {
  onAccess(){this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';void this.reloadDeviceDetail();}
  confirmDanger(task:()=>Promise<void>){this.confirmation=task;this.confirmName='';this.overlay.set('confirm');}
  async confirmAction(){if(this.confirmName!==this.selectedDevice()?.display_name)return;try{await this.confirmation?.();this.overlay.set('none');}catch(e){this.message(this.err(e));}}
- async revokeDevice(){const d=this.selectedDevice();if(!d)return;try{await request('/api/managed-devices/'+encodeURIComponent(d.id)+'/revoke','POST');this.message('Device revoked.');await this.refresh();}catch(e){this.message(this.err(e));throw e;}}
+ async revokeDevice(){const d=this.selectedDevice();if(!d)return;const revokedInfo={name:d.display_name||d.id,isWindows:this.isWindowsDevice(d)};try{await request('/api/managed-devices/'+encodeURIComponent(d.id)+'/revoke','POST');this.lastRevokedDevice.set(revokedInfo);this.message('Device revoked. Run the uninstall or re-enroll command below on the machine.');await this.refresh();}catch(e){this.message(this.err(e));throw e;}}
  async renameDevice(name:string){const d=this.selectedDevice();if(!d||!name.trim())return;try{await request('/api/managed-devices/'+encodeURIComponent(d.id),'PATCH',{display_name:name.trim()});this.message('Name updated');await this.refresh();this.renameValue=name.trim();}catch(e){this.message(this.err(e));}}
  isWindowsDevice(d:Device|null|undefined):boolean{return /win/i.test(String(d?.platform||d?.capabilities?.['platform']||''));}
  runPalette(term:string){const q=term.toLowerCase();this.overlay.set('none');if(q.includes('pending')||q.includes('approv'))this.openPending();else if(q.includes('browser'))void this.show('browser');else if(q.includes('activity'))void this.show('activity');else if(q.includes('hardware'))void this.show('hardware');else if(q.includes('access')||q.includes('permission'))void this.show('access');else if(q.includes('device')||q.includes('add'))this.openAdd();else if(q.includes('file'))void this.show('files');else void this.show('workspace');}

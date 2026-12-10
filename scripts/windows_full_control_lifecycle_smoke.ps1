@@ -238,6 +238,133 @@ try {
     Assert-Eq $caps7.agent_update_trust_configured $true 'case7.update_trust'
     Assert-Eq ((Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json).device_id) $deviceId 'case7.device_id_preserved'
 
+    Write-Output '=== CASE 8: Real Windows revocation, single-instance lock, complete uninstall, and clean reinstall with new device_id ==='
+    $serverScript = Join-Path $workDir 'ci_lifecycle_server.py'
+    $portFile = Join-Path $workDir 'ci_server_port.txt'
+    $dbPath = Join-Path $workDir 'ci_lifecycle.sqlite3'
+    $apiToken = 'ci-win-lifecycle-token-0123456789abcdef0123456789'
+    @'
+import os, socket, sys
+from pathlib import Path
+port_file = Path(sys.argv[1])
+db_path = sys.argv[2]
+token = sys.argv[3]
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+port = s.getsockname()[1]
+s.close()
+os.environ["COMMANDCORE_DB"] = db_path
+os.environ["COMMANDCORE_API_TOKEN"] = token
+os.environ["COMMANDCORE_SESSION_SECRET"] = "ci-win-session-secret-0123456789abcdef0123456789"
+os.environ["COMMANDCORE_PUBLIC_BOOTSTRAP_ENABLED"] = "true"
+os.environ["COMMANDCORE_BOOTSTRAP_SUBJECT"] = "ci-win-owner"
+os.environ["COMMANDCORE_PUBLIC_BASE_URL"] = f"http://127.0.0.1:{port}"
+os.environ["COMMANDCORE_OAUTH_ENABLED"] = "false"
+os.environ["COMMANDCORE_PRIVATE_OWNER_SUBJECT"] = ""
+import uvicorn
+from commandcore_server import main as m
+port_file.write_text(str(port), encoding="ascii")
+uvicorn.run(m.app, host="127.0.0.1", port=port, log_level="error")
+'@ | Set-Content -LiteralPath $serverScript -Encoding UTF8
+    $srvProc = Start-Process -FilePath 'python' -ArgumentList @($serverScript, $portFile, $dbPath, $apiToken) -PassThru -WindowStyle Hidden
+    try {
+        $srvDeadline = (Get-Date).AddSeconds(20)
+        while ((Get-Date) -lt $srvDeadline -and -not (Test-Path -LiteralPath $portFile)) { Start-Sleep -Milliseconds 200 }
+        if (-not (Test-Path -LiteralPath $portFile)) { throw 'case8 server failed to start' }
+        $srvPort = (Get-Content -LiteralPath $portFile -Raw).Trim()
+        $srvUrl = 'http://127.0.0.1:' + $srvPort
+        $wsUrl = 'ws://127.0.0.1:' + $srvPort + '/agent'
+        $hWait = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $hWait) {
+            try { $hz = Invoke-RestMethod -Uri ($srvUrl + '/healthz') -TimeoutSec 2; if ($hz) { break } } catch { }
+            Start-Sleep -Milliseconds 250
+        }
+        $headers = @{ Authorization = ('Bearer ' + $apiToken) }
+        $tokResp = Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/enrollment-tokens') -Headers $headers -ContentType 'application/json' -Body '{"ttl_seconds":300}'
+        $enrollTok1 = [string]$tokResp.token
+
+        $liveStateDir = Join-Path $workDir 'LiveState'
+        New-Item -ItemType Directory -Path $liveStateDir -Force | Out-Null
+        & $icacls $liveStateDir '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ('*' + $ownerSid + ':(OI)(CI)F') | Out-Null
+        $liveStatePath = Join-Path $liveStateDir 'agent.json'
+        $liveHealthPath = Join-Path $liveStateDir 'health.json'
+
+        $e1 = Invoke-AsStandardUser -ExePath $userBin -ArgList @('enroll', $enrollTok1, '--control-url', $srvUrl, '--agent-url', $wsUrl, '--state', $liveStatePath, '--insecure') -StatePath $liveStatePath
+        Assert-Eq $e1.ExitCode 0 'case8.enroll1'
+        $devId1 = [string]((Get-Content -LiteralPath $liveStatePath -Raw | ConvertFrom-Json).device_id)
+        Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/devices/' + $devId1 + '/approve') -Headers $headers | Out-Null
+
+        # Start live agent #1 as disposable standard user
+        $runScript1 = Join-Path $workDir 'run-live1.ps1'
+        "`$env:COMMANDCORE_AGENT_STATE='$liveStatePath'; `$env:COMMANDCORE_AGENT_HEALTH_FILE='$liveHealthPath'; & '$userBin' run --state '$liveStatePath'; exit `$LASTEXITCODE" | Set-Content -LiteralPath $runScript1 -Encoding UTF8
+        $agent1 = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$runScript1) -Credential $credential -LoadUserProfile -WorkingDirectory $workDir -PassThru
+        try {
+            $cWait = (Get-Date).AddSeconds(20)
+            $connected1 = $false
+            while ((Get-Date) -lt $cWait) {
+                if (Test-Path -LiteralPath $liveHealthPath) {
+                    try {
+                        $hj = Get-Content -LiteralPath $liveHealthPath -Raw | ConvertFrom-Json
+                        if ($hj.connected -eq $true -and [string]$hj.device_id -ceq $devId1) { $connected1 = $true; break }
+                    } catch { }
+                }
+                Start-Sleep -Milliseconds 250
+            }
+            Assert-Eq $connected1 $true 'case8.agent1_connected'
+
+            # Duplicate instance against the SAME state file must exit cleanly (0) without displacing agent1
+            $dup = Invoke-AsStandardUser -ExePath $userBin -ArgList @('run', '--state', $liveStatePath) -StatePath $liveStatePath
+            Assert-Eq $dup.ExitCode 0 'case8.dup_exits_0'
+            Assert-Eq $agent1.HasExited $false 'case8.agent1_still_running'
+
+            # Revoke device_id_1 -> agent1 must stop retrying and exit 0 on its own
+            Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/devices/' + $devId1 + '/revoke') -Headers $headers | Out-Null
+            if (-not $agent1.WaitForExit(20000)) {
+                $agent1.Kill()
+                throw 'case8 agent1 did not stop after permanent revocation'
+            }
+            Assert-Eq $agent1.ExitCode 0 'case8.agent1_clean_exit_on_revoke'
+            $hRev = Get-Content -LiteralPath $liveHealthPath -Raw | ConvertFrom-Json
+            Assert-Eq $hRev.connected $false 'case8.health_disconnected'
+            Assert-Eq $hRev.revoked $true 'case8.health_revoked'
+
+            # check-identity authoritatively reports revoked
+            $chk = Invoke-AsStandardUser -ExePath $userBin -ArgList @('check-identity', '--state', $liveStatePath) -StatePath $liveStatePath
+            Assert-Eq $chk.ExitCode 0 'case8.check_identity_exit'
+            Assert-Eq ([string](($chk.Stdout | ConvertFrom-Json).status)) 'revoked' 'case8.check_identity_revoked'
+
+            # Re-launching agent on revoked state must immediately exit 0 instead of looping
+            $relaunch = Invoke-AsStandardUser -ExePath $userBin -ArgList @('run', '--state', $liveStatePath) -StatePath $liveStatePath
+            Assert-Eq $relaunch.ExitCode 0 'case8.revoked_relaunch_exits_0'
+        } finally {
+            if (-not $agent1.HasExited) { $agent1.Kill(); $agent1.WaitForExit() }
+            $agent1.Dispose()
+        }
+
+        # Re-install helper + verify complete uninstall (-Complete + -RemovePrivilegedHelper) removes everything cleanly
+        & $installer -PrepareFullControl -HelperBinary $resolvedBinary -OwnerSid $ownerSid -Server $serverOrigin -ReleasePublicKey $pubKey -DiagnosticPath (Join-Path $workDir 'diag-case8.json')
+        $uninstaller = Join-Path $repoRoot 'install\uninstall-windows.ps1'
+        & $uninstaller -RemovePrivilegedHelper
+        if (Get-Service -Name $svcName -ErrorAction SilentlyContinue) { throw 'case8 helper service not removed' }
+        if (Test-Path -LiteralPath (Join-Path $dataDir 'agent-policy.json')) { throw 'case8 policy not removed' }
+        if (Test-Path -LiteralPath (Join-Path $installDir 'commandcore-agent.exe')) { throw 'case8 helper exe not removed' }
+
+        # Clean fresh re-enrollment produces a brand-new device_id != devId1
+        Remove-Item -LiteralPath $liveStatePath -Force
+        Remove-Item -LiteralPath $liveHealthPath -Force -ErrorAction SilentlyContinue
+        $tokResp2 = Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/enrollment-tokens') -Headers $headers -ContentType 'application/json' -Body '{"ttl_seconds":300}'
+        $e2 = Invoke-AsStandardUser -ExePath $userBin -ArgList @('enroll', [string]$tokResp2.token, '--control-url', $srvUrl, '--agent-url', $wsUrl, '--state', $liveStatePath, '--insecure') -StatePath $liveStatePath
+        Assert-Eq $e2.ExitCode 0 'case8.enroll2'
+        $devId2 = [string]((Get-Content -LiteralPath $liveStatePath -Raw | ConvertFrom-Json).device_id)
+        if ($devId2 -ceq $devId1) { throw 'case8 re-enrollment reused revoked device_id' }
+        Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/devices/' + $devId2 + '/approve') -Headers $headers | Out-Null
+        $chk2 = Invoke-AsStandardUser -ExePath $userBin -ArgList @('check-identity', '--state', $liveStatePath) -StatePath $liveStatePath
+        Assert-Eq ([string](($chk2.Stdout | ConvertFrom-Json).status)) 'active' 'case8.new_identity_active'
+    } finally {
+        if ($srvProc -and -not $srvProc.HasExited) { $srvProc.Kill(); $srvProc.WaitForExit() }
+        if ($srvProc) { $srvProc.Dispose() }
+    }
+
     Write-Output 'WINDOWS_FULL_CONTROL_LIFECYCLE_SMOKE=PASS'
 } finally {
     try {

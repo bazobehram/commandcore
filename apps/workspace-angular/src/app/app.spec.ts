@@ -955,6 +955,60 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+  it('shows Windows complete uninstall and re-enroll commands in Access and after revoking a device', async () => {
+    const winDevice = {
+      id: 'win-rev-1',
+      display_name: 'Office-PC',
+      platform: 'Windows',
+      status: 'online',
+      connected: true,
+      is_owner: true,
+      managed_by_me: true,
+      permission_profile: 'FULL_CONTROL',
+      access_max_permission_profile: 'FULL_CONTROL',
+      capabilities: {
+        local_max_permission_profile: 'FULL_CONTROL',
+        privileged_helper: true,
+        policy_error: null,
+        agent_update_trust_configured: true,
+      },
+      grants: [{subject: 'user@example.com', max_permission_profile: 'FULL_CONTROL'}],
+    };
+    const routes: Record<string, Reply> = {
+      ...loggedInApi,
+      'GET /api/devices': {status: 200, body: {devices: [winDevice]}},
+      'GET /api/devices/win-rev-1': {status: 200, body: {device: winDevice}},
+      'POST /api/managed-devices/win-rev-1/revoke': {status: 200, body: {ok: true}},
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = typeof input === 'string' ? input : input.url;
+      const method = (init?.method || 'GET').toUpperCase();
+      const reply = routes[`${method} ${url}`] ?? {status: 200, body: {}};
+      return new Response(JSON.stringify(reply.body ?? {}), {status: reply.status ?? 200, headers: {'content-type': 'application/json'}});
+    }));
+    const fixture = TestBed.createComponent(App);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(component.selectedDevice()?.id).toBe('win-rev-1'));
+    await component.show('access');
+    fixture.detectChanges();
+    const lifecycle = fixture.nativeElement.querySelector('[data-testid="device-lifecycle-actions"]') as HTMLElement;
+    expect(lifecycle).not.toBeNull();
+    expect(lifecycle.textContent).toContain('/install/uninstall-windows');
+    expect(lifecycle.textContent).toContain('-Complete');
+    expect(lifecycle.textContent).toContain('-Reenroll');
+
+    routes['GET /api/devices'] = {status: 200, body: {devices: []}};
+    await component.revokeDevice();
+    fixture.detectChanges();
+    const banner = fixture.nativeElement.querySelector('[data-testid="revoked-lifecycle-guide"]') as HTMLElement;
+    expect(banner).not.toBeNull();
+    expect(banner.textContent).toContain('Office-PC');
+    expect(banner.textContent).toContain('-Complete');
+    expect(banner.textContent).toContain('-Reenroll');
+    fixture.destroy();
+  });
+
   it('toggles light and dark theme and persists cc-theme in localStorage', () => {
     localStorage.removeItem('cc-theme');
     const fixture = TestBed.createComponent(App);

@@ -767,9 +767,10 @@ impl Executor {
             cmd.current_dir(cwd);
         }
         cmd.envs(envs);
-        cmd.stdout(std::process::Stdio::piped())
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
+            .kill_on_drop(false);
         #[cfg(unix)]
         {
             cmd.process_group(0);

@@ -8,6 +8,7 @@ enroll=yes
 service=yes
 test_loopback=no
 upgrade=no
+reenroll=no
 prepare_full_control=${COMMANDCORE_PREPARE_FULL_CONTROL:-auto}
 device_name=
 service_name=${COMMANDCORE_AGENT_SERVICE_NAME:-commandcore-agent.service}
@@ -23,6 +24,7 @@ while [ "$#" -gt 0 ]; do
     --no-service) service=no; shift;;
     --test-loopback) test_loopback=yes; shift;;
     --upgrade) upgrade=yes; shift;;
+    --reenroll) reenroll=yes; shift;;
     --prepare-full-control) prepare_full_control=yes; shift;;
     --no-full-control-preparation) prepare_full_control=no; shift;;
     --name) device_name=$2; shift 2;;
@@ -345,7 +347,7 @@ fi
 # true no-op: do not restart the Agent or accumulate rollback snapshots. Only
 # skip after the immutable release binary was checked above with cmp.
 agent_unchanged=no
-if [ "$previous" = "releases/$version" ] && [ "$service" = yes ] &&
+if [ "$reenroll" != yes ] && [ "$previous" = "releases/$version" ] && [ "$service" = yes ] &&
   [ ! -e "$unit_root/$service_name.d/30-signed-python-release.conf" ] &&
   [ -f "$state_root/agent.json" ] &&
   service_ctl is-active --quiet "$service_name" 2>/dev/null &&
@@ -409,6 +411,54 @@ PY_TRUST
     ;;
 esac
 
+if [ "$enroll" = yes ] && [ -f "$state_root/agent.json" ]; then
+  same_server_revoked=$(python3 - "$state_root/agent.json" "$state_root/health.json" "$server" "$install_root/current/commandcore-agent" "$reenroll" <<'PY_REENROLL'
+import json, pathlib, subprocess, sys
+state_p, health_p, server, agent_bin, explicit = (
+    pathlib.Path(sys.argv[1]),
+    pathlib.Path(sys.argv[2]),
+    sys.argv[3].rstrip("/"),
+    sys.argv[4],
+    sys.argv[5] == "yes",
+)
+try:
+    st = json.loads(state_p.read_text())
+except Exception:
+    print("no")
+    raise SystemExit(0)
+if str(st.get("control_url", "")).rstrip("/") != server:
+    print("foreign")
+    raise SystemExit(0)
+dev_id = str(st.get("device_id", ""))
+revoked = False
+if health_p.is_file():
+    try:
+        h = json.loads(health_p.read_text())
+        if h.get("device_id") == dev_id and (h.get("revoked") is True or h.get("detail") == "device_revoked"):
+            revoked = True
+    except Exception:
+        pass
+if not revoked:
+    try:
+        out = subprocess.run([agent_bin, "check-identity", "--state", str(state_p)], capture_output=True, text=True, timeout=12)
+        if out.returncode == 0 and out.stdout.strip():
+            if json.loads(out.stdout).get("status") == "revoked":
+                revoked = True
+    except Exception:
+        pass
+print("yes" if (revoked or explicit) else "no")
+PY_REENROLL
+  )
+  if [ "$same_server_revoked" = foreign ] && [ "$reenroll" = yes ]; then
+    echo 'Existing enrollment belongs to another server; refusing to overwrite it.' >&2
+    exit 2
+  fi
+  if [ "$same_server_revoked" = yes ]; then
+    echo 'Existing same-server identity is revoked or --reenroll was requested; clearing old credentials and starting fresh enrollment...'
+    if [ "$service" = yes ]; then service_ctl stop "$service_name" 2>/dev/null || true; fi
+    rm -f "$state_root/agent.json" "$state_root/enrollment.pending.json" "$state_root/health.json" "$state_root/agent.lock"
+  fi
+fi
 if [ "$enroll" = yes ] && [ ! -f "$state_root/agent.json" ]; then
   set --
   if [ -n "$device_name" ]; then set -- --name "$device_name"; fi

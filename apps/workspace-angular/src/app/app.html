@@ -39,6 +39,31 @@
     <section class="login-surface"><img src="/brand/octopus-idle.svg?v=20261029-v8" class="login-octopus" alt="CommandCore octopus"/><div class="mini-eyebrow">YOUR INFRASTRUCTURE, CONNECTED.</div><h1>All your machines.<br><em>One quiet workspace.</em></h1><p>Sign in with your CommandCore account to securely control connected devices.</p><a href="/auth/login" class="primary-button">Sign in to CommandCore <span>↗</span></a><a class="text-link" href="/admin">Administrator recovery</a>@if(error()){<div class="form-error" role="alert">{{error()}}</div>}</section>
   } @else {
     <main>
+    @if(lastRevokedDevice(); as rev){
+      <section class="revoked-lifecycle-banner" data-testid="revoked-lifecycle-guide" role="region" aria-label="Revoked device next steps">
+        <div class="revoked-lifecycle-head">
+          <div>
+            <span class="mini-eyebrow">DEVICE REVOKED · NEXT STEPS</span>
+            <strong>{{rev.name}} has been disconnected and revoked.</strong>
+            <p>The agent will stop reconnecting automatically. Run one of these commands on that machine to completely remove it or re-enroll with a fresh identity:</p>
+          </div>
+          <button type="button" class="x-close" aria-label="Dismiss revoked device guidance" (click)="lastRevokedDevice.set(null)">×</button>
+        </div>
+        <div class="revoked-lifecycle-grid">
+          <div class="lifecycle-card">
+            <strong>Complete uninstall</strong>
+            <p>{{rev.isWindows?'Removes the agent, scheduled task, revoked local credentials, and privileged helper (1 UAC prompt).':'Removes the agent, user service, revoked local credentials, and privileged helper (sudo if installed).'}}</p>
+            <div class="command-copy"><code>{{rev.isWindows?windowsUninstallCmd():linuxUninstallCmd()}}</code><button type="button" (click)="copy(rev.isWindows?windowsUninstallCmd():linuxUninstallCmd())">Copy</button></div>
+          </div>
+          <div class="lifecycle-card">
+            <strong>Re-enroll as a new device</strong>
+            <p>Cleanly replaces revoked local credentials and starts a new browser-approved enrollment without manual file deletion.</p>
+            <div class="command-copy"><code>{{rev.isWindows?windowsReenrollCmd():linuxReenrollCmd()}}</code><button type="button" (click)="copy(rev.isWindows?windowsReenrollCmd():linuxReenrollCmd())">Copy</button></div>
+          </div>
+        </div>
+      </section>
+    }
+    
       <section class="welcome">
         <div class="mini-eyebrow"><img src="/brand/octopus-idle.svg?v=20261029-v8" class="tiny-octopus" alt="" aria-hidden="true"/> A DIFFERENT KIND OF CONTROL PLANE</div>
         <h1>Your devices, <em>in flow.</em></h1>
@@ -285,6 +310,31 @@
                     <details><summary>Rotate device key locally</summary><p>Run this on the machine as its Agent account. Never paste the private key into the web panel.</p><code class="inline-command">commandcore-agent rotate-key</code><button class="subtle-action" (click)="copy('commandcore-agent rotate-key')">Copy command</button></details>
                   </section>
                 </div>
+                <section class="manage-surface lifecycle-surface" data-testid="device-lifecycle-actions">
+                  <div class="section-eyebrow">UNINSTALL &amp; RE-ENROLLMENT</div>
+                  <h3>Remove or re-enroll this device</h3>
+                  @if(isWindowsDevice(d)){
+                    <p>Run in normal user PowerShell on <strong>{{d.display_name}}</strong>. Complete uninstall removes the scheduled task, agent binaries, local credentials, and privileged helper (one UAC approval). Re-enroll replaces credentials for this server with a fresh browser-approved identity.</p>
+                    <div class="lifecycle-cmd-group">
+                      <label>Complete uninstall (Agent + credentials + helper)</label>
+                      <div class="command-copy"><code>{{windowsUninstallCmd()}}</code><button type="button" (click)="copy(windowsUninstallCmd())">Copy</button></div>
+                    </div>
+                    <div class="lifecycle-cmd-group">
+                      <label>Re-enroll with a fresh identity</label>
+                      <div class="command-copy"><code>{{windowsReenrollCmd()}}</code><button type="button" (click)="copy(windowsReenrollCmd())">Copy</button></div>
+                    </div>
+                  }@else{
+                    <p>Run on <strong>{{d.display_name}}</strong>. Complete uninstall removes the user service, agent binaries, local credentials, and privileged helper. Re-enroll replaces credentials for this server with a fresh browser-approved identity.</p>
+                    <div class="lifecycle-cmd-group">
+                      <label>Complete uninstall (Agent + credentials + helper)</label>
+                      <div class="command-copy"><code>{{linuxUninstallCmd()}}</code><button type="button" (click)="copy(linuxUninstallCmd())">Copy</button></div>
+                    </div>
+                    <div class="lifecycle-cmd-group">
+                      <label>Re-enroll with a fresh identity</label>
+                      <div class="command-copy"><code>{{linuxReenrollCmd()}}</code><button type="button" (click)="copy(linuxReenrollCmd())">Copy</button></div>
+                    </div>
+                  }
+                </section>
                 <div class="danger-zone"><strong>Revoke this device</strong><p>Disconnect the agent and invalidate its registration. This does not delete local files or uninstall software.</p><button class="danger-action" (click)="confirmDanger(revokeDevice.bind(this))">Revoke device…</button></div>
               } @else {<div class="empty-state"><strong>Account is not a device manager</strong><p>Your current account can inspect this device but cannot modify server policy or grants. Sign in with the account that approved its enrollment; do not reinstall the agent to fix account access.</p><a class="subtle-action" href="/auth/login?access=full">↗ Sign in with Full Control</a></div>}
             </div>
