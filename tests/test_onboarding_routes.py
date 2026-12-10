@@ -44,8 +44,11 @@ def panel(tmp_path):
         async def online_device_ids(self):
             return self.online_ids
 
-        async def disconnect_device(self, device_id):
+        async def disconnect_device(self, device_id, *, revoked: bool = False):
             self.disconnected.append(device_id)
+            self.revoked_disconnects = getattr(self, "revoked_disconnects", [])
+            if revoked:
+                self.revoked_disconnects.append(device_id)
 
     agents = Agents()
     settings = SimpleNamespace(
