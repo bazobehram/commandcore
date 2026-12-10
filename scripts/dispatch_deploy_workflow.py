@@ -82,12 +82,19 @@ def _b64url(raw: bytes) -> str:
 
 def sign_app_jwt(app_id: str, private_key_pem: str, *, now: int | None = None) -> str:
     ts = int(time.time()) if now is None else now
-    header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    header = _b64url(
+        json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode()
+    )
     payload = _b64url(
-        json.dumps({"iat": ts - 60, "exp": ts + 300, "iss": str(app_id).strip()}, separators=(",", ":")).encode()
+        json.dumps(
+            {"iat": ts - 60, "exp": ts + 300, "iss": str(app_id).strip()},
+            separators=(",", ":"),
+        ).encode()
     )
     message = f"{header}.{payload}".encode("ascii")
-    with tempfile.NamedTemporaryFile(mode="wb", prefix="cc-app-", suffix=".pem", delete=False) as tf:
+    with tempfile.NamedTemporaryFile(
+        mode="wb", prefix="cc-app-", suffix=".pem", delete=False
+    ) as tf:
         key_path = Path(tf.name)
         os.chmod(key_path, 0o600)
         tf.write(private_key_pem.encode("utf-8"))
@@ -145,7 +152,9 @@ def fetch_live_manifest_version(url: str = LIVE_MANIFEST_URL) -> str:
     return ver
 
 
-def all_required_checks_green(check_runs: list[dict], commit: str) -> tuple[bool, list[str]]:
+def all_required_checks_green(
+    check_runs: list[dict], commit: str
+) -> tuple[bool, list[str]]:
     relevant = [
         x
         for x in check_runs
@@ -154,7 +163,9 @@ def all_required_checks_green(check_runs: list[dict], commit: str) -> tuple[bool
     ]
     missing_or_bad: list[str] = []
     for req_name in sorted(REQUIRED_CI_CHECKS):
-        aliases = ("ui-widgets", "browser-ui") if req_name == "ui-widgets" else (req_name,)
+        aliases = (
+            ("ui-widgets", "browser-ui") if req_name == "ui-widgets" else (req_name,)
+        )
         matches = [x for x in relevant if x.get("name") in aliases]
         if not matches or any(
             (x.get("status"), x.get("conclusion")) != ("completed", "success")
@@ -176,7 +187,9 @@ def latest_successful_run_id(workflow_runs: list[dict], commit: str) -> int | No
     ]
     if not matching:
         return None
-    best = max(matching, key=lambda r: (r.get("run_number", 0), r.get("run_attempt", 0)))
+    best = max(
+        matching, key=lambda r: (r.get("run_number", 0), r.get("run_attempt", 0))
+    )
     return int(best["id"])
 
 
@@ -194,13 +207,18 @@ def mint_scoped_deploy_token(app_id: str, private_key_pem: str) -> str:
         },
     )
     token = tok_resp["token"]
-    if tok_resp.get("permissions") != {"actions": "write", "metadata": "read"} and tok_resp.get("permissions") != {"actions": "write"}:
+    if tok_resp.get("permissions") != {
+        "actions": "write",
+        "metadata": "read",
+    } and tok_resp.get("permissions") != {"actions": "write"}:
         # GitHub implicitly includes metadata:read; reject any unexpected write scopes
         perms = dict(tok_resp.get("permissions") or {})
         perms.pop("metadata", None)
         if perms != {"actions": "write"}:
             revoke_installation_token(token)
-            raise RuntimeError(f"unexpected installation token permissions: {tok_resp.get('permissions')}")
+            raise RuntimeError(
+                f"unexpected installation token permissions: {tok_resp.get('permissions')}"
+            )
     return token
 
 
@@ -239,7 +257,9 @@ def evaluate_and_dispatch(
     )
     if int(checks_doc.get("total_count", 0)) > 100:
         raise RuntimeError("incomplete check-runs page (>100)")
-    checks_ok, missing_checks = all_required_checks_green(checks_doc.get("check_runs", []), commit)
+    checks_ok, missing_checks = all_required_checks_green(
+        checks_doc.get("check_runs", []), commit
+    )
     if not checks_ok:
         return {
             "status": "awaiting_required_ci_checks",
@@ -317,8 +337,12 @@ def evaluate_and_dispatch(
                             "source_commit": commit,
                             "version": version.strip(),
                             "linux_x86_run_id": str(native_runs["linux_x86_run_id"]),
-                            "linux_arm64_run_id": str(native_runs["linux_arm64_run_id"]),
-                            "windows_x64_run_id": str(native_runs["windows_x64_run_id"]),
+                            "linux_arm64_run_id": str(
+                                native_runs["linux_arm64_run_id"]
+                            ),
+                            "windows_x64_run_id": str(
+                                native_runs["windows_x64_run_id"]
+                            ),
                             "test_mode": "false",
                         },
                     },

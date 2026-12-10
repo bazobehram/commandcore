@@ -37,9 +37,25 @@ def test_server_only_merge_dispatches_admission_never_signing():
         if path == f"/repos/{mod.PUBLIC_REPO}/git/ref/heads/main":
             return 200, {"object": {"sha": sha}}
         if "/check-runs" in path:
-            return 200, {"total_count": len(mod.REQUIRED_CI_CHECKS), "check_runs": _all_green_checks(sha)}
+            return 200, {
+                "total_count": len(mod.REQUIRED_CI_CHECKS),
+                "check_runs": _all_green_checks(sha),
+            }
         if "ghcr-publish.yml/runs" in path:
-            return 200, {"workflow_runs": [{"id": 101, "head_sha": sha, "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success", "run_number": 5, "run_attempt": 1}]}
+            return 200, {
+                "workflow_runs": [
+                    {
+                        "id": 101,
+                        "head_sha": sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "run_number": 5,
+                        "run_attempt": 1,
+                    }
+                ]
+            }
         if "/workflows/unsigned-" in path:
             return 200, {"workflow_runs": []}
         if path.endswith("/dispatches"):
@@ -48,7 +64,9 @@ def test_server_only_merge_dispatches_admission_never_signing():
 
     with (
         mock.patch.object(mod, "github_api", side_effect=fake_api),
-        mock.patch.object(mod, "mint_scoped_deploy_token", return_value="ghs_short_lived"),
+        mock.patch.object(
+            mod, "mint_scoped_deploy_token", return_value="ghs_short_lived"
+        ),
         mock.patch.object(mod, "revoke_installation_token") as revoke,
     ):
         res = mod.evaluate_and_dispatch(
@@ -99,15 +117,70 @@ def test_native_release_with_newer_version_dispatches_both_and_revokes_token():
         if path.endswith("/git/ref/heads/main"):
             return 200, {"object": {"sha": sha}}
         if "/check-runs" in path:
-            return 200, {"total_count": len(mod.REQUIRED_CI_CHECKS), "check_runs": _all_green_checks(sha)}
+            return 200, {
+                "total_count": len(mod.REQUIRED_CI_CHECKS),
+                "check_runs": _all_green_checks(sha),
+            }
         if "ghcr-publish.yml/runs" in path:
-            return 200, {"workflow_runs": [{"id": 200, "head_sha": sha, "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success", "run_number": 9, "run_attempt": 1}]}
+            return 200, {
+                "workflow_runs": [
+                    {
+                        "id": 200,
+                        "head_sha": sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "run_number": 9,
+                        "run_attempt": 1,
+                    }
+                ]
+            }
         if "unsigned-linux-native-candidate.yml/runs" in path:
-            return 200, {"workflow_runs": [{"id": 301, "head_sha": sha, "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success", "run_number": 1, "run_attempt": 1}]}
+            return 200, {
+                "workflow_runs": [
+                    {
+                        "id": 301,
+                        "head_sha": sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "run_number": 1,
+                        "run_attempt": 1,
+                    }
+                ]
+            }
         if "unsigned-linux-arm64-candidate.yml/runs" in path:
-            return 200, {"workflow_runs": [{"id": 302, "head_sha": sha, "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success", "run_number": 1, "run_attempt": 1}]}
+            return 200, {
+                "workflow_runs": [
+                    {
+                        "id": 302,
+                        "head_sha": sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "run_number": 1,
+                        "run_attempt": 1,
+                    }
+                ]
+            }
         if "unsigned-windows-native-candidate.yml/runs" in path:
-            return 200, {"workflow_runs": [{"id": 303, "head_sha": sha, "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success", "run_number": 1, "run_attempt": 1}]}
+            return 200, {
+                "workflow_runs": [
+                    {
+                        "id": 303,
+                        "head_sha": sha,
+                        "head_branch": "main",
+                        "event": "push",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "run_number": 1,
+                        "run_attempt": 1,
+                    }
+                ]
+            }
         if "sign-native-release.yml/runs" in path:
             return 200, {"workflow_runs": []}
         if path.endswith("/dispatches"):
@@ -129,7 +202,10 @@ def test_native_release_with_newer_version_dispatches_both_and_revokes_token():
             live_version_fn=lambda: "0.9.3",
         )
     assert res["status"] == "dispatched"
-    assert res["dispatched"] == ["shared-release-request.yml", "sign-native-release.yml"]
+    assert res["dispatched"] == [
+        "shared-release-request.yml",
+        "sign-native-release.yml",
+    ]
     assert len(dispatches) == 2
     sign_body = dispatches[1][1]
     assert sign_body["ref"] == "main"
@@ -158,7 +234,9 @@ def test_stale_commit_never_dispatches():
 
 
 def test_release_dispatch_workflow_uses_github_app_not_pat():
-    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/release-dispatch.yml").read_text()
+    wf = (
+        Path(__file__).resolve().parents[1] / ".github/workflows/release-dispatch.yml"
+    ).read_text()
     assert "DEPLOY_DISPATCH_APP_ID" in wf
     assert "DEPLOY_DISPATCH_APP_PRIVATE_KEY" in wf
     assert "DEPLOY_DISPATCH_TOKEN" not in wf
