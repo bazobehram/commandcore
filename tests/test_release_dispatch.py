@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from unittest import mock
-
-import pytest
-
 import importlib.util
 from pathlib import Path
+from unittest import mock
 
 _SPEC = importlib.util.spec_from_file_location(
     "dispatch_deploy_workflow",
@@ -161,7 +158,6 @@ def test_stale_commit_never_dispatches():
 
 
 def test_release_dispatch_workflow_uses_github_app_not_pat():
-    from pathlib import Path
     wf = (Path(__file__).resolve().parents[1] / ".github/workflows/release-dispatch.yml").read_text()
     assert "DEPLOY_DISPATCH_APP_ID" in wf
     assert "DEPLOY_DISPATCH_APP_PRIVATE_KEY" in wf

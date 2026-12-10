@@ -25,7 +25,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.error
@@ -208,8 +207,8 @@ def mint_scoped_deploy_token(app_id: str, private_key_pem: str) -> str:
 def revoke_installation_token(token: str) -> None:
     try:
         github_api("/installation/token", token, method="DELETE")
-    except Exception:
-        pass
+    except (urllib.error.URLError, OSError, ValueError):
+        return
 
 
 def evaluate_and_dispatch(
