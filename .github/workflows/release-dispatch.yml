@@ -1,0 +1,53 @@
+name: Event-driven release & signing dispatch
+# Runs ONLY on successful main-branch workflow completions.
+# Uses a short-lived GitHub App installation token scoped strictly to
+# `actions: write` on `bazobehram/commandcore-deploy` (never a personal PAT),
+# revoked immediately after dispatching.
+on:
+  workflow_run:
+    workflows:
+      - "Publish CommandCore image to GHCR"
+      - "CommandCore CI"
+      - "CommandCore Release Candidate"
+      - "Repository policy"
+      - "Unsigned Linux x86_64 Agent review candidate"
+      - "Unsigned Linux ARM64 Agent review candidate"
+      - "Unsigned Windows x86_64 Agent review candidate"
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
+concurrency:
+  group: commandcore-release-dispatch-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'bazobehram/commandcore' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    environment: ghcr-publish
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Evaluate main release readiness and dispatch via GitHub App
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_DISPATCH_APP_ID: ${{ secrets.DEPLOY_DISPATCH_APP_ID }}
+          DEPLOY_DISPATCH_APP_PRIVATE_KEY: ${{ secrets.DEPLOY_DISPATCH_APP_PRIVATE_KEY }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/dispatch_deploy_workflow.py --commit "$HEAD_SHA" --version-file VERSION
