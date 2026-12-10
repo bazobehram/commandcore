@@ -891,6 +891,70 @@ describe('Workspace component: authenticated session lifecycle', () => {
   });
 
 
+  it('renders integrated Windows elevation/repair flow when policy_error or helper is missing and unlocks Full Control once repaired', async () => {
+    const brokenWin = {
+      id: 'win-1',
+      display_name: 'My-Windows-PC',
+      platform: 'Windows',
+      status: 'online',
+      connected: true,
+      is_owner: true,
+      managed_by_me: true,
+      permission_profile: 'STANDARD',
+      access_max_permission_profile: 'FULL_CONTROL',
+      capabilities: {
+        local_max_permission_profile: 'READ_ONLY',
+        privileged_helper: false,
+        policy_error: 'invalid_or_unreadable_or_untrusted',
+        agent_update_trust_configured: false,
+      },
+      grants: [{subject: 'user@example.com', max_permission_profile: 'FULL_CONTROL'}],
+    };
+    const routes: Record<string, Reply> = {
+      ...loggedInApi,
+      'GET /api/devices': {status: 200, body: {devices: [brokenWin]}},
+      'GET /api/devices/win-1': {status: 200, body: {device: brokenWin}},
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: any, init?: any) => {
+      const url = typeof input === 'string' ? input : input.url;
+      const method = (init?.method || 'GET').toUpperCase();
+      const reply = routes[`${method} ${url}`] ?? {status: 200, body: {}};
+      return new Response(JSON.stringify(reply.body ?? {}), {status: reply.status ?? 200, headers: {'content-type': 'application/json'}});
+    }));
+    const fixture = TestBed.createComponent(App);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(component.selectedDevice()?.id).toBe('win-1'));
+    await component.show('access');
+    fixture.detectChanges();
+    expect(component.canFull()).toBe(false);
+    expect(component.needsLocalRepair()).toBe(true);
+    const repairBox = fixture.nativeElement.querySelector('[data-testid="local-repair-flow"]') as HTMLElement;
+    expect(repairBox).not.toBeNull();
+    expect(repairBox.textContent).toContain('-EnableFullControl');
+    component.windowsRepairMode.set('reset_standard');
+    fixture.detectChanges();
+    expect(repairBox.textContent).toContain('-ResetLocalPolicyToStandard');
+
+    // Simulate device reconnecting after UAC repair
+    const repairedWin = {
+      ...brokenWin,
+      capabilities: {
+        local_max_permission_profile: 'FULL_CONTROL',
+        privileged_helper: true,
+        policy_error: null,
+        agent_update_trust_configured: true,
+      },
+    };
+    routes['GET /api/devices'] = {status: 200, body: {devices: [repairedWin]}};
+    routes['GET /api/devices/win-1'] = {status: 200, body: {device: repairedWin}};
+    await component.refresh(true);
+    fixture.detectChanges();
+    expect(component.canFull()).toBe(true);
+    expect(component.needsLocalRepair()).toBe(false);
+    fixture.destroy();
+  });
+
   it('toggles light and dark theme and persists cc-theme in localStorage', () => {
     localStorage.removeItem('cc-theme');
     const fixture = TestBed.createComponent(App);

@@ -422,6 +422,10 @@ jobs:
         env:
           COMMANDCORE_NATIVE_VERIFIER: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe
         run: python scripts/windows_signed_installer_smoke.py
+      - name: Real Windows FULL_CONTROL helper, fallback, rollback and repair lifecycle
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./scripts/windows_full_control_lifecycle_smoke.ps1 -Binary ./agent/rust/target/release/commandcore-agent-rust.exe -ConfirmDisposableRunner
       - name: Native Windows runtime core and disconnect acceptance
         env:
           COMMANDCORE_ENROLLMENT_AGENT_BIN: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe

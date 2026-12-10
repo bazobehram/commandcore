@@ -1,6 +1,6 @@
 # Native normal-user installer template. Release packaging pins the verifier
 # hash from an independently verified signed manifest. Never execute a download
-# before checking that pin. Windows acceptance is still required before release.
+# before checking that pin.
 [CmdletBinding()]
 param(
     [string]$Server = 'https://commandcore.example.com',
@@ -11,10 +11,14 @@ param(
     [switch]$NoEnroll,
     [switch]$NoTask,
     [switch]$Upgrade,
+    [switch]$Repair,
+    [switch]$EnableFullControl,
+    [switch]$ResetLocalPolicyToStandard,
     [switch]$PrepareFullControl,
     [switch]$NoFullControlPreparation,
     [string]$HelperBinary = '',
-    [string]$OwnerSid = ''
+    [string]$OwnerSid = '',
+    [string]$DiagnosticPath = ''
 )
 $ErrorActionPreference = 'Stop'
 function Get-ReleaseFile([string]$Url, [string]$Output) {
@@ -27,117 +31,391 @@ function Get-ReleaseFile([string]$Url, [string]$Output) {
         throw ('Release download failed: stage=' + $stage + ' curl_exit=' + $LASTEXITCODE)
     }
 }
+function Protect-DiagnosticText([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return '' }
+    $clean = [regex]::Replace($Raw, '(?i)(bearer|token|secret|key|password)\s*[:=]\s*\S+', '$1=[REDACTED]')
+    $clean = [regex]::Replace($clean, '\b[0-9a-fA-F]{40,}\b', '[REDACTED_HEX]')
+    if ($clean.Length -gt 600) { $clean = $clean.Substring(0, 600) }
+    return $clean.Trim()
+}
+function Write-PrepDiagnostic(
+    [string]$Path,
+    [bool]$Ok,
+    [string]$Stage,
+    [string]$Mode,
+    [string]$ErrorMessage = '',
+    [string]$ServiceStatus = '',
+    [int]$Win32ExitCode = 0,
+    [bool]$RolledBack = $false
+) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
+    try {
+        $doc = [ordered]@{
+            schema_version = 1
+            ok = $Ok
+            mode = $Mode
+            stage = $Stage
+            error = (Protect-DiagnosticText $ErrorMessage)
+            service_status = $ServiceStatus
+            win32_exit_code = $Win32ExitCode
+            rolled_back = $RolledBack
+            observed_at_utc = [DateTimeOffset]::UtcNow.ToString('o')
+        } | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText($Path, $doc, [Text.UTF8Encoding]::new($false))
+    } catch { }
+}
+function Invoke-IcaclsChecked([string[]]$IcaclsArgs, [string]$FailureMessage) {
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    & $icacls @IcaclsArgs | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw ($FailureMessage + ' (icacls exit=' + $LASTEXITCODE + ')')
+    }
+}
+function Assert-NotReparsePoint([string]$Path, [string]$Label) {
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw ('Refusing reparse point for ' + $Label + '.')
+        }
+    }
+}
+function Stop-AndDeleteService([string]$ServiceName) {
+    $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc) { return }
+    if ($svc.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+        Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+        $deadline = (Get-Date).AddSeconds(20)
+        while ((Get-Date) -lt $deadline) {
+            $cur = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            if (-not $cur -or $cur.Status -eq [System.ServiceProcess.ServiceControllerStatus]::Stopped) { break }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    & $sc delete $ServiceName | Out-Null
+    $delDeadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $delDeadline) {
+        if (-not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 250
+    }
+}
+function Read-AgentHealthSnapshot([string]$StateRoot, [string]$BinaryPath) {
+    $snap = $null
+    $healthFile = Join-Path $StateRoot 'health.json'
+    if (Test-Path -LiteralPath $healthFile -PathType Leaf) {
+        try {
+            $snap = Get-Content -LiteralPath $healthFile -Raw | ConvertFrom-Json -ErrorAction Stop
+        } catch { }
+    }
+    $caps = $null
+    if ($BinaryPath -and (Test-Path -LiteralPath $BinaryPath -PathType Leaf)) {
+        try {
+            $prevState = $env:COMMANDCORE_AGENT_STATE
+            $env:COMMANDCORE_AGENT_STATE = (Join-Path $StateRoot 'agent.json')
+            try {
+                $capsRaw = & $BinaryPath capabilities 2>$null
+                if ($LASTEXITCODE -eq 0 -and $capsRaw) {
+                    $caps = ($capsRaw | Out-String) | ConvertFrom-Json -ErrorAction Stop
+                }
+            } finally {
+                if ($null -eq $prevState) { Remove-Item Env:COMMANDCORE_AGENT_STATE -ErrorAction SilentlyContinue }
+                else { $env:COMMANDCORE_AGENT_STATE = $prevState }
+            }
+        } catch { }
+    }
+    $localMax = if ($caps -and $caps.PSObject.Properties['local_max_permission_profile']) { [string]$caps.local_max_permission_profile }
+        elseif ($snap -and $snap.PSObject.Properties['local_max_permission_profile']) { [string]$snap.local_max_permission_profile }
+        else { 'UNKNOWN' }
+    $configuredMax = if ($caps -and $caps.PSObject.Properties['configured_max_permission_profile']) { [string]$caps.configured_max_permission_profile }
+        elseif ($snap -and $snap.PSObject.Properties['configured_max_permission_profile']) { [string]$snap.configured_max_permission_profile }
+        else { 'UNKNOWN' }
+    $helperOk = if ($caps -and $caps.PSObject.Properties['privileged_helper']) { [bool]$caps.privileged_helper }
+        elseif ($snap -and $snap.PSObject.Properties['privileged_helper']) { [bool]$snap.privileged_helper }
+        else { $false }
+    $policyErr = if ($caps -and $caps.PSObject.Properties['policy_error'] -and $caps.policy_error) { [string]$caps.policy_error }
+        elseif ($snap -and $snap.PSObject.Properties['policy_error'] -and $snap.policy_error) { [string]$snap.policy_error }
+        else { '' }
+    $trustOk = if ($caps -and $caps.PSObject.Properties['agent_update_trust_configured']) { [bool]$caps.agent_update_trust_configured }
+        elseif ($snap -and $snap.PSObject.Properties['agent_update_trust_configured']) { [bool]$snap.agent_update_trust_configured }
+        else { $false }
+    $remoteJobs = if ($caps -and $caps.PSObject.Properties['remote_jobs_enabled']) { [bool]$caps.remote_jobs_enabled }
+        elseif ($snap -and $snap.PSObject.Properties['remote_jobs_enabled']) { [bool]$snap.remote_jobs_enabled }
+        else { ([string]::IsNullOrEmpty($policyErr)) }
+    return [pscustomobject]@{
+        connected = [bool]($snap -and $snap.connected -eq $true)
+        local_max = $localMax
+        configured_max = $configuredMax
+        privileged_helper = $helperOk
+        policy_error = $policyErr
+        update_trust_configured = $trustOk
+        remote_jobs_enabled = $remoteJobs
+    }
+}
 Set-StrictMode -Version Latest
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if ($PrepareFullControl) {
-    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Installing the Windows Privileged Helper (-PrepareFullControl) requires an elevated Administrator session.'
-    }
-    if ([string]::IsNullOrWhiteSpace($OwnerSid)) {
-        $loggedOn = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
-        if ($loggedOn) {
-            try {
-                $OwnerSid = ([Security.Principal.NTAccount]::new($loggedOn)).Translate([Security.Principal.SecurityIdentifier]).Value
-            } catch { }
-        }
-    }
-    if ($OwnerSid -notmatch '^(S-1-5-21-|S-1-12-1-)\d+-\d+-\d+-\d+$') {
-        throw 'A valid local/domain/cloud user SID (-OwnerSid) is required for FULL_CONTROL helper setup.'
-    }
+    $prepStage = 'validate_admin'
+    $prepMode = if ($ResetLocalPolicyToStandard) { 'reset_to_standard' } else { 'prepare_full_control' }
     $installDir = Join-Path $env:ProgramFiles 'CommandCore'
     $legacyHelperExe = Join-Path $installDir 'commandcore-windows-helper-service.exe'
     $unifiedAgentExe = Join-Path $installDir 'commandcore-agent.exe'
     $dataDir = Join-Path $env:ProgramData 'CommandCore'
-    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $keyPath = Join-Path $dataDir 'helper.key'
+    $policyPath = Join-Path $dataDir 'agent-policy.json'
     $sc = Join-Path $env:SystemRoot 'System32\sc.exe'
     $svcName = 'CommandCorePrivilegedHelper'
-    $useUnifiedSubcommand = $false
-    $helperExe = $legacyHelperExe
 
-    if ($HelperBinary) {
-        $resolvedHelper = (Resolve-Path -LiteralPath $HelperBinary -ErrorAction Stop).Path
-        New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-        if ([IO.Path]::GetFileName($resolvedHelper) -ieq 'commandcore-windows-helper-service.exe') {
-            $helperExe = $legacyHelperExe
-            $useUnifiedSubcommand = $false
-        } else {
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $msg = 'Installing the Windows Privileged Helper (-PrepareFullControl) requires an elevated Administrator session.'
+        Write-PrepDiagnostic -Path $DiagnosticPath -Ok $false -Stage $prepStage -Mode $prepMode -ErrorMessage $msg
+        throw $msg
+    }
+    if ($ResetLocalPolicyToStandard) {
+        try {
+            $prepStage = 'stop_and_remove_service'
+            Stop-AndDeleteService -ServiceName $svcName
+            $prepStage = 'remove_policy_and_key'
+            foreach ($p in @($policyPath, $keyPath, $unifiedAgentExe, $legacyHelperExe)) {
+                if (Test-Path -LiteralPath $p -PathType Leaf) {
+                    Remove-Item -LiteralPath $p -Force -ErrorAction Stop
+                }
+            }
+            $prepStage = 'complete'
+            Write-PrepDiagnostic -Path $DiagnosticPath -Ok $true -Stage $prepStage -Mode $prepMode -ServiceStatus 'Removed'
+            Write-Output 'Removed CommandCorePrivilegedHelper and reset local Windows policy to STANDARD.'
+            return
+        } catch {
+            Write-PrepDiagnostic -Path $DiagnosticPath -Ok $false -Stage $prepStage -Mode $prepMode -ErrorMessage $_.Exception.Message
+            throw
+        }
+    }
+
+    $backupDir = Join-Path ([IO.Path]::GetTempPath()) ('commandcore-prep-bak-' + [Guid]::NewGuid().ToString('N'))
+    $hadPolicy = $false
+    $hadKey = $false
+    $hadExe = $false
+    $hadSvc = $false
+    $oldSvcPath = $null
+    $policyBak = Join-Path $backupDir 'agent-policy.json'
+    $keyBak = Join-Path $backupDir 'helper.key'
+    $exeBak = Join-Path $backupDir 'helper.exe'
+    $helperExe = $legacyHelperExe
+    $useUnifiedSubcommand = $false
+    $mutated = $false
+
+    try {
+        $prepStage = 'validate_sid'
+        if ([string]::IsNullOrWhiteSpace($OwnerSid)) {
+            $loggedOn = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
+            if ($loggedOn) {
+                try {
+                    $OwnerSid = ([Security.Principal.NTAccount]::new($loggedOn)).Translate([Security.Principal.SecurityIdentifier]).Value
+                } catch { }
+            }
+        }
+        if ($OwnerSid -notmatch '^(S-1-5-21-|S-1-12-1-)\d+-\d+-\d+-\d+$') {
+            throw 'A valid local/domain/cloud user SID (-OwnerSid) is required for FULL_CONTROL helper setup.'
+        }
+
+        $prepStage = 'resolve_binary'
+        $resolvedHelper = $null
+        if ($HelperBinary) {
+            $resolvedHelper = (Resolve-Path -LiteralPath $HelperBinary -ErrorAction Stop).Path
+            if ([IO.Path]::GetFileName($resolvedHelper) -ieq 'commandcore-windows-helper-service.exe') {
+                $helperExe = $legacyHelperExe
+                $useUnifiedSubcommand = $false
+            } else {
+                $helperExe = $unifiedAgentExe
+                $useUnifiedSubcommand = $true
+            }
+        } elseif (Test-Path -LiteralPath $unifiedAgentExe -PathType Leaf) {
             $helperExe = $unifiedAgentExe
             $useUnifiedSubcommand = $true
+        } elseif (-not (Test-Path -LiteralPath $legacyHelperExe -PathType Leaf)) {
+            throw 'A verified CommandCore binary (-HelperBinary) is required for -PrepareFullControl.'
         }
-        Copy-Item -LiteralPath $resolvedHelper -Destination $helperExe -Force
-    } elseif (Test-Path -LiteralPath $unifiedAgentExe -PathType Leaf) {
-        $helperExe = $unifiedAgentExe
-        $useUnifiedSubcommand = $true
-    } elseif (-not (Test-Path -LiteralPath $legacyHelperExe -PathType Leaf)) {
-        throw 'A verified CommandCore binary (-HelperBinary) is required for -PrepareFullControl.'
-    }
-    & $icacls $installDir '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to secure CommandCore helper directory ACL.' }
-    & $icacls $installDir '/setowner' '*S-1-5-32-544' | Out-Null
 
-    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
-    & $icacls $dataDir '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to secure CommandCore ProgramData directory ACL.' }
-    & $icacls $dataDir '/setowner' '*S-1-5-32-544' | Out-Null
+        $prepStage = 'backup_existing_state'
+        New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+        $existingCim = Get-CimInstance Win32_Service -Filter "Name='$svcName'" -ErrorAction SilentlyContinue
+        if ($existingCim) {
+            $hadSvc = $true
+            $oldSvcPath = [string]$existingCim.PathName
+        }
+        if (Test-Path -LiteralPath $policyPath -PathType Leaf) {
+            try {
+                Copy-Item -LiteralPath $policyPath -Destination $policyBak -Force -ErrorAction Stop
+                $hadPolicy = $true
+            } catch { }
+        }
+        if (Test-Path -LiteralPath $keyPath -PathType Leaf) {
+            try {
+                Copy-Item -LiteralPath $keyPath -Destination $keyBak -Force -ErrorAction Stop
+                $hadKey = $true
+            } catch { }
+        }
+        if (Test-Path -LiteralPath $helperExe -PathType Leaf) {
+            try {
+                Copy-Item -LiteralPath $helperExe -Destination $exeBak -Force -ErrorAction Stop
+                $hadExe = $true
+            } catch { }
+        }
 
-    $keyPath = Join-Path $dataDir 'helper.key'
-    if (-not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
-        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        $prepStage = 'stop_existing_service'
+        $mutated = $true
+        Stop-AndDeleteService -ServiceName $svcName
+
+        $prepStage = 'install_binary'
+        Assert-NotReparsePoint $installDir 'CommandCore Program Files directory'
+        New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+        if ($resolvedHelper) {
+            Assert-NotReparsePoint $helperExe 'CommandCore helper executable'
+            Copy-Item -LiteralPath $resolvedHelper -Destination $helperExe -Force -ErrorAction Stop
+        }
+
+        $prepStage = 'acl_program_files'
+        Invoke-IcaclsChecked @($installDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX') 'Failed to secure CommandCore helper directory ACL.'
+        Invoke-IcaclsChecked @($installDir, '/setowner', '*S-1-5-32-544') 'Failed to set owner on CommandCore helper directory.'
+        Invoke-IcaclsChecked @($helperExe, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F', '*S-1-5-32-545:RX') 'Failed to secure CommandCore helper binary ACL.'
+        Invoke-IcaclsChecked @($helperExe, '/setowner', '*S-1-5-32-544') 'Failed to set owner on CommandCore helper binary.'
+
+        $prepStage = 'acl_program_data'
+        Assert-NotReparsePoint $dataDir 'CommandCore ProgramData directory'
+        New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+        Invoke-IcaclsChecked @($dataDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX') 'Failed to secure CommandCore ProgramData directory ACL.'
+        Invoke-IcaclsChecked @($dataDir, '/setowner', '*S-1-5-32-544') 'Failed to set owner on CommandCore ProgramData directory.'
+
+        $prepStage = 'helper_key'
+        Assert-NotReparsePoint $keyPath 'helper.key'
+        $needNewKey = $true
+        if (Test-Path -LiteralPath $keyPath -PathType Leaf) {
+            try {
+                $existingKeyText = ([IO.File]::ReadAllText($keyPath, [Text.UTF8Encoding]::new($false))).Trim()
+                if ($existingKeyText.Length -ge 32) { $needNewKey = $false }
+            } catch { }
+        }
+        if ($needNewKey) {
+            $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+            try {
+                $bytes = New-Object byte[] 24
+                $rng.GetBytes($bytes)
+                $hexKey = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+                [IO.File]::WriteAllText($keyPath, $hexKey, [Text.UTF8Encoding]::new($false))
+            } finally {
+                $rng.Dispose()
+            }
+        }
+        Invoke-IcaclsChecked @($keyPath, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F', ('*' + $OwnerSid + ':R')) 'Failed to secure helper.key ACL.'
+        Invoke-IcaclsChecked @($keyPath, '/setowner', '*S-1-5-32-544') 'Failed to set owner on helper.key.'
+
+        $prepStage = 'agent_policy'
+        Assert-NotReparsePoint $policyPath 'agent-policy.json'
+        $policyMap = [ordered]@{
+            configured_max_permission_profile = 'FULL_CONTROL'
+            remote_jobs_enabled = $true
+            owner_sid = $OwnerSid
+        }
+        if ($ReleasePublicKey -and -not $ReleasePublicKey.StartsWith('__COMMANDCORE_')) {
+            try {
+                $srvUri = [Uri]$Server
+                if ($srvUri.IsAbsoluteUri -and $srvUri.Scheme -eq 'https' -and -not $srvUri.UserInfo) {
+                    $policyMap['update_public_key_b64'] = $ReleasePublicKey.Trim()
+                    $policyMap['update_manifest_origins'] = @($srvUri.GetLeftPart([UriPartial]::Authority).ToLowerInvariant())
+                }
+            } catch { }
+        }
+        $policyJson = $policyMap | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText($policyPath, $policyJson, [Text.UTF8Encoding]::new($false))
+        Invoke-IcaclsChecked @($policyPath, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F', '*S-1-5-32-545:R') 'Failed to secure agent-policy.json ACL.'
+        Invoke-IcaclsChecked @($policyPath, '/setowner', '*S-1-5-32-544') 'Failed to set owner on agent-policy.json.'
+
+        $prepStage = 'register_service'
+        $binPath = if ($useUnifiedSubcommand) { '"' + $helperExe + '" windows-privileged-helper' } else { '"' + $helperExe + '"' }
+        New-Service -Name $svcName -BinaryPathName $binPath -DisplayName 'CommandCore Privileged Helper' -Description 'Authenticated LocalSystem privileged helper for CommandCore FULL_CONTROL' -StartupType Automatic -ErrorAction Stop | Out-Null
+        & $sc failure $svcName 'reset=' '86400' 'actions=' 'restart/5000/restart/15000/restart/60000' | Out-Null
+
+        $prepStage = 'start_service'
+        Start-Service -Name $svcName -ErrorAction Stop
+        $prepStage = 'verify_service_running'
+        $controller = Get-Service -Name $svcName -ErrorAction Stop
         try {
-            $bytes = New-Object byte[] 24
-            $rng.GetBytes($bytes)
-            $hexKey = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-            [IO.File]::WriteAllText($keyPath, $hexKey, [Text.UTF8Encoding]::new($false))
+            $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(20))
         } finally {
-            $rng.Dispose()
+            $controller.Dispose()
         }
-    }
-    & $icacls $keyPath '/inheritance:r' '/grant:r' '*S-1-5-18:F' '*S-1-5-32-544:F' ('*' + $OwnerSid + ':R') | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to secure helper.key ACL.' }
-    & $icacls $keyPath '/setowner' '*S-1-5-32-544' | Out-Null
-
-    $policyPath = Join-Path $dataDir 'agent-policy.json'
-    $policyMap = [ordered]@{
-        configured_max_permission_profile = 'FULL_CONTROL'
-        remote_jobs_enabled = $true
-        owner_sid = $OwnerSid
-    }
-    if ($ReleasePublicKey -and -not $ReleasePublicKey.StartsWith('__COMMANDCORE_')) {
+        Start-Sleep -Milliseconds 500
+        $cim = Get-CimInstance Win32_Service -Filter "Name='$svcName'" -ErrorAction Stop
+        if (-not $cim) {
+            throw 'CommandCorePrivilegedHelper service registration disappeared after start.'
+        }
+        if ($cim.State -ne 'Running' -or $cim.StartName -ne 'LocalSystem') {
+            throw ('CommandCorePrivilegedHelper did not remain running as LocalSystem (state=' + [string]$cim.State + ', exit=' + [string]$cim.ExitCode + ').')
+        }
+        $prepStage = 'complete'
+        Write-PrepDiagnostic -Path $DiagnosticPath -Ok $true -Stage $prepStage -Mode $prepMode -ServiceStatus 'Running' -Win32ExitCode 0
+        Write-Output ('Installed and started ' + $svcName + ' for owner SID ' + $OwnerSid + '. FULL_CONTROL local capability is ready.')
+        return
+    } catch {
+        $errText = $_.Exception.Message
+        $svcState = ''
+        $win32Exit = 0
         try {
-            $srvUri = [Uri]$Server
-            if ($srvUri.IsAbsoluteUri -and $srvUri.Scheme -eq 'https' -and -not $srvUri.UserInfo) {
-                $policyMap['update_public_key_b64'] = $ReleasePublicKey.Trim()
-                $policyMap['update_manifest_origins'] = @($srvUri.GetLeftPart([UriPartial]::Authority).ToLowerInvariant())
+            $failedCim = Get-CimInstance Win32_Service -Filter "Name='$svcName'" -ErrorAction SilentlyContinue
+            if ($failedCim) {
+                $svcState = [string]$failedCim.State
+                $win32Exit = [int]$failedCim.ExitCode
             }
         } catch { }
-    }
-    $policyJson = $policyMap | ConvertTo-Json -Depth 4
-    [IO.File]::WriteAllText($policyPath, $policyJson, [Text.UTF8Encoding]::new($false))
-    & $icacls $policyPath '/inheritance:r' '/grant:r' '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:R' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to secure agent-policy.json ACL.' }
-    & $icacls $policyPath '/setowner' '*S-1-5-32-544' | Out-Null
-
-    $existingSvc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
-    if ($existingSvc) {
-        if ($existingSvc.Status -ne 'Stopped') {
-            Stop-Service -Name $svcName -Force -ErrorAction Stop
+        $rolledBack = $false
+        if ($mutated) {
+            try {
+                Stop-AndDeleteService -ServiceName $svcName
+                if ($hadPolicy -and (Test-Path -LiteralPath $policyBak -PathType Leaf)) {
+                    Copy-Item -LiteralPath $policyBak -Destination $policyPath -Force -ErrorAction SilentlyContinue
+                    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $policyPath '/inheritance:r' '/grant:r' '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:R' | Out-Null
+                    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $policyPath '/setowner' '*S-1-5-32-544' | Out-Null
+                } elseif (Test-Path -LiteralPath $policyPath -PathType Leaf) {
+                    Remove-Item -LiteralPath $policyPath -Force -ErrorAction SilentlyContinue
+                }
+                if ($hadKey -and (Test-Path -LiteralPath $keyBak -PathType Leaf)) {
+                    Copy-Item -LiteralPath $keyBak -Destination $keyPath -Force -ErrorAction SilentlyContinue
+                    if ($OwnerSid) {
+                        & (Join-Path $env:SystemRoot 'System32\icacls.exe') $keyPath '/inheritance:r' '/grant:r' '*S-1-5-18:F' '*S-1-5-32-544:F' ('*' + $OwnerSid + ':R') | Out-Null
+                    }
+                    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $keyPath '/setowner' '*S-1-5-32-544' | Out-Null
+                } elseif (Test-Path -LiteralPath $keyPath -PathType Leaf) {
+                    Remove-Item -LiteralPath $keyPath -Force -ErrorAction SilentlyContinue
+                }
+                if ($hadExe -and (Test-Path -LiteralPath $exeBak -PathType Leaf)) {
+                    Copy-Item -LiteralPath $exeBak -Destination $helperExe -Force -ErrorAction SilentlyContinue
+                } elseif ((Test-Path -LiteralPath $helperExe -PathType Leaf) -and -not $hadExe) {
+                    Remove-Item -LiteralPath $helperExe -Force -ErrorAction SilentlyContinue
+                }
+                if ($hadSvc -and $oldSvcPath) {
+                    try {
+                        New-Service -Name $svcName -BinaryPathName $oldSvcPath -DisplayName 'CommandCore Privileged Helper' -StartupType Automatic -ErrorAction SilentlyContinue | Out-Null
+                        Start-Service -Name $svcName -ErrorAction SilentlyContinue
+                    } catch { }
+                }
+                $rolledBack = $true
+            } catch { }
         }
-        & $sc delete $svcName | Out-Null
-        Start-Sleep -Seconds 2
-    }
-    $binPath = if ($useUnifiedSubcommand) { '"' + $helperExe + '" windows-privileged-helper' } else { '"' + $helperExe + '"' }
-    New-Service -Name $svcName -BinaryPathName $binPath -DisplayName 'CommandCore Privileged Helper' -Description 'Authenticated LocalSystem privileged helper for CommandCore FULL_CONTROL' -StartupType Automatic -ErrorAction Stop | Out-Null
-    & $sc failure $svcName 'reset=' '86400' 'actions=' 'restart/5000/restart/15000/restart/60000' | Out-Null
-    Start-Service -Name $svcName -ErrorAction Stop
-    $controller = Get-Service -Name $svcName -ErrorAction Stop
-    try {
-        $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(20))
+        Write-PrepDiagnostic -Path $DiagnosticPath -Ok $false -Stage $prepStage -Mode $prepMode -ErrorMessage $errText -ServiceStatus $svcState -Win32ExitCode $win32Exit -RolledBack $rolledBack
+        throw
     } finally {
-        $controller.Dispose()
+        if (Test-Path -LiteralPath $backupDir) {
+            Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
-    Write-Output ('Installed and started ' + $svcName + ' for owner SID ' + $OwnerSid + '. FULL_CONTROL local capability is ready.')
-    return
+}
+if ($EnableFullControl) {
+    $Repair = $true
+    $NoFullControlPreparation = $false
+}
+if ($ResetLocalPolicyToStandard) {
+    $Repair = $true
+    $NoFullControlPreparation = $true
 }
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run in a normal user session. Privileged helper setup is separate.'
@@ -211,7 +489,7 @@ if (!$NoTask) {
     }
 }
 $previous = if (Test-Path -LiteralPath $activePath) { Get-Content -LiteralPath $activePath -Raw } else { $null }
-if ($previous -and (!$Upgrade -or $NoTask -or !(Test-Path -LiteralPath (Join-Path $stateRoot 'agent.json')))) {
+if ($previous -and ((!$Upgrade -and !$Repair) -or $NoTask -or !(Test-Path -LiteralPath (Join-Path $stateRoot 'agent.json')))) {
     throw 'Use -Upgrade with the existing identity and interactive logon task.'
 }
 # Upgrade is safe only if the exact existing managed task can be restored.
@@ -270,10 +548,15 @@ try {
     $metadataText = & $verifier verify-release $manifest --public-key $ReleasePublicKey --platform windows --architecture $arch
     if ($LASTEXITCODE -ne 0) { throw 'Manifest signature/metadata verification failed.' }
     $metadata = $metadataText | ConvertFrom-Json
+    $sameVersionRepair = $false
     if ($previous) {
-        $oldVersion = ($previous | ConvertFrom-Json).version
-        & $verifier verify-release $manifest --public-key $ReleasePublicKey --platform windows --architecture $arch --newer-than $oldVersion | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Upgrade must be newer than the installed release.' }
+        $oldVersion = [string](($previous | ConvertFrom-Json).version)
+        if ($Repair -and $metadata.version -ceq $oldVersion) {
+            $sameVersionRepair = $true
+        } else {
+            & $verifier verify-release $manifest --public-key $ReleasePublicKey --platform windows --architecture $arch --newer-than $oldVersion | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Upgrade must be newer than the installed release.' }
+        }
     }
     # The native verifier is this release's Agent executable. Bind selection to
     # the packaged pin, preventing a replayed older signed manifest from choosing
@@ -333,11 +616,37 @@ try {
     Set-Content -LiteralPath $marker -Value 'commandcore-agent'
     $release = Join-Path $root ('releases\' + $metadata.version)
     $binary = Join-Path $release 'commandcore-agent.exe'
-    if (Test-Path -LiteralPath $release) { throw 'Version already exists; refusing overwrite.' }
-    New-Item -ItemType Directory -Path $release | Out-Null
-    $createdRelease = $release
-    Copy-Item -LiteralPath $artifact -Destination $binary
-    Copy-Item -LiteralPath $manifest -Destination (Join-Path $release 'manifest.json')
+    if ($sameVersionRepair -and (Test-Path -LiteralPath $release)) {
+        if ($oldTask) {
+            Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop
+            $oldTaskStopped = $true
+            Start-Sleep -Milliseconds 500
+        }
+        $needsBinaryReplace = $true
+        if (Test-Path -LiteralPath $binary -PathType Leaf) {
+            if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $VerifierSha256) {
+                $needsBinaryReplace = $false
+            }
+        }
+        if ($needsBinaryReplace) {
+            Copy-Item -LiteralPath $artifact -Destination $binary -Force
+        }
+        Copy-Item -LiteralPath $manifest -Destination (Join-Path $release 'manifest.json') -Force
+    } else {
+        if (Test-Path -LiteralPath $release) { throw 'Version already exists; refusing overwrite.' }
+        New-Item -ItemType Directory -Path $release | Out-Null
+        $createdRelease = $release
+        Copy-Item -LiteralPath $artifact -Destination $binary
+        Copy-Item -LiteralPath $manifest -Destination (Join-Path $release 'manifest.json')
+    }
+    # Persist update trust BEFORE starting the agent so initial registration advertises it.
+    $trustPath = Join-Path $stateRoot 'update-trust.json'
+    $trustDoc = [ordered]@{
+        update_public_key_b64 = $ReleasePublicKey.Trim()
+        update_manifest_origins = @($expectedOrigin.ToLowerInvariant())
+    } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText($trustPath, $trustDoc, [Text.UTF8Encoding]::new($false))
+
     if (!$NoEnroll -and !(Test-Path -LiteralPath (Join-Path $stateRoot 'agent.json'))) {
         & $binary enroll $Server --state (Join-Path $stateRoot 'agent.json') --no-connect
         if ($LASTEXITCODE -ne 0) { throw 'Enrollment did not complete.' }
@@ -351,7 +660,7 @@ try {
     }
     $next = Join-Path $root 'active.new.json'
     @{version=$metadata.version; binary=$binary; state=(Join-Path $stateRoot 'agent.json')} | ConvertTo-Json | Set-Content -LiteralPath $next
-    if ($oldTask) {
+    if ($oldTask -and !$oldTaskStopped) {
         Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop
         $oldTaskStopped = $true
     }
@@ -392,51 +701,114 @@ exit $LASTEXITCODE
             if (!$healthy) { throw 'No fresh authenticated connection health.' }
         }
     }
-    # Persist update trust alongside agent state (never overrides ProgramData\CommandCore\agent-policy.json)
-    try {
-        New-Item -ItemType Directory -Path $stateRoot -Force | Out-Null
-        $trustPath = Join-Path $stateRoot 'update-trust.json'
-        $trustDoc = [ordered]@{
-            update_public_key_b64 = $ReleasePublicKey.Trim()
-            update_manifest_origins = @($expectedOrigin.ToLowerInvariant())
-        } | ConvertTo-Json -Depth 4
-        [IO.File]::WriteAllText($trustPath, $trustDoc, [Text.UTF8Encoding]::new($false))
-    } catch { }
     $complete = $true
-    $fullControlReady = $false
-    if (!$NoTask -and !$NoEnroll -and !$NoFullControlPreparation -and [Environment]::UserInteractive -and $PSCommandPath) {
-        $helperSvc = Get-Service -Name 'CommandCorePrivilegedHelper' -ErrorAction SilentlyContinue
-        $needsHelper = (!$helperSvc) -or ($helperSvc.Status -ne 'Running') -or $Upgrade
-        if ($needsHelper) {
-            try {
-                Write-Output 'Requesting one-time Administrator approval (UAC) to enable local FULL_CONTROL capability...'
-                $elevArgs = @(
-                    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $PSCommandPath + '"'),
-                    '-PrepareFullControl',
-                    '-HelperBinary', ('"' + $binary + '"'),
-                    '-OwnerSid', $identity.User.Value,
-                    '-Server', $Server,
-                    '-ReleasePublicKey', $ReleasePublicKey
-                )
-                $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $elevArgs -Verb RunAs -Wait -PassThru
-                if ($proc.ExitCode -eq 0) {
-                    $fullControlReady = $true
-                    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-                    Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-                } else {
-                    Write-Warning ('FULL_CONTROL helper preparation exited with code ' + $proc.ExitCode + '. Agent remains connected in STANDARD mode.')
-                }
-            } catch {
-                Write-Warning ('Administrator approval was declined or unavailable (' + $_.Exception.Message + '). Agent remains connected in STANDARD mode.')
-            }
-        } else {
-            $fullControlReady = $true
+
+    $prepDiag = $null
+    $uacAttempted = $false
+    $uacDeclined = $false
+    $uacSucceeded = $false
+    $shouldInvokeUac = $false
+    if (!$NoTask -and !$NoEnroll -and [Environment]::UserInteractive -and $PSCommandPath) {
+        if ($ResetLocalPolicyToStandard) {
+            $shouldInvokeUac = $true
+        } elseif (!$NoFullControlPreparation) {
+            $helperSvc = Get-Service -Name 'CommandCorePrivilegedHelper' -ErrorAction SilentlyContinue
+            $preSnap = Read-AgentHealthSnapshot -StateRoot $stateRoot -BinaryPath $binary
+            $shouldInvokeUac = (!$helperSvc) -or ($helperSvc.Status -ne 'Running') -or $Upgrade -or $Repair -or ($preSnap.local_max -ne 'FULL_CONTROL') -or (-not $preSnap.privileged_helper) -or (-not [string]::IsNullOrEmpty($preSnap.policy_error))
         }
     }
-    if ($fullControlReady) {
-        Write-Output ('Installed signed user Agent ' + $metadata.version + '. FULL_CONTROL local capability is ready.')
+    if ($shouldInvokeUac) {
+        $uacAttempted = $true
+        $handoffDir = Join-Path $temp 'uac-handoff'
+        New-Item -ItemType Directory -Path $handoffDir -Force | Out-Null
+        # Allow Administrators to read the staged script/binary and write sanitized diagnostics
+        # even when a standard user authorizes over-the-shoulder UAC with a separate Admin account.
+        try {
+            $hAcl = Get-Acl -LiteralPath $handoffDir -ErrorAction Stop
+            $hAcl.SetAccessRuleProtection($true, $false)
+            foreach ($sid in @($identity.User.Value, 'S-1-5-18', 'S-1-5-32-544')) {
+                $hRule = [Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),
+                    'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+                $hAcl.AddAccessRule($hRule)
+            }
+            Set-Acl -LiteralPath $handoffDir -AclObject $hAcl
+        } catch { }
+        $handoffScript = Join-Path $handoffDir 'commandcore-install.ps1'
+        $handoffBinary = Join-Path $handoffDir 'commandcore-agent.exe'
+        $handoffDiag = Join-Path $handoffDir 'prep-result.json'
+        Copy-Item -LiteralPath $PSCommandPath -Destination $handoffScript -Force
+        Copy-Item -LiteralPath $binary -Destination $handoffBinary -Force
+        if ((Get-FileHash -LiteralPath $handoffBinary -Algorithm SHA256).Hash.ToLowerInvariant() -cne $VerifierSha256) {
+            throw 'Staged helper binary checksum mismatch.'
+        }
+        try {
+            if ($ResetLocalPolicyToStandard) {
+                Write-Output 'Requesting Administrator approval (UAC) to remove privileged helper and reset local policy to STANDARD...'
+                $elevArgs = @(
+                    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $handoffScript + '"'),
+                    '-PrepareFullControl',
+                    '-ResetLocalPolicyToStandard',
+                    '-DiagnosticPath', ('"' + $handoffDiag + '"')
+                )
+            } else {
+                Write-Output 'Requesting one-time Administrator approval (UAC) to enable local FULL_CONTROL capability...'
+                $elevArgs = @(
+                    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $handoffScript + '"'),
+                    '-PrepareFullControl',
+                    '-HelperBinary', ('"' + $handoffBinary + '"'),
+                    '-OwnerSid', $identity.User.Value,
+                    '-Server', $Server,
+                    '-ReleasePublicKey', ('"' + $ReleasePublicKey + '"'),
+                    '-DiagnosticPath', ('"' + $handoffDiag + '"')
+                )
+            }
+            $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $elevArgs -Verb RunAs -Wait -PassThru
+            if (Test-Path -LiteralPath $handoffDiag -PathType Leaf) {
+                try {
+                    Copy-Item -LiteralPath $handoffDiag -Destination (Join-Path $stateRoot 'full-control-prep.json') -Force
+                    $prepDiag = Get-Content -LiteralPath $handoffDiag -Raw | ConvertFrom-Json -ErrorAction Stop
+                } catch { }
+            }
+            if ($proc.ExitCode -eq 0) {
+                $uacSucceeded = $true
+            } else {
+                $detail = if ($prepDiag -and $prepDiag.PSObject.Properties['stage'] -and $prepDiag.stage) { ' stage=' + $prepDiag.stage + ' detail=' + [string]$prepDiag.error } else { '' }
+                Write-Warning ('Administrator helper setup exited with code ' + $proc.ExitCode + '.' + $detail)
+            }
+        } catch {
+            $uacDeclined = $true
+            Write-Warning ('Administrator approval was declined or unavailable (' + (Protect-DiagnosticText $_.Exception.Message) + ').')
+        }
+        # Always restart the Agent task after UAC attempt so live policy, helper probe,
+        # and capabilities are freshly re-verified and reported to the server.
+        $recheckTime = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 400
+        Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        $recheckDeadline = (Get-Date).AddSeconds(30)
+        while ((Get-Date) -lt $recheckDeadline) {
+            try {
+                $h2 = Get-Content -LiteralPath (Join-Path $stateRoot 'health.json') -Raw | ConvertFrom-Json
+                if ($h2.connected -eq $true -and $h2.observed_at_unix -gt $recheckTime) { break }
+            } catch { }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    $finalSnap = Read-AgentHealthSnapshot -StateRoot $stateRoot -BinaryPath $binary
+    if ($finalSnap.policy_error) {
+        Write-Warning ('Installed signed user Agent ' + $metadata.version + ', but local policy validation failed (' + $finalSnap.policy_error + '). Effective local permission is ' + $finalSnap.local_max + ' and remote jobs are disabled. Open Workspace -> Device Access -> Repair local setup to fix or reset C:\ProgramData\CommandCore\agent-policy.json.')
+    } elseif ($finalSnap.local_max -eq 'FULL_CONTROL' -and $finalSnap.privileged_helper) {
+        Write-Output ('Installed signed user Agent ' + $metadata.version + '. Effective local permission: FULL_CONTROL (privileged helper running; update trust configured=' + $finalSnap.update_trust_configured + ').')
+    } elseif ($finalSnap.local_max -eq 'STANDARD') {
+        $reason = if ($ResetLocalPolicyToStandard) { 'Local policy reset to STANDARD.' }
+            elseif ($NoFullControlPreparation) { 'FULL_CONTROL preparation skipped by user choice.' }
+            elseif ($uacDeclined) { 'Administrator UAC prompt declined or unavailable.' }
+            elseif ($uacAttempted -and -not $uacSucceeded) { 'Administrator helper setup did not complete; partial changes were rolled back.' }
+            else { 'FULL_CONTROL remains disabled.' }
+        Write-Output ('Installed signed user Agent ' + $metadata.version + '. Effective local permission: STANDARD (privileged helper not active; update trust configured=' + $finalSnap.update_trust_configured + '). ' + $reason)
     } else {
-        Write-Output ('Installed signed user Agent ' + $metadata.version + '. FULL_CONTROL remains disabled.')
+        Write-Warning ('Installed signed user Agent ' + $metadata.version + '. Effective local permission: ' + $finalSnap.local_max + ' (privileged helper=' + $finalSnap.privileged_helper + '; update trust configured=' + $finalSnap.update_trust_configured + ').')
     }
 } finally {
     if (!$complete) {

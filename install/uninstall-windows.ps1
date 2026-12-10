@@ -21,8 +21,10 @@ if ($RemovePrivilegedHelper) {
         $p = Join-Path $dataDir $name
         if (Test-Path -LiteralPath $p -PathType Leaf) { Remove-Item -LiteralPath $p -Force }
     }
-    $helperExe = Join-Path $env:ProgramFiles 'CommandCore\commandcore-windows-helper-service.exe'
-    if (Test-Path -LiteralPath $helperExe -PathType Leaf) { Remove-Item -LiteralPath $helperExe -Force }
+    foreach ($exeName in @('commandcore-windows-helper-service.exe', 'commandcore-agent.exe')) {
+        $helperExe = Join-Path $env:ProgramFiles ('CommandCore\' + $exeName)
+        if (Test-Path -LiteralPath $helperExe -PathType Leaf) { Remove-Item -LiteralPath $helperExe -Force }
+    }
     Write-Output 'Removed CommandCorePrivilegedHelper service and local FULL_CONTROL policy/key.'
     return
 }

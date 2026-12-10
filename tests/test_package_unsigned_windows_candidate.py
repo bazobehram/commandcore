@@ -44,8 +44,11 @@ def test_unsigned_review_bundle(bundle):
     data = json.loads((out / candidate.METADATA).read_bytes())
     assert data["signatures"] == "NONE"
     assert data["release_status"] == "UNSIGNED_NOT_APPROVED"
-    assert data["permission_ceiling"] == "STANDARD"
-    assert data["features"] == []
+    assert data["permission_ceiling"] == "FULL_CONTROL"
+    assert data["features"] == [
+        "windows-helper-ipc-experimental",
+        "windows-helper-service-candidate",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -101,7 +104,7 @@ def test_main_only_workflow_attests_before_upload():
     steps = job["steps"]
     names = [s.get("name", s.get("uses", "")) for s in steps]
     assert names.index(
-        "Real native signed-install and core enrollment acceptance"
+        "Real native signed-install, FULL_CONTROL helper and core enrollment acceptance"
     ) < names.index("Package and verify the exact tested unsigned Agent")
     assert names.index(
         "Attest exact native Windows binary and build metadata"
@@ -109,12 +112,13 @@ def test_main_only_workflow_attests_before_upload():
     assert names.index("Verify native Windows build provenance") < next(
         i for i, n in enumerate(names) if n.startswith("actions/upload-artifact@")
     )
-    assert (
-        "--no-default-features"
-        in steps[names.index("Locked default Agent build (no experimental helper)")][
-            "run"
-        ]
-    )
+    build_run = steps[
+        names.index(
+            "Locked default Agent build (with Windows privileged helper & ACL trust)"
+        )
+    ]["run"]
+    assert "--no-default-features" not in build_run
+    assert "cargo build --release --locked --bin commandcore-agent-rust" in build_run
     assert (
         "--source-digest $env:GITHUB_SHA"
         in steps[names.index("Verify native Windows build provenance")]["run"]

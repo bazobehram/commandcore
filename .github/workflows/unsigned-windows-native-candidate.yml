@@ -58,16 +58,16 @@ jobs:
           rustup toolchain install $toolchain --profile minimal --component rustfmt --component clippy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
-      - name: Locked default Agent build (no experimental helper)
+      - name: Locked default Agent build (with Windows privileged helper & ACL trust)
         shell: pwsh
         run: |
-          cargo test --locked --no-default-features --manifest-path agent/rust/Cargo.toml
+          cargo test --locked --manifest-path agent/rust/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --release --locked --no-default-features --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml
+          cargo build --release --locked --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install -r requirements-dev.txt -e . -e ./agent
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Real native signed-install and core enrollment acceptance
+      - name: Real native signed-install, FULL_CONTROL helper and core enrollment acceptance
         shell: pwsh
         env:
           COMMANDCORE_NATIVE_VERIFIER: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust.exe
@@ -76,6 +76,8 @@ jobs:
           python scripts/native_release_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/windows_signed_installer_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/windows_full_control_lifecycle_smoke.ps1 -Binary agent/rust/target/release/commandcore-agent-rust.exe -ConfirmDisposableRunner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/enrollment_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

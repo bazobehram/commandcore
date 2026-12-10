@@ -60,10 +60,13 @@ def expected(raw: bytes, source: str, version: str, lock: Path) -> dict:
         "size": len(raw),
         "sha256": digest(raw),
         "cargo_lock_sha256": digest(checked_bytes(lock, 10 * 1024 * 1024)),
-        "features": [],
+        "features": [
+            "windows-helper-ipc-experimental",
+            "windows-helper-service-candidate",
+        ],
         "signatures": "NONE",
         "device_lifecycle": "INTERACTIVE_VM_NOT_VERIFIED",
-        "permission_ceiling": "STANDARD",
+        "permission_ceiling": "FULL_CONTROL",
     }
 
 

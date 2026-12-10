@@ -112,9 +112,24 @@ enum Commands {
     WindowsPrivilegedHelper,
 }
 
-#[tokio::main]
-async fn main() {
-    if let Err(e) = real_main().await {
+fn main() {
+    #[cfg(all(windows, feature = "windows-helper-service-candidate"))]
+    {
+        let args: Vec<_> = std::env::args_os().collect();
+        if args.len() == 2 && args[1] == "windows-privileged-helper" {
+            if let Err(e) = commandcore_agent_rust::windows_helper_service::run_privileged_helper()
+            {
+                eprintln!("Windows privileged helper service failed: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    if let Err(e) = runtime.block_on(real_main()) {
         eprintln!("{e:#}");
         std::process::exit(1);
     }
@@ -170,7 +185,7 @@ async fn real_main() -> Result<()> {
         Commands::WindowsPrivilegedHelper => {
             #[cfg(feature = "windows-helper-service-candidate")]
             {
-                commandcore_agent_rust::windows_helper_service::run()
+                commandcore_agent_rust::windows_helper_service::run_privileged_helper()
                     .map_err(|e| anyhow!("Windows privileged helper service failed: {e}"))
             }
             #[cfg(not(feature = "windows-helper-service-candidate"))]
@@ -420,7 +435,7 @@ async fn enroll(
 async fn rotate_key(path: PathBuf) -> Result<()> {
     let mut st = state::load(&path)?;
     if let Some(pending) = st.pending_private_key_b64.clone() {
-        if let Ok((mut ws, ack)) = client::connect_authenticated(&st, &pending).await {
+        if let Ok((mut ws, ack, _)) = client::connect_authenticated(&st, &pending).await {
             let _ = ws.close(None).await;
             let generation = ack
                 .get("key_generation")
@@ -435,7 +450,7 @@ async fn rotate_key(path: PathBuf) -> Result<()> {
             return Ok(());
         }
     }
-    let (mut ws, ack) = client::connect_authenticated(&st, &st.private_key_b64).await?;
+    let (mut ws, ack, _) = client::connect_authenticated(&st, &st.private_key_b64).await?;
     if st.pending_private_key_b64.is_some()
         && st.pending_public_key_b64.is_some()
         && st.pending_rotation_id.is_some()

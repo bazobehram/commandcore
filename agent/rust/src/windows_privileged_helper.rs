@@ -213,8 +213,8 @@ pub(crate) mod service {
         policy::is_allowed,
         windows_helper_config::{check_acl, Readers},
         windows_helper_pipe::{
-            create_next_probe_pipe, create_probe_pipe, current_process_is_local_system,
-            peer_matches, WindowsAccountSid,
+            create_privileged_pipe, current_process_is_local_system, peer_matches,
+            WindowsAccountSid,
         },
     };
     use std::{
@@ -284,7 +284,7 @@ pub(crate) mod service {
         if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(denied("untrusted config directory"));
         }
-        check_acl(&dir, false, Readers::NonPrivilegedReadExecute)?;
+        check_acl(&dir, true, Readers::NonPrivilegedReadExecute)?;
         Ok(dir)
     }
 
@@ -313,7 +313,7 @@ pub(crate) mod service {
         {
             return Err(denied("untrusted config link count"));
         }
-        check_acl(&file, false, readers)?;
+        check_acl(&file, true, readers)?;
         let mut buf = Vec::new();
         file.take(max_bytes + 1).read_to_end(&mut buf)?;
         if buf.len() as u64 > max_bytes {
@@ -581,7 +581,10 @@ pub(crate) mod service {
         if !current_process_is_local_system()? {
             return Err(denied("LocalSystem required"));
         }
-        let config = Arc::new(ProtectedPrivilegedConfig::open()?);
+        let config = Arc::new(ProtectedPrivilegedConfig::open().map_err(|e| {
+            eprintln!("CommandCorePrivilegedHelper config error: {}", e.kind());
+            e
+        })?);
         let gate = Arc::new(Mutex::new(PrivilegedHelperGate::default()));
         let executor = Executor::new(10 * 1024 * 1024);
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -590,7 +593,7 @@ pub(crate) mod service {
             .build()?;
         runtime.block_on(async {
             let path = Path::new(PRIVILEGED_PIPE_NAME);
-            let mut pipe = create_probe_pipe(path, &config.owner)?;
+            let mut pipe = create_privileged_pipe(path, &config.owner, true)?;
             set_status(handle, SERVICE_RUNNING, 0)?;
             loop {
                 tokio::select! {
@@ -600,7 +603,20 @@ pub(crate) mod service {
                 }
                 let connected = pipe;
                 // Reserve next listening instance BEFORE handling connected peer.
-                pipe = create_next_probe_pipe(path, &config.owner)?;
+                // Retry briefly on ERROR_PIPE_BUSY instead of terminating the service.
+                pipe = loop {
+                    match create_privileged_pipe(path, &config.owner, false) {
+                        Ok(next) => break next,
+                        Err(e) if e.raw_os_error() == Some(231) => {
+                            tokio::select! {
+                                biased;
+                                _ = stop.cancelled() => return Ok(()),
+                                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                            }
+                        }
+                        Err(e) => return Err(e),
+                    }
+                };
                 let cfg = Arc::clone(&config);
                 let g = Arc::clone(&gate);
                 let exec = executor.clone();
