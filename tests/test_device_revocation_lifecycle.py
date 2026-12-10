@@ -41,9 +41,10 @@ def _load_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("COMMANDCORE_PRIVATE_OWNER_SUBJECT", "")
 
     import commandcore_server.config as cfg_mod
-    import commandcore_server.main as main_mod
 
     importlib.reload(cfg_mod)
+    import commandcore_server.main as main_mod
+
     return importlib.reload(main_mod)
 
 

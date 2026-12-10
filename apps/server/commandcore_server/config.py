@@ -161,74 +161,6 @@ class Settings:
         "COMMANDCORE_OWNER_JOB_PILOT_CLIENT_ID", ""
     )
 
-    browser_enabled: bool = _bool("COMMANDCORE_BROWSER_ENABLED", False)
-    browser_steel_url: str = os.getenv(
-        "COMMANDCORE_BROWSER_STEEL_URL", "http://steel:3000"
-    ).strip()
-    browser_cdp_url: str = os.getenv(
-        "COMMANDCORE_BROWSER_CDP_URL", "ws://steel:3000"
-    ).strip()
-    browser_egress_proxy_url: str = os.getenv(
-        "COMMANDCORE_BROWSER_EGRESS_PROXY_URL", "http://browser-boundary:8080"
-    ).strip()
-    browser_attestation_path: str = os.getenv(
-        "COMMANDCORE_BROWSER_ATTESTATION_PATH", ""
-    ).strip()
-    browser_attestation_key: str = os.getenv("COMMANDCORE_BROWSER_ATTESTATION_KEY", "")
-    # Production option: verification-only Ed25519 public key. The signing
-    # seed must stay in the separate Docker-privileged operator service.
-    browser_attestation_public_key: str = os.getenv(
-        "COMMANDCORE_BROWSER_ATTESTATION_PUBLIC_KEY", ""
-    ).strip()
-    browser_worker_manifest: str = os.getenv(
-        "COMMANDCORE_BROWSER_WORKER_MANIFEST", ""
-    ).strip()
-    browser_dynamic_workers_enabled: bool = _bool(
-        "COMMANDCORE_BROWSER_DYNAMIC_WORKERS_ENABLED", False
-    )
-    browser_uds_relay_enabled: bool = _bool(
-        "COMMANDCORE_BROWSER_UDS_RELAY_ENABLED", False
-    )
-    browser_uds_relay_root: str = os.getenv(
-        "COMMANDCORE_BROWSER_UDS_RELAY_ROOT", ""
-    ).strip()
-    browser_uds_relay_operator_uid: int = int(
-        os.getenv("COMMANDCORE_BROWSER_UDS_RELAY_OPERATOR_UID", "-1")
-    )
-    browser_uds_relay_operator_gid: int = int(
-        os.getenv("COMMANDCORE_BROWSER_UDS_RELAY_OPERATOR_GID", "-1")
-    )
-    browser_publication_gid: int = int(
-        os.getenv("COMMANDCORE_BROWSER_PUBLICATION_GID", "-1")
-    )
-    browser_provision_api_enabled: bool = _bool(
-        "COMMANDCORE_BROWSER_PROVISION_API_ENABLED", False
-    )
-    browser_provision_socket: str = os.getenv(
-        "COMMANDCORE_BROWSER_PROVISION_SOCKET", ""
-    ).strip()
-    browser_provision_key_file: str = os.getenv(
-        "COMMANDCORE_BROWSER_PROVISION_KEY_FILE", ""
-    ).strip()
-    browser_provision_operator_uid: int = int(
-        os.getenv("COMMANDCORE_BROWSER_PROVISION_OPERATOR_UID", "-1")
-    )
-    browser_provision_operator_gid: int = int(
-        os.getenv("COMMANDCORE_BROWSER_PROVISION_OPERATOR_GID", "-1")
-    )
-    browser_worker_binding_path: str = os.getenv(
-        "COMMANDCORE_BROWSER_WORKER_BINDING_PATH", ""
-    ).strip()
-    browser_worker_id: str = os.getenv("COMMANDCORE_BROWSER_WORKER_ID", "").strip()
-    browser_worker_binding_key: str = os.getenv(
-        "COMMANDCORE_BROWSER_WORKER_BINDING_KEY", ""
-    )
-    browser_allow_hosts: tuple[str, ...] = tuple(
-        host.strip().lower()
-        for host in os.getenv("COMMANDCORE_BROWSER_ALLOW_HOSTS", "").split(",")
-        if host.strip()
-    )
-
     def validate(self) -> None:
         try:
             panel_oauth_endpoints(self)
@@ -237,50 +169,6 @@ class Settings:
         if self.panel_oauth_target_parameter not in {"audience", "resource"}:
             raise RuntimeError(
                 "COMMANDCORE_PANEL_OAUTH_TARGET_PARAMETER must be audience or resource"
-            )
-        if (
-            self.browser_enabled
-            and self.browser_uds_relay_enabled
-            and not (
-                self.oauth_enabled
-                and self.browser_dynamic_workers_enabled
-                and self.browser_uds_relay_root.startswith("/")
-                and self.browser_uds_relay_operator_uid > 0
-                and self.browser_uds_relay_operator_gid > 0
-                and self.browser_publication_gid > 0
-                and self.browser_publication_gid != self.browser_uds_relay_operator_gid
-                and self.browser_attestation_public_key
-            )
-        ):
-            raise RuntimeError(
-                "public Browser Unix relay requires explicit OAuth, dynamic owner pool and signed proof"
-            )
-        if (
-            self.browser_enabled
-            and self.browser_provision_api_enabled
-            and not (
-                self.browser_dynamic_workers_enabled
-                and self.oauth_enabled
-                and self.browser_provision_socket.startswith("/")
-                and self.browser_provision_key_file.startswith("/")
-                and self.browser_provision_operator_uid > 0
-                and self.browser_provision_operator_gid > 0
-            )
-        ):
-            raise RuntimeError(
-                "OAuth Browser provisioning API requires the complete reviewed operator configuration"
-            )
-        if (
-            self.browser_enabled
-            and self.browser_dynamic_workers_enabled
-            and not (
-                self.oauth_enabled
-                and self.browser_worker_manifest
-                and self.browser_attestation_public_key
-            )
-        ):
-            raise RuntimeError(
-                "dynamic Browser requires explicit OAuth, manifest and Ed25519 public proof"
             )
         if self.private_owner_subject:
             if not self.oauth_enabled or self.public_bootstrap_enabled:
@@ -294,51 +182,6 @@ class Settings:
                 raise RuntimeError(
                     "private owner subject must be a single exact OAuth subject"
                 )
-        if self.browser_enabled and self.oauth_enabled:
-            if (
-                not self.browser_worker_manifest
-                or not self.browser_attestation_path
-                or not (
-                    self.browser_attestation_public_key
-                    or len(self.browser_attestation_key) >= 32
-                )
-            ):
-                raise RuntimeError(
-                    "OAuth Browser requires a pre-provisioned multi-worker"
-                    " manifest and short-lived physical attestation"
-                )
-            if self.browser_attestation_public_key and self.browser_attestation_key:
-                raise RuntimeError(
-                    "Choose Ed25519 PUBLIC verification OR legacy HMAC key"
-                )
-            if self.browser_attestation_public_key:
-                from .browser_worker_attestation_ed25519 import _decode_key
-
-                _decode_key(self.browser_attestation_public_key)
-            if len(self.browser_worker_binding_key) < 32 or (
-                not self.browser_worker_manifest
-                and (not self.browser_worker_binding_path or not self.browser_worker_id)
-            ):
-                raise RuntimeError(
-                    "OAuth Browser requires a pre-provisioned persistent worker"
-                    " manifest or binding path, stable worker ID and binding key"
-                )
-            if self.browser_worker_manifest and (
-                self.browser_worker_binding_path or self.browser_worker_id
-            ):
-                raise RuntimeError(
-                    "Use worker manifest OR single worker settings, not both"
-                )
-        if self.browser_enabled and not self.browser_allow_hosts:
-            raise RuntimeError(
-                "Browser enabled but COMMANDCORE_BROWSER_ALLOW_HOSTS is empty"
-            )
-        if self.browser_enabled and (
-            not self.browser_steel_url.startswith("http://")
-            or not self.browser_cdp_url.startswith("ws://")
-            or not self.browser_egress_proxy_url.startswith("http://")
-        ):
-            raise RuntimeError("Browser backend and egress proxy must use private URLs")
         if len(self.api_token) < 32:
             raise RuntimeError(
                 "COMMANDCORE_API_TOKEN is required and must be at least 32 characters"

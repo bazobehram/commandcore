@@ -262,7 +262,7 @@ function detail(d){
     $('detailTitle').textContent=d.display_name;
     const caps=d.capabilities||{},summary=permissionSummary(d);
     const readable=value=>String(value||'').replaceAll('FULL_CONTROL','Full Control').replaceAll('READ_ONLY','Read Only').replaceAll('STANDARD','Standard');
-    const available=['filesystem','shell','process','git','docker','services','packages','system_power','browser','desktop','screen','keyboard','mouse','clipboard','agent_update','privileged_helper'];
+    const available=['filesystem','shell','process','git','docker','services','packages','system_power','desktop','screen','keyboard','mouse','clipboard','agent_update','privileged_helper'];
     $('detailBody').innerHTML=
       '<div class="detail-overview"><div class="detail-hero-top"><span id="detailLiveStatus" class="inline-status '+(d.connected?'online':'offline')+'">'+(d.connected?'● Online':'● Offline')+'</span><span class="detail-platform">'+esc(d.platform)+' · '+esc(d.architecture)+'</span></div>'+
       '<div class="detail-access-head"><span>Effective permission</span><strong class="detail-access-name">'+esc(displayPermissionName(summary.profile))+'</strong><p>'+esc(readable(summary.reason))+'</p></div></div>'+
@@ -480,28 +480,25 @@ function addDeviceDiagnostics(section,device){
 async function action(path,method,body){try{await api(path,method,body);$('detail').close();await refresh()}catch(e){error(e)}}
 $('close').onclick=()=>{$('detail').close();detailDeviceId=null};$('refresh').onclick=refresh;
 // The four Control Plane sections are owner-scoped and explicitly selected.
-let activePanel='devices',browserLivePaused=false,browserCursor=-1,activeBrowserClient='',browserViewGeneration=0,browserListGeneration=0;
+let activePanel='devices';
 function showPanel(name,recordHistory=true){
-    if(!['devices','pending','activity','browser'].includes(name))name='devices';
+    if(!['devices','pending','activity'].includes(name))name='devices';
     if(recordHistory&&location.hash!=='#'+name)history.pushState({panel:name},'','#'+name);
     activePanel=name;
-    if(name!=='browser')browserViewGeneration++;
     document.querySelector('.footnote').hidden=name!=='devices';
-    $('panelTitle').textContent=({devices:'Devices',pending:'Pending enrollments',activity:'Activity',browser:'Browser'})[name]||'Devices';
+    $('panelTitle').textContent=({devices:'Devices',pending:'Pending enrollments',activity:'Activity'})[name]||'Devices';
     $('summary').hidden=name!=='devices';
     $('add').hidden=name!=='devices';
-    for(const id of ['devices','pending','activity','browser']){
+    for(const id of ['devices','pending','activity']){
         $(id).hidden=(id!==name);
         $(id+'Tab').classList.toggle('selected',id===name);
         $(id+'Tab').setAttribute('aria-pressed',String(id===name));
     }
     if(name==='activity')loadActivity();
-    if(name==='browser')loadBrowserSessions();
 }
 $('devicesTab').onclick=()=>showPanel('devices');
 $('pendingTab').onclick=()=>showPanel('pending');
 $('activityTab').onclick=()=>showPanel('activity');
-$('browserTab').onclick=()=>showPanel('browser');
 addEventListener('popstate',()=>showPanel(location.hash.slice(1),false));
 addEventListener('hashchange',()=>showPanel(location.hash.slice(1),false));
 let activityRefresh=null;
@@ -541,137 +538,6 @@ async function loadActivity(){
     };
     picker.onchange=()=>{lastEvents=null;update()};activityRefresh=update;await update();
 }
-function browserUiState(message){
-    const status=$('browserStatus');status.textContent=message;
-    const lower=String(message).toLowerCase();
-    status.dataset.state=lower.includes('unavailable')||lower.includes('error')?'error':lower.includes('paused')||lower.includes('private')?'paused':lower.includes('working')||lower.includes('checking')?'working':'idle';
-}
-function resetBrowserPreview(){
-    $('browserImage').hidden=true;$('browserImage').removeAttribute('src');
-    $('browserPage').textContent='';$('browserAction').textContent='';
-}
-function prepareBrowserPanel(){
-    const panel=$('browser');if(panel.dataset.polished)return;panel.dataset.polished='true';
-    const heading=panel.querySelector('h2');if(heading){heading.textContent='Live session';heading.classList.add('browser-title');}
-    const status=$('browserStatus');status.classList.add('browser-state');
-    const picker=$('browserSession');const label=picker.closest('label');label?.classList.add('browser-picker');
-    const controls=document.createElement('div');controls.className='browser-controls';
-    for(const id of ['browserRefresh','browserPause','browserTakeover'])controls.append($ (id));
-    label?.insertAdjacentElement('afterend',controls);
-    const toolbar=document.createElement('div');toolbar.className='browser-toolbar';
-    toolbar.append(label,controls);
-    status.insertAdjacentElement('afterend',toolbar);
-    $('browserPage').classList.add('browser-page');
-    $('browserAction').classList.add('browser-action');
-    $('browserActivity').classList.add('browser-activity-link');
-}
-prepareBrowserPanel();
-async function loadBrowserSessions(){
-    const select=$('browserSession');
-    const requestGeneration=++browserListGeneration;
-    browserUiState('Checking owned Browser sessions…');
-    try{
-        const data=await api('/api/browser/sessions');
-        if(requestGeneration!==browserListGeneration||activePanel!=='browser')return;
-        const sessions=Array.isArray(data.sessions)?data.sessions:[];
-        const previous=select.value;
-        select.replaceChildren();
-        for(const row of sessions){
-            const option=document.createElement('option');option.value=row.client_id;
-            option.textContent='Session '+String(row.session_id||'').slice(0,8);
-            select.append(option);
-        }
-        if(previous&&sessions.some(s=>s.client_id===previous))select.value=previous;
-        if(!sessions.length){
-            $('browser').classList.add('browser-empty');$('browser').classList.remove('browser-private');
-            $('browserPause').disabled=true;select.disabled=true;
-            activeBrowserClient='';browserCursor=-1;browserViewGeneration++;
-            $('browserTakeover').disabled=true;resetBrowserPreview();
-            browserUiState(data.enabled===false?'Browser viewer unavailable.':'No active Browser sessions for this account.');
-            return;
-        }
-        $('browser').classList.remove('browser-empty');
-        $('browserPause').disabled=false;select.disabled=false;
-        $('browserTakeover').disabled=false;
-        if(activeBrowserClient!==select.value){activeBrowserClient=select.value;browserCursor=-1;browserViewGeneration++;resetBrowserPreview();}
-        await refreshBrowserFrame();
-    }catch(e){
-        if(requestGeneration!==browserListGeneration||activePanel!=='browser')return;
-        browserViewGeneration++;
-        $('browserTakeover').disabled=true;
-        $('browserPause').disabled=true;
-        resetBrowserPreview();
-        browserUiState(String(e.message||'Browser session unavailable'));
-    }
-}
-async function refreshBrowserFrame(){
-    if(!activeBrowserClient||browserLivePaused)return;
-    const clientId=activeBrowserClient, generation=browserViewGeneration, afterSequence=browserCursor;
-    try{
-        const data=await api('/api/browser/frame?client_id='+encodeURIComponent(clientId)+'&after_sequence='+afterSequence);
-        if(activePanel!=='browser'||browserLivePaused||clientId!==activeBrowserClient||generation!==browserViewGeneration)return;
-        const stateLabel=String(data.state||'unknown');
-        if(stateLabel==='awaiting_human'){
-            $('browser').classList.add('browser-private');$('browserTakeover').disabled=true;
-            const link=$('browserAction').querySelector('a[href^="/browser/console/"]');
-            resetBrowserPreview();if(link)$('browserAction').replaceChildren(link);
-            browserUiState('Private human control active. AI page contents are hidden.');
-            return;
-        }
-        $('browser').classList.remove('browser-private');$('browserTakeover').disabled=false;
-        if(data.changed&&typeof data.screenshot_base64==='string'){
-            if(!/^[A-Za-z0-9+/=]+$/.test(data.screenshot_base64))throw Error('Invalid image response');
-            $('browserImage').src='data:image/png;base64,'+data.screenshot_base64;
-            $('browserImage').hidden=false;
-            browserCursor=Number.isInteger(data.sequence)?data.sequence:browserCursor;
-            $('browserPage').textContent=String(data.title||'')+' · '+String(data.url||'');
-        }
-        $('browserAction').textContent=String(data.action||'');
-        browserUiState(stateLabel==='running'?'Browser is working…':'Live session ready');
-    }catch(e){
-        if(activePanel!=='browser'||clientId!==activeBrowserClient||generation!==browserViewGeneration)return;
-        resetBrowserPreview();
-        browserUiState(String(e.message||'Browser frame unavailable'));
-    }
-}
-$('browserSession').onchange=()=>{
-    activeBrowserClient=$('browserSession').value;browserCursor=-1;browserViewGeneration++;
-    $('browser').classList.remove('browser-private');resetBrowserPreview();refreshBrowserFrame();
-};
-$('browserRefresh').onclick=()=>{browserLivePaused=false;browserViewGeneration++;$('browserPause').textContent='Pause live view';loadBrowserSessions()};
-$('browserPause').onclick=()=>{
-    browserLivePaused=!browserLivePaused;
-    browserViewGeneration++;
-    $('browserPause').textContent=browserLivePaused?'Resume live view':'Pause live view';
-    browserUiState(browserLivePaused?'Live viewing paused':'Live viewing resumed');
-    if(!browserLivePaused)refreshBrowserFrame();
-};
-$('browserTakeover').onclick=async()=>{
-    if(!activeBrowserClient)return;
-    const clientId=activeBrowserClient,generation=++browserViewGeneration;
-    $('browserTakeover').disabled=true;
-    $('browser').classList.add('browser-private');
-    resetBrowserPreview();
-    browserUiState('Requesting private control…');
-    try{
-        const response=await api('/api/browser/handoff','POST',{client_id:clientId});
-        if(generation!==browserViewGeneration||clientId!==activeBrowserClient||activePanel!=='browser')return;
-        // Only same-origin relative handoff routes returned by the server.
-        if(typeof response.handoff_path!=='string'||!/^\/browser\/console\/[A-Za-z0-9_-]+$/.test(response.handoff_path))throw Error('Invalid handoff route');
-        const link=document.createElement('a');link.textContent='Open private control';
-        link.href=response.handoff_path;link.target='_blank';link.rel='noopener noreferrer';
-        $('browserAction').replaceChildren(link);
-        browserUiState('Private control ready. Page contents are hidden.');
-    }catch(e){
-        if(generation!==browserViewGeneration||clientId!==activeBrowserClient)return;
-        $('browser').classList.remove('browser-private');
-        browserUiState(String(e.message||'Private control unavailable'));
-    }finally{
-        if(generation===browserViewGeneration&&clientId===activeBrowserClient)
-            $('browserTakeover').disabled=$('browser').classList.contains('browser-private');
-    }
-};
-setInterval(()=>{if(activePanel==='browser'&&!browserLivePaused&&!document.hidden)refreshBrowserFrame()},2500);
 
 const linuxCommands=[
     ['install','Install CommandCore (Agent + locally approved helper)',"bash -o pipefail -c 'curl -fsSL "+location.origin+"/install/linux-ready | bash'"],
@@ -828,7 +694,7 @@ addEventListener('appinstalled',()=>{deferredInstallPrompt=null;installAppButton
 async function init(){try{state.session=await api('/api/session');$('account').textContent='Signed in';$('account').title=state.session.subject;$('signout').hidden=false;$('login').hidden=true;$('dashboard').hidden=false;await refresh();
         const nav=document.querySelector('.tabs');
         nav?.setAttribute('role','navigation');nav?.setAttribute('aria-label','Control Plane sections');
-        for(const id of ['devices','pending','activity','browser']){
+        for(const id of ['devices','pending','activity']){
             $(id+'Tab').setAttribute('aria-controls',id);
         }
         showPanel(location.hash.slice(1)||'devices',false);

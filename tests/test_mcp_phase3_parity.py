@@ -10,14 +10,12 @@ from unittest.mock import MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps" / "server"))
 
 import pytest
-
 from commandcore_server.auth import Principal
 from commandcore_server.mcp import (
-    BROWSER_WIDGET_URI,
-    MCPHandler,
     RECEIPT_UI_URI,
     SHELL_UI_URI,
     TIMELINE_UI_URI,
+    MCPHandler,
 )
 from commandcore_server.tools import TOOL_DEFINITIONS
 
@@ -69,9 +67,6 @@ def test_private_parity_tool_inventory_includes_all_core_and_gui_capabilities():
         "keyboard.keypress",
         "clipboard.read",
         "clipboard.write",
-        "browser.open",
-        "browser.watch",
-        "browser.handoff",
         "execution.timeline",
         "execution.timeline.watch",
         "agent.update.status",
@@ -80,7 +75,7 @@ def test_private_parity_tool_inventory_includes_all_core_and_gui_capabilities():
         "agent.update.rollback",
     }
     assert required.issubset(names)
-    assert len(names) >= 78
+    assert len(names) >= 62
 
 
 @pytest.mark.asyncio
@@ -100,7 +95,6 @@ async def test_inline_card_framing_and_display_modes_match_private_parity():
     assert RECEIPT_UI_URI in by_uri
     assert TIMELINE_UI_URI in by_uri
     assert SHELL_UI_URI in by_uri
-    assert BROWSER_WIDGET_URI in by_uri
 
     assert by_uri[RECEIPT_UI_URI]["_meta"]["openai/widgetHeightHint"] == 92
     assert by_uri[RECEIPT_UI_URI]["_meta"]["openai/ui"] == {

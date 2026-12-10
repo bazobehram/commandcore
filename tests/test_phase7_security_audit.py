@@ -6,7 +6,6 @@ owner-beta) and asserts that denied operations genuinely fail across:
 - Panel session cookie integrity, expiry, and cross-origin CSRF protection
 - One-time enrollment token replay protection & WebSocket revocation/signature checks
 - Server-side & delegated-grant permission enforcement (READ_ONLY / STANDARD / FULL_CONTROL)
-- Browser egress SSRF prevention (loopback, metadata, RFC1918, IPv6-mapped, non-443)
 - Per-peer rate limiting on /api/session and /api/agent/enroll (429 + Retry-After)
 - Audit log secret & command content redaction
 - Container & supply-chain baseline hardening invariants
@@ -25,13 +24,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from commandcore_server.agent_gateway import AgentConnection, PendingJob
 from commandcore_server.auth import ALL_SCOPES, FULL_SCOPE, READ_SCOPE, STANDARD_SCOPE
-from commandcore_server.browser_egress import (
-    EgressDenied,
-    _connect_authority,
-    _host_allowed,
-    _public_dns_name,
-    _resolve_global,
-)
 from commandcore_server.models import Principal
 from commandcore_server.security import (
     audit_summary,
@@ -62,9 +54,10 @@ def _load_isolated_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("COMMANDCORE_PRIVATE_OWNER_SUBJECT", "")
 
     import commandcore_server.config as cfg_mod
-    import commandcore_server.main as main_mod
 
     importlib.reload(cfg_mod)
+    import commandcore_server.main as main_mod
+
     return importlib.reload(main_mod)
 
 
@@ -480,53 +473,6 @@ def test_rate_limiting_on_session_login_and_agent_enroll(
             for _ in range(32)
         ]
         assert 429 in enroll_statuses
-
-
-def test_browser_egress_ssrf_blocks_private_loopback_metadata_and_non_443() -> None:
-    for blocked_host in (
-        "localhost",
-        "foo.localhost",
-        "metadata.google.internal",
-        "service.local",
-        "router.lan",
-        "127.0.0.1",
-        "169.254.169.254",
-        "10.0.0.1",
-        "172.16.0.1",
-        "192.168.1.1",
-        "::1",
-        "::ffff:127.0.0.1",
-    ):
-        assert _public_dns_name(blocked_host) is False
-        assert _host_allowed(blocked_host, ("*",)) is False
-
-    for bad_authority in (
-        "127.0.0.1:443",
-        "169.254.169.254:443",
-        "[::1]:443",
-        "example.com:80",
-        "example.com:8080",
-        "user:pass@example.com:443",
-        "localhost:443",
-    ):
-        with pytest.raises(EgressDenied):
-            _connect_authority(bad_authority)
-
-    assert _connect_authority("example.com:443") == ("example.com", 443)
-    assert _host_allowed("example.com", ("*",)) is True
-
-    async def _check_rebind() -> None:
-        loop = asyncio.get_running_loop()
-
-        async def fake_getaddrinfo(*_args, **_kwargs):
-            return [(2, 1, 6, "", ("169.254.169.254", 443))]
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(loop, "getaddrinfo", fake_getaddrinfo)
-            with pytest.raises(EgressDenied):
-                await _resolve_global("evil-rebind.example.com", 443)
-
-    asyncio.run(_check_rebind())
 
 
 def test_audit_summary_redacts_secrets_and_command_content() -> None:

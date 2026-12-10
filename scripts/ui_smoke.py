@@ -8,15 +8,14 @@ No signed-in browser or production service is used by these fixtures.
 import asyncio
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
-from commandcore_server import browser_gateway
 from commandcore_server.auth import READ_SCOPE, STANDARD_SCOPE
 from commandcore_server.live_activity import LiveActivity
-from commandcore_server.mcp import MCPHandler, TASK_UI_URI
+from commandcore_server.mcp import TASK_UI_URI, MCPHandler
 from commandcore_server.metrics import Metrics
 from commandcore_server.models import Principal
 
@@ -44,14 +43,6 @@ async def render(directory):
         client_id="fixture-client",
         auth_kind="oauth2",
         scopes=(READ_SCOPE, STANDARD_SCOPE),
-    )
-    (directory / "link-scripts.json").write_text(
-        json.dumps(
-            {
-                "links": browser_gateway.LINK_LIST_SCRIPT,
-                "follow": browser_gateway.LINK_FOLLOW_SCRIPT,
-            }
-        )
     )
     response = await handler.handle(Request(), principal)
     resource = json.loads(response.body)["result"]["contents"][0]

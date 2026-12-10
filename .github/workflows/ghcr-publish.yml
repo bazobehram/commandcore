@@ -2,6 +2,17 @@ name: Publish CommandCore image to GHCR
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'ROADMAP.md'
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'LICENSE'
+      - 'assets/**'
     tags:
       - 'v*'
 permissions:

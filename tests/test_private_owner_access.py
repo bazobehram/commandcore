@@ -7,7 +7,6 @@ import subprocess
 import sys
 
 import pytest
-
 from commandcore_server.config import Settings
 from commandcore_server.private_owner import owner_allowed
 
@@ -104,7 +103,6 @@ assert main._authenticate_bearer("bob").subject == "bob"
             "COMMANDCORE_DB": str(tmp_path / "isolated.sqlite3"),
             "COMMANDCORE_OAUTH_ENABLED": "false",
             "COMMANDCORE_PUBLIC_BOOTSTRAP_ENABLED": "false",
-            "COMMANDCORE_BROWSER_ENABLED": "false",
         }
     )
     result = subprocess.run(

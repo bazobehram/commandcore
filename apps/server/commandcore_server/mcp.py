@@ -38,10 +38,6 @@ from .web_assets import web_asset
 # CommandCore plugin. Always retain the original v1 URI for old conversations,
 # but advertise versioned resources to avoid UI-template cache collisions.
 WORKSPACE_UI_URI = "ui://commandcore/workspace-0.12.0-b1.html"
-BROWSER_WIDGET_V26_URI = "ui://commandcore/browser-live-lite-v26-20261112.html"
-BROWSER_WIDGET_V27_URI = "ui://commandcore/browser-live-interactive-v27-20261113.html"
-BROWSER_WIDGET_URI = "ui://commandcore/browser-live-interactive-v28-20261113.html"
-BROWSER_WIDGET_MIME = "text/html;profile=mcp-app"
 ACTIVITY_UI_URI = WORKSPACE_UI_URI
 ACTIVITY_UI_MIME = "text/html;profile=mcp-app"
 COMMANDCORE_UI_URI = WORKSPACE_UI_URI
@@ -75,38 +71,13 @@ OPERATION_UI_URIS = {
     "ui://commandcore/operation-0.11.0-b2.html",
     "ui://commandcore/operation-0.11.0-b1.html",
 }
-OPERATION_TOOLS = (
-    {
-        "browser.search",
-        "browser.links",
-        "browser.follow",
-        "browser.back",
-        "browser.forward",
-    }
-    | set(DEVICE_TOOLS)
-    | {
-        "browser." + x
-        for x in (
-            "open",
-            "click",
-            "move",
-            "scroll",
-            "type",
-            "keypress",
-            "observe",
-            "handoff",
-            "close",
-        )
-    }
-)
+OPERATION_TOOLS = set(DEVICE_TOOLS)
 # One small per-invocation view. No screenshots, raw input/output or polling.
 RECEIPT_TOOLS = (
     OPERATION_TOOLS | {"devices.list", "devices.select", "devices.info", "auth.whoami"}
 ) - {
     "shell.exec",
     "shell.native",
-    "browser.frame",
-    "browser.watch",
     "activity.feed",
     "agents.observe",
     "process.output",
@@ -312,30 +283,10 @@ LEGACY_UI_RESOURCES = {
         "activity-widget.html",
         "CommandCore Activity (V5.2 compatibility)",
     ),
-    "ui://commandcore/browser-view-v4.html": (
-        BROWSER_WIDGET_MIME,
-        "browser-widget.html",
-        "CommandCore Browser (v4 compatibility)",
-    ),
     "ui://commandcore/live-views-v3.html": (
         COMMANDCORE_UI_MIME,
         "commandcore-widget.html",
         "CommandCore workspace (v3 compatibility)",
-    ),
-    "ui://commandcore/browser-view-v1.html": (
-        BROWSER_WIDGET_MIME,
-        "browser-widget.html",
-        "CommandCore Browser (legacy)",
-    ),
-    "ui://commandcore/browser-view-v2.html": (
-        BROWSER_WIDGET_MIME,
-        "browser-widget.html",
-        "CommandCore Browser (v2 compatibility)",
-    ),
-    "ui://commandcore/browser-view-v3.html": (
-        BROWSER_WIDGET_MIME,
-        "browser-widget.html",
-        "CommandCore Browser (v3 compatibility)",
     ),
     "ui://commandcore/activity-view-v1.html": (
         ACTIVITY_UI_MIME,
@@ -383,36 +334,8 @@ TASK_STYLE = '<style id="cc-task-style">\nbody[data-cc-task-compact=true]{displa
 TASK_BODY = '<section id="cc-task" aria-label="CommandCore live task" data-state="waiting">\n <div id="cc-task-head"><span id="cc-task-dot" aria-hidden="true"></span><strong id="cc-task-title">CommandCore</strong><span id="cc-task-device"></span><button id="cc-task-expand" type="button" aria-label="Expand task in CommandCore" title="Show task details">⤢</button></div>\n <div id="cc-task-summary" role="status">Loading this task…</div>\n <details id="cc-task-steps" hidden><summary>Details</summary><ol id="cc-task-list"></ol><button id="cc-task-retry" type="button" hidden>Retry live updates</button></details>\n <img id="cc-task-preview" alt="Browser preview for this conversation" hidden><small id="cc-task-caption" hidden></small>\n</section>'
 TASK_RUNTIME = "<script id=\"cc-task-runtime\">\n(()=>{\n 'use strict';\n const by=id=>document.getElementById(id),root=by('cc-task');\n let widgetId='',id='',viewer='',task=null,kind='activity',generation=0,busy=false,timer=null,failures=0,renewed=false,sequence=-1,frameMissing=false,browserActive=false,previewSession='';\n const clean=(x,n=160)=>typeof x==='string'?x.slice(0,n):'';\n const label=tool=>({'shell.exec':'Command','system.metrics':'Device resources','system.info':'Device information','fs.read':'Reading a file','fs.write':'File update','fs.list':'Files','process.start':'Starting a process','process.stop':'Stopping a process','git.status':'Git status','git.diff':'Reviewing changes','browser.search':'Web search','browser.open':'Browsing','browser.links':'Inspecting page links','browser.follow':'Opening a page link','browser.back':'Previous page','browser.forward':'Next page','browser.observe':'Page inspection','browser.close':'Browser closed'})[tool]||tool||'CommandCore';\n const normalized=raw=>{let v=raw||{};for(let i=0;i<4;i++){const next=v.call_tool_result||v.mcp_tool_result||(v.result?.structuredContent?v.result:null);if(!next)break;v=next;}return v;};\n const data=raw=>{const r=normalized(raw);return r.structuredContent||r;};\n const active=()=>!document.hidden&&!window.__ccWorkspaceSuspended&&document.body.dataset.ccTaskCompact==='true';\n function imageOff(){by('cc-task-preview').hidden=true;by('cc-task-preview').removeAttribute('src');by('cc-task-caption').hidden=true;}\n function schedule(delay=1500){clearTimeout(timer);if(active()&&id&&task?.ended==null&&failures<3)timer=setTimeout(poll,delay);}\n let lastSaved='';\n function summarySnapshot(events){\n  const total=Number.isSafeInteger(task?.total)&&task.total>=0?task.total:0;\n  return {version:1,task:{id,total,running:Number.isSafeInteger(task?.running)?Math.max(0,task.running):0,failed:Number.isSafeInteger(task?.failed)?Math.max(0,task.failed):0,ended:typeof task?.ended==='number'&&Number.isFinite(task.ended)?task.ended:null,last_tool:clean(task?.last_tool,80),device:clean(task?.device,80)},events:(Array.isArray(events)?events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n }\n function saveSummary(events){\n  if(typeof window.openai?.setWidgetState!=='function')return;\n  const saved=summarySnapshot(events),signature=JSON.stringify(saved);if(signature===lastSaved)return;\n  lastSaved=signature;\n  try{const existing=window.openai.widgetState;Promise.resolve(window.openai.setWidgetState({...((existing&&typeof existing==='object'&&!Array.isArray(existing))?existing:{}),ccTaskSummary:saved})).catch(()=>{});}catch(_){}\n }\n function restoredSummary(next){\n  const saved=window.openai?.widgetState?.ccTaskSummary,t=saved?.task;\n  if(saved?.version!==1||t?.id!==next||!Number.isSafeInteger(t.total)||t.total<0||!Number.isSafeInteger(t.running)||t.running<0||!Number.isSafeInteger(t.failed)||t.failed<0||t.failed>t.total)return null;\n  if(t.ended!==null&&!(typeof t.ended==='number'&&Number.isFinite(t.ended)&&t.ended>0&&t.running===0))return null;\n  return {task:{id:next,total:t.total,running:t.running,failed:t.failed,ended:t.ended,last_tool:clean(t.last_tool,80),device:clean(t.device,80)},events:(Array.isArray(saved.events)?saved.events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n }\n function archived(){\n  failures=3;clearTimeout(timer);imageOff();root.dataset.state=task?.failed?'error':'waiting';\n  const count=Number.isSafeInteger(task?.total)?task.total:0;\n  by('cc-task-summary').textContent='Saved task · '+count+' call'+(count===1?'':'s')+(task?.failed?' · '+task.failed+' need review':'');\n  by('cc-task-retry').hidden=true;by('cc-task-expand').hidden=true;\n }\n\n function accept(raw){\n  const r=normalized(raw),p=data(r),next=p.task_id||p.task?.id;\n  const incoming=clean(r._meta?.['openai/widgetSessionId']||raw?.['openai/widgetSessionId'],160);\n  if(typeof next!=='string'||!/^[a-f0-9-]{36}$/i.test(next))return;\n  if(widgetId&&incoming&&widgetId!==incoming)return;\n  if(id&&id!==next){\n   // A host may explicitly reuse this mounted widget. Rebind only when its\n   // per-instance host ID matches; unrelated result replays stay isolated.\n   if(!widgetId||incoming!==widgetId)return;\n   generation++;clearTimeout(timer);imageOff();viewer='';task=null;id='';sequence=-1;frameMissing=false;browserActive=false;previewSession='';\n  }\n  if(!widgetId&&incoming)widgetId=incoming;\n  const changed=!id;id=next;window.__ccTaskId=id;\n  if(p.session_available===true&&typeof p.session_ref==='string')viewer=p.session_ref;\n  if(changed){generation++;failures=0;renewed=false;}\n  if(p.task&&p.task.id===id&&!(task?.ended!=null&&p.task.ended==null)&&!(failures>=3&&p.task.ended==null)){\n   const saved=changed&&p.task.ended==null?restoredSummary(id):null;\n   if(p.task.ended!=null&&task?.ended==null){generation++;clearTimeout(timer);}\n   task=saved?.task||p.task;render(saved?.events||p.events||[]);\n  }\n  if(viewer&&window.__ccAcceptViewer)window.__ccAcceptViewer({session_available:true,session_ref:viewer});\n  if(changed)poll();\n }\n function render(events){\n  if(!task)return;\n  const total=Number.isInteger(task.total)?task.total:0,running=Number.isInteger(task.running)?task.running:0,failed=Number.isInteger(task.failed)?task.failed:0;\n  const last=clean(task.last_tool,80);\n  const browserStep=last.startsWith('browser.')?last:(Array.isArray(events)?events:[]).find(x=>typeof x?.tool==='string'&&x.tool.startsWith('browser.')&&x.tool!=='browser.frame')?.tool;\n  if(browserStep)browserActive=browserStep!=='browser.close';\n  kind=browserActive?'browser':'activity';\n  by('cc-task-expand').hidden=false;by('cc-task-expand').title=browserActive?'Open Browser controls':'Show task details';\n  root.dataset.state=running?'running':failed?'error':(task.ended!=null||total)?'ok':'waiting';\n  by('cc-task-title').textContent=label(last);by('cc-task-title').title=last;by('cc-task-device').textContent=clean(task.device,80);\n  let summary=running?'Running · '+running+' active':task.ended!=null?(failed?'Task ended':'Completed'):'Ready';\n  summary+=' · '+total+' call'+(total===1?'':'s');if(failed)summary+=' · '+failed+' need review';\n  by('cc-task-summary').textContent=summary;\n  const rows=Array.isArray(events)?events.filter(x=>x&&typeof x.tool==='string'&&!['devices.list','devices.select','process.output','process.status','process.list'].includes(x.tool)).slice(0,3):[];\n  const list=by('cc-task-list');list.replaceChildren();\n  const status=s=>({ok:'Completed',completed:'Completed',started:'Running',running:'Running',timeout:'Timed out',agent_disconnected:'Disconnected',error:'Failed',canceled:'Canceled',stopped:'Stopped',interrupted:'Interrupted'})[s]||'Returned';\n  for(const row of rows){const li=document.createElement('li');li.textContent=label(clean(row.tool,80))+' · '+status(row.status);li.title=clean(row.tool,80);const hint=document.createElement('small');hint.textContent=clean(row.device,80)+(row.detail?.path?' · '+clean(row.detail.path,180):'');li.append(hint);list.append(li);}\n  by('cc-task-steps').hidden=rows.length===0;\n  if(kind!=='browser'||task.ended!=null){imageOff();sequence=-1;previewSession='';}\n  by('cc-task-retry').hidden=true;saveSummary(events);\n }\n function failure(message){failures++;root.dataset.state=task?.failed?'error':'waiting';by('cc-task-summary').textContent='Live updates paused';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n async function call(name,args){\n  await window.__ccBridgeReady;\n  let deadline;let result;try{result=await Promise.race([window.__ccCallTool(name,args),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('viewer_timeout')),12000);})]);}finally{clearTimeout(deadline);}\n  const payload=data(result);\n  if(result?.isError||payload?.error){\n   let code=clean(payload?.error,80);\n   if(!code){try{code=clean(JSON.parse((normalized(result).content||[]).find(x=>x.type==='text')?.text||'{}').error,80);}catch(_){}}\n   throw Error(code||'viewer_unavailable');\n  }\n  return result;\n }\n async function browserFrame(current){\n  if(kind!=='browser'||task?.ended!=null||(frameMissing&&Date.now()<frameMissing))return;\n  try{\n   const result=await call('browser.frame',{session_ref:viewer,after_sequence:sequence});if(current!==generation||!active())return;\n   const p=data(result);\n   if(['awaiting_human','awaiting_human_control'].includes(p.state)){\n    imageOff();sequence=-1;by('cc-task-caption').textContent='Private human control · screen hidden';by('cc-task-caption').hidden=false;return;\n   }\n   if(typeof p.session_id==='string'&&p.session_id!==previewSession){imageOff();sequence=-1;previewSession=p.session_id;}\n   const image=(normalized(result).content||[]).find(x=>x.type==='image'&&x.mimeType==='image/png'&&typeof x.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(x.data));\n   if(image){if(Number.isSafeInteger(p.sequence))sequence=p.sequence;by('cc-task-preview').src='data:image/png;base64,'+image.data;by('cc-task-preview').hidden=false;by('cc-task-caption').textContent='Live preview · expand for Browser controls';by('cc-task-caption').hidden=false;}\n   else if(by('cc-task-preview').hidden){by('cc-task-caption').textContent='Connecting to Browser preview…';by('cc-task-caption').hidden=false;}\n  }catch(_){if(current===generation){imageOff();sequence=-1;frameMissing=Date.now()+12000;by('cc-task-caption').textContent='Browser preview unavailable · expand to check the session';by('cc-task-caption').hidden=false;}}\n }\n async function poll(){\n  clearTimeout(timer);if(busy||!active()||!id||task?.ended!=null||failures>=3)return;\n  busy=true;const current=generation;\n  try{\n   let result;\n   try{result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:true,limit:35});}\n   catch(err){\n    if(/insufficient_scope|invalid_include_details/.test(err.message))result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:35});\n    else if(!renewed&&/invalid_session_view/.test(err.message)){\n     renewed=true;const fresh=data(await call('commandcore.viewer',{}));if(fresh.session_available!==true||typeof fresh.session_ref!=='string')throw err;\n     viewer=fresh.session_ref;if(window.__ccAcceptViewer)window.__ccAcceptViewer(fresh);\n     result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:35});\n    }else throw err;\n   }\n   if(current!==generation||!active())return;\n   const p=data(result);if(!p.task||p.task.id!==id)throw Error('invalid_task_view');\n   task=p.task;failures=0;renewed=false;render(p.events||[]);await browserFrame(current);\n  }catch(err){if(current===generation&&active()){\n   if(err.message==='invalid_task_view'){archived();}\n   else failure(err.message==='invalid_session_view'?'Task connection expired. Reconnect to verify this chat.':'Task connection unavailable. Reconnect to try again.');\n  }}\n  finally{busy=false;schedule(failures?Math.min(15000,2500*2**failures):1500);}\n }\n function mode(mode){if(typeof window.openai?.requestDisplayMode==='function')Promise.resolve(window.openai.requestDisplayMode({mode})).catch(()=>{});else window.parent.postMessage({jsonrpc:'2.0',id:'task-mode-'+Date.now(),method:'ui/request-display-mode',params:{mode}},'*');}\n by('cc-task-expand').addEventListener('click',()=>{generation++;clearTimeout(timer);document.body.dataset.ccTaskCompact='false';document.body.dataset.ccOperationCompact='false';document.body.dataset.ccMinimized='false';by(kind==='browser'?'browser-tab':'activity-tab').click();queueSize();});\n const back=document.createElement('button');back.id='cc-task-back';back.type='button';back.textContent='↙';back.setAttribute('aria-label','Back to live task');document.querySelector('header').append(back);\n function collapse(){\n  if(document.body.dataset.ccTaskCompact!=='true'){generation++;clearTimeout(timer);}\n  document.body.dataset.ccTaskCompact='true';document.body.dataset.ccOperationCompact='true';document.body.dataset.ccMinimized='false';\n  by('cc-task-steps').open=false;imageOff();sequence=-1;\n  const minimize=by('cc-minimize');if(minimize){minimize.textContent='Minimize';minimize.setAttribute('aria-expanded','true');minimize.setAttribute('aria-label','Minimize CommandCore workspace');}\n  mode('inline');poll();queueSize();\n }\n back.addEventListener('click',collapse);\n // Task details stay inside the conversation. Full workspace is separate.\n by('cc-browser-enlarge')?.remove();\n by('cc-minimize')?.addEventListener('click',collapse);\n by('cc-task-retry').addEventListener('click',()=>{failures=0;renewed=false;frameMissing=false;poll();});\n window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/tool-result')accept(e.data.params);});\n window.addEventListener('openai:set_globals',e=>{const g=e.detail?.globals||{};if(g.displayMode&&g.displayMode!=='inline')collapse();if(g.toolResponseMetadata)accept(g.toolResponseMetadata);if(g.toolOutput)accept(g.toolOutput);});\n window.addEventListener('pagehide',()=>{generation++;clearTimeout(timer);imageOff();});\n window.addEventListener('pageshow',e=>{if(e.persisted)collapse();else if(active())poll();});\n document.addEventListener('visibilitychange',()=>{generation++;clearTimeout(timer);if(!document.hidden)collapse();else imageOff();});\n // Report the actual body height, not the iframe viewport height. This\n // prevents a compact mobile card from retaining an empty full-screen block.\n let sizeReady=false,lastHeight=-1,sizeFrame=0;\n function reportSize(){\n  sizeFrame=0;if(!sizeReady||document.hidden||window.__ccWorkspaceSuspended)return;\n  const height=Math.max(1,Math.ceil(document.body.getBoundingClientRect().height));\n  if(height===lastHeight)return;lastHeight=height;\n  let reported=false;\n  try{if(typeof window.openai?.notifyIntrinsicHeight==='function'){window.openai.notifyIntrinsicHeight(height);reported=true;}}catch(_){/* Hosts without the OpenAI height channel use MCP below. */}\n  if(!reported)window.parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height}},'*');\n }\n function queueSize(){if(!sizeFrame)sizeFrame=requestAnimationFrame(reportSize);}\n new ResizeObserver(queueSize).observe(document.body);\n Promise.resolve(window.__ccBridgeReady).then(()=>{sizeReady=true;collapse();}).catch(()=>{});\n window.addEventListener('pageshow',()=>{lastHeight=-1;queueSize();});\n window.addEventListener('resize',()=>{lastHeight=-1;queueSize();});\n document.addEventListener('visibilitychange',()=>{lastHeight=-1;queueSize();});\n window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/host-context-changed'){lastHeight=-1;queueSize();}});\n accept(window.openai?.toolResponseMetadata||{});accept(window.openai?.toolOutput||{});\n setTimeout(()=>{if(!id){root.dataset.state='error';by('cc-task-summary').textContent='Task details unavailable in this view. No command was rerun.';}},5000);\n})();\n</script>"
 
-BROWSER_UX_STYLE = '<style id="cc-browser-usability">\n#browser-help,#browser-freshness{margin:0 10px 7px;color:var(--cc-muted);font:11px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}\n#browser-pane .browser-toolbar{flex-wrap:wrap!important;align-items:stretch!important;padding-top:0!important}\n#browser-pane .browser-toolbar button{min-height:42px!important;flex:1 1 110px;white-space:normal}\n#browser-pane .browser-toolbar #browser-take{flex:1 1 110px!important}\n#browser-stage{min-width:0;box-sizing:border-box;overscroll-behavior:contain}\nbody[data-cc-browser-zoom=true] #browser-stage{display:block!important;overflow:auto!important;max-height:300px!important}\nbody[data-cc-browser-zoom=true] #browser-stage img{display:block;width:200%!important;height:auto!important;max-width:none!important;max-height:none!important}\n#browser-zoom[aria-pressed=true]{border-color:var(--cc-cyan);background:var(--cc-card)}\n@media(max-width:540px){body[data-cc-browser-zoom=true] #browser-stage{max-height:280px!important}}\n</style>'
-BROWSER_UX_RUNTIME = "<script id=\"cc-browser-usability-runtime\">\n(()=>{\n 'use strict';\n const by=id=>document.getElementById(id),screen=by('browser-screen'),stage=by('browser-stage'),toolbar=by('browser-refresh').parentElement,take=by('browser-take'),auto=by('browser-auto');\n const help=document.createElement('p');help.id='browser-help';help.textContent='Live preview. Ask ChatGPT to search or browse. Use privately for website controls, sign-in and approvals.';\n const fresh=document.createElement('p');fresh.id='browser-freshness';fresh.setAttribute('role','status');fresh.textContent='Waiting for a preview';\n const zoom=document.createElement('button');zoom.id='browser-zoom';zoom.type='button';zoom.textContent='Zoom in';zoom.setAttribute('aria-label','Zoom browser preview');zoom.setAttribute('aria-pressed','false');zoom.title='Magnify the preview, then scroll inside it to see the page';zoom.disabled=true;\n toolbar.insertBefore(zoom,take);\n stage.before(help,toolbar,fresh);\n let source='',updated='',zoomed=false;\n function resetZoom(){zoomed=false;document.body.dataset.ccBrowserZoom='false';zoom.setAttribute('aria-pressed','false');zoom.textContent='Zoom in';zoom.setAttribute('aria-label','Zoom browser preview');}\n zoom.addEventListener('click',()=>{if(zoom.disabled)return;zoomed=!zoomed;document.body.dataset.ccBrowserZoom=String(zoomed);zoom.setAttribute('aria-pressed',String(zoomed));zoom.textContent=zoomed?'Fit preview':'Zoom in';zoom.setAttribute('aria-label',zoomed?'Fit browser preview':'Zoom browser preview');if(!zoomed){stage.scrollLeft=0;stage.scrollTop=0;}window.dispatchEvent(new Event('resize'));});\n function sync(){\n  const visible=!screen.hidden&&!!screen.getAttribute('src');zoom.disabled=!visible;\n  if(!visible){source='';updated='';resetZoom();fresh.textContent=document.body.dataset.ccBrowserState==='awaiting_human'?'Private control · preview hidden':'No preview available';}\n  else{\n   const next=screen.getAttribute('src');if(next!==source){source=next;updated=new Date().toLocaleTimeString();}\n   const paused=auto.getAttribute('aria-pressed')==='false';fresh.textContent=(paused?'Preview paused':'Live preview')+' · updated '+updated;\n  }\n  if(take.textContent==='Take control'){take.textContent='Use privately';take.title='Open private browser control. The AI cannot see your private screen.';}\n }\n new MutationObserver(sync).observe(screen,{attributes:true,attributeFilter:['src','hidden']});\n new MutationObserver(sync).observe(auto,{attributes:true,attributeFilter:['aria-pressed']});\n new MutationObserver(sync).observe(take,{childList:true});\n document.addEventListener('visibilitychange',()=>{if(document.hidden)resetZoom();});\n sync();\n})();\n</script>"
-
-BROWSER_JOURNEY_STYLE = '<style id="cc-browser-journey-style">\n#cc-browser-navigation{display:flex;flex-wrap:wrap;gap:6px;margin:0 10px 8px}\n#cc-browser-navigation button{min-height:42px;min-width:76px;flex:1 1 76px}\n#cc-browser-navigation-note,#cc-browser-navigation-message,#cc-browser-pages{margin:0 10px 8px;color:var(--cc-muted);font:11px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}\n#cc-browser-pages ol{padding-left:20px;max-height:160px;overflow:auto}\n#cc-browser-pages li{padding:4px 0}#cc-browser-pages small{display:block}\n</style>'
-BROWSER_JOURNEY_RUNTIME = "<script id=\"cc-browser-journey-runtime\">\n(()=>{\n 'use strict';\n const by=id=>document.getElementById(id),screen=by('browser-screen'),help=by('browser-help');\n const nav=document.createElement('div');nav.id='cc-browser-navigation';nav.setAttribute('role','group');nav.setAttribute('aria-label','Browser page navigation');\n const back=document.createElement('button'),forward=document.createElement('button');\n back.id='cc-browser-back';back.type=forward.type='button';back.textContent='Back';back.setAttribute('aria-label','Go to previous page');\n forward.id='cc-browser-forward';forward.textContent='Forward';forward.setAttribute('aria-label','Go to next page');nav.append(back,forward);\n const note=document.createElement('p');note.id='cc-browser-navigation-note';note.textContent='Refresh preview checks the screen only. Back and Forward revisit pages; they do not undo or repeat website actions.';\n const message=document.createElement('p');message.id='cc-browser-navigation-message';message.setAttribute('role','status');message.hidden=true;\n const pages=document.createElement('details');pages.id='cc-browser-pages';pages.hidden=true;\n const summary=document.createElement('summary');summary.textContent='Recent pages';const list=document.createElement('ol');pages.append(summary,list);\n help.after(nav,note,message,pages);\n let frame={},pending=false,generation=0,waitingForPreview=null;\n function sync(){\n  const unavailable=screen.hidden||!screen.getAttribute('src')||frame.state==='awaiting_human'||document.body.dataset.ccBrowserState==='unavailable';\n  back.disabled=unavailable||pending||frame.busy===true||frame.can_go_back!==true;\n  forward.disabled=unavailable||pending||frame.busy===true||frame.can_go_forward!==true;\n  if(unavailable){list.replaceChildren();pages.hidden=true;}\n }\n window.addEventListener('commandcore:browser-frame',event=>{\n  frame=event.detail||{};list.replaceChildren();if(frame.state==='awaiting_human'){message.hidden=true;waitingForPreview=null;}\n  if(waitingForPreview&&frame.busy!==true&&Number.isSafeInteger(frame.sequence)&&frame.sequence>waitingForPreview.after&&frame.action===waitingForPreview.action){message.hidden=false;message.textContent=waitingForPreview.action+'.';waitingForPreview=null;}\n  if(frame.state!=='awaiting_human'&&Array.isArray(frame.recent_pages)){\n   for(const page of frame.recent_pages.slice(-20)){\n    if(!page||typeof page.title!=='string'||typeof page.url!=='string')continue;\n    const li=document.createElement('li');li.textContent=page.title.slice(0,140)||'Page';\n    if(page.current===true){li.setAttribute('aria-current','page');li.append(' · current');}\n    try{const u=new URL(page.url);if(u.protocol!=='https:'||u.username||u.password)continue;const address=document.createElement('small');address.textContent=u.hostname+u.pathname.slice(0,180);li.append(address);}catch(_){continue;}\n    list.append(li);\n   }\n  }\n  pages.hidden=list.children.length===0;sync();\n });\n window.addEventListener('commandcore:viewer-changed',()=>{generation++;frame={};pending=false;waitingForPreview=null;message.hidden=true;list.replaceChildren();sync();});\n new MutationObserver(sync).observe(screen,{attributes:true,attributeFilter:['src','hidden']});\n async function navigate(name){\n  const button=name==='browser.back'?back:forward;if(button.disabled)return;\n  const current=generation,viewer=window.__ccBrowserViewerRef,completed=name==='browser.back'?'Previous page opened':'Next page opened';waitingForPreview={after:Number.isSafeInteger(frame.sequence)?frame.sequence:-1,action:completed};pending=true;sync();message.hidden=false;message.textContent='Opening recorded page…';let timeout;\n  try{\n   const response=await Promise.race([window.__ccCallTool(name,{session_ref:viewer||''}),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('response_delayed')),15000);})]);\n   if(current!==generation)return;\n   if(response?.isError||response?.result?.isError)throw Error('navigation_failed');\n   message.textContent=waitingForPreview?'Page opened. Updating preview…':completed+'.';\n  }catch(error){\n   if(current!==generation)return;\n   message.textContent=error.message==='response_delayed'?'Navigation response delayed. Refresh preview to check the current page before trying again.':'Navigation could not be confirmed. Refresh preview or ask ChatGPT to inspect the current page.';\n  }finally{\n   clearTimeout(timeout);\n   if(current===generation){pending=false;sync();by('browser-refresh').click();}\n  }\n }\n back.addEventListener('click',()=>navigate('browser.back'));forward.addEventListener('click',()=>navigate('browser.forward'));sync();\n})();\n</script>"
-
 
 def _task_html(html: str) -> str:
-    html = (
-        html.replace(
-            "const actionFailed=",
-            "const manualNeeded=/^Manual step required/.test(browserAction); const actionFailed=",
-            1,
-        )
-        .replace(
-            'actionFailed?"Interaction failed":page.busy?',
-            'manualNeeded?"Your action needed":actionFailed?"Interaction failed":page.busy?',
-            1,
-        )
-        .replace(
-            '(actionFailed?"Browser interaction failed: ":page.busy?"AI working: ":"AI control: ")',
-            '(manualNeeded?"Your action needed: ":actionFailed?"Browser interaction failed: ":page.busy?"AI working: ":"Ready: ")',
-            1,
-        )
-    )
-    html = html.replace(
-        "function show(data) {",
-        'function show(data) { window.dispatchEvent(new CustomEvent("commandcore:browser-frame",{detail:data.structuredContent||{}}));',
-        1,
-    )
     html = html.replace(
         'appCapabilities:{availableDisplayModes:["inline","fullscreen"]}',
         'appCapabilities:{availableDisplayModes:["inline"]}',
@@ -427,7 +350,7 @@ def _task_html(html: str) -> str:
     return (
         html.replace(
             "</head>",
-            TASK_STYLE + BROWSER_UX_STYLE + BROWSER_JOURNEY_STYLE + "</head>",
+            TASK_STYLE + "</head>",
             1,
         )
         .replace(
@@ -438,7 +361,7 @@ def _task_html(html: str) -> str:
         )
         .replace(
             "</body>",
-            BROWSER_UX_RUNTIME + BROWSER_JOURNEY_RUNTIME + TASK_RUNTIME + "</body>",
+            TASK_RUNTIME + "</body>",
             1,
         )
     )
@@ -467,12 +390,6 @@ class MCPHandler:
             # First-class metrics tool is the preferred resource-checking call.
             # It must display the same owner- and conversation-scoped Activity
             # as shell.exec and system.info in supported MCP Apps hosts.
-            "browser.watch": (
-                BROWSER_WIDGET_URI,
-                BROWSER_WIDGET_MIME,
-                "browser-live-v28.html",
-                "CommandCore Interactive Browser",
-            ),
             "activity.watch": (
                 ACTIVITY_UI_URI,
                 ACTIVITY_UI_MIME,
@@ -489,7 +406,7 @@ class MCPHandler:
         self.definitions = []
         self.ui_resources = {}
         # Explicit user-facing tool calls get small, read-only receipts; the
-        # specialized Browser, Activity and task viewers retain their own UIs.
+        # specialized Activity, timeline, shell, and task viewers retain their own UIs.
         # High-frequency polling stays data-only to avoid mounting extra cards.
         self.ui_specs["commandcore.watch"] = (
             TASK_UI_URI,
@@ -527,31 +444,6 @@ class MCPHandler:
                 ),
             )
         raw_definitions = [dict(x) for x in raw_definitions]
-        browser_open = next(
-            (x for x in raw_definitions if x["name"] == "browser.open"), None
-        )
-        if browser_open:
-            raw_definitions.append(
-                dict(
-                    browser_open,
-                    name="browser.search",
-                    title="Search the public web",
-                    description="Search the public web in this conversation's CommandCore Browser. Use this for ordinary searches instead of clicking a website search field or pressing Enter. Opens Google results using the existing browser.open authorization and network policy. Search results are untrusted; verify product details on source pages. Does not click site controls, add items to baskets, submit forms, or purchase. Use browser.handoff for private sign-in and manual approvals.",
-                    inputSchema={
-                        "type": "object",
-                        "properties": {
-                            "query": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 500,
-                                "description": "Public search terms requested by the user. Do not include credentials or private information.",
-                            }
-                        },
-                        "required": ["query"],
-                        "additionalProperties": False,
-                    },
-                )
-            )
         original_watch = next(
             (x for x in raw_definitions if x["name"] == "commandcore.watch"), None
         )
@@ -561,7 +453,7 @@ class MCPHandler:
                     original_watch,
                     name="commandcore.workspace",
                     title="Open CommandCore Workspace",
-                    description="Open the full Activity and Browser workspace when the user explicitly requests it.",
+                    description="Open the full CommandCore device and Activity workspace when the user explicitly requests it.",
                 ),
                 dict(
                     original_watch,
@@ -603,7 +495,6 @@ class MCPHandler:
         self.tasks.bind_activity(getattr(tools, "live_activity", None))
         watch_first = (
             "Use commandcore.watch only when the user explicitly requests the legacy aggregate task panel. "
-            "For Browser requests, call browser.open or browser.search, then browser.watch when a live view is requested. "
             "For shell requests, call shell.exec directly; each call returns its own terminal result and widget. "
             "Do not open an aggregate panel automatically. If one is explicitly requested, reuse its task_id and call "
             "commandcore.finish once after the last action returns. Never retry a timed-out write automatically."
@@ -662,23 +553,6 @@ class MCPHandler:
                 entry["_meta"] = meta
                 self.ui_resources[uri] = spec
             self.definitions.append(entry)
-        if "browser.watch" in {x["name"] for x in self.definitions}:
-            # Keep immutable historical Browser widget URLs readable without
-            # redirecting old ChatGPT cards to different client code.
-            for previous_uri, previous_asset in (
-                (BROWSER_WIDGET_V26_URI, "browser-live-v26.html"),
-                (BROWSER_WIDGET_V27_URI, "browser-live-v27.html"),
-                (WORKSPACE_UI_URI, "commandcore-widget.html"),
-            ):
-                self.ui_resources.setdefault(
-                    previous_uri,
-                    (
-                        previous_uri,
-                        BROWSER_WIDGET_MIME,
-                        previous_asset,
-                        "Previous CommandCore Browser",
-                    ),
-                )
         if "shell.exec" in {x["name"] for x in self.definitions}:
             old_shell_uri = "ui://commandcore/shell-compact-v25-20261112.html"
             self.ui_resources.setdefault(
@@ -693,9 +567,8 @@ class MCPHandler:
         if self.ui_resources:
             for uri, (mime, asset, title) in LEGACY_UI_RESOURCES.items():
                 # Only register resource types present in this instance's
-                # advertised tool set: do not leak Browser UI in disabled mode.
+                # advertised tool set.
                 current_tool = {
-                    "browser-widget.html": "browser.watch",
                     "activity-widget.html": "activity.watch",
                     "commandcore-widget.html": "commandcore.watch",
                 }[asset]
@@ -723,9 +596,6 @@ class MCPHandler:
                     "Previous operation receipt v2",
                 ),
             )
-        self.browser_widget_available = any(
-            tool["name"] == "browser.watch" for tool in self.definitions
-        )
         self.activity_widget_available = any(
             tool["name"] == "activity.watch" for tool in self.definitions
         )
@@ -812,11 +682,10 @@ class MCPHandler:
                     "CommandCore controls enrolled computers. Call devices.list, then devices.select. "
                     "Reuse the returned selection_id in subsequent device tools. Explicit device_id overrides selection_id. "
                     "Use commandcore.watch only for an explicitly requested aggregate task panel. "
-                    "Call shell.exec directly for individual operations and browser.watch for a requested Browser view. "
+                    "Call shell.exec directly for individual operations. "
                     "If an aggregate task is opened, reuse its task_id and finish once after the last action returns. "
                     "Open commandcore.workspace only for an explicitly requested full workspace. "
-                    "Use browser.search for public searches, browser.links then browser.follow to open visible results without coordinates, and browser.back/browser.forward to revisit public pages. Never guess a result URL or replay an uncertain submission. Use browser.handoff for private "
-                    "sign-in and approvals. Tool success is not visual UI acceptance."
+                    "Tool success is not visual UI acceptance."
                 ),
             }
             return _rpc_result(
@@ -852,10 +721,9 @@ class MCPHandler:
                     "instructions": (
                         "Use devices.select and pass selection_id to device tools. "
                         "Use commandcore.watch only for an explicitly requested aggregate task panel. "
-                        "Call shell.exec directly for individual operations and browser.watch for a requested Browser view. "
+                        "Call shell.exec directly for individual operations. "
                         "If an aggregate task is opened, reuse its task_id and finish once at the end. "
                         "Use commandcore.workspace for an explicitly requested full workspace. "
-                        "Request browser.handoff for private approval."
                     ),
                 },
             )
@@ -1054,7 +922,6 @@ class MCPHandler:
                     "commandcore.watch",
                     "commandcore.workspace",
                     "activity.watch",
-                    "browser.watch",
                 } and isinstance(payload, dict):
                     spec = self.ui_specs.get(name)
                     payload = dict(payload)
@@ -1097,9 +964,7 @@ class MCPHandler:
                     result["_meta"] = {
                         "commandcore/operation": {
                             "tool": name,
-                            "kind": "browser"
-                            if name.startswith("browser.")
-                            else "activity",
+                            "kind": "activity",
                             "status": "error",
                         }
                     }
@@ -1230,7 +1095,7 @@ class MCPHandler:
             try:
                 owner, tag = self._task_context(
                     principal,
-                    args if name in {"browser.back", "browser.forward"} else {},
+                    {},
                     host_session,
                 )
             except ToolError:
@@ -1315,12 +1180,7 @@ class MCPHandler:
                 stamp = seconds(event.get("started_at"))
                 start, end = seconds(call["started_at"]), seconds(call["finished_at"])
                 return (
-                    event.get("tool")
-                    == (
-                        "browser.open"
-                        if call["tool"] == "browser.search"
-                        else call["tool"]
-                    )
+                    event.get("tool") == call["tool"]
                     and stamp is not None
                     and start <= stamp
                     and (end is None or stamp <= end)
@@ -1340,32 +1200,6 @@ class MCPHandler:
         return payload
 
     async def _call_tools_impl(self, principal, name, args, host_session):
-        if name == "browser.search":
-            from urllib.parse import urlencode
-
-            query = args.get("query") if isinstance(args, dict) else None
-            if (
-                not isinstance(args, dict)
-                or set(args) != {"query"}
-                or not isinstance(query, str)
-                or not 1 <= len(query) <= 500
-                or not query.strip()
-                or any(ord(char) < 32 or ord(char) == 127 for char in query)
-            ):
-                raise ToolError(
-                    "invalid_arguments",
-                    "query must be 1-500 characters of public search terms, without control characters or extra fields",
-                )
-            # Delegate to the existing ToolService entry point. This retains
-            # scope checks, egress restrictions, conversation ownership,
-            # pause/private-handoff rules, audit and durable session handling.
-            name, args = (
-                "browser.open",
-                {
-                    "url": "https://www.google.com/search?"
-                    + urlencode({"q": query.strip()})
-                },
-            )
         sink = {}
         token = operation_ui_context.set(sink)
         try:
@@ -1380,7 +1214,7 @@ class MCPHandler:
                 viewer = self.tools.live_activity.issue_viewer(principal, host_session)
                 operation = {
                     "tool": name,
-                    "kind": "browser" if name.startswith("browser.") else "activity",
+                    "kind": "activity",
                     "status": "returned",
                 }
                 tag = self.tools.live_activity.session_tag(host_session)
@@ -1487,7 +1321,6 @@ class MCPHandler:
                             "commandcore.watch",
                             "commandcore.workspace",
                             "activity.watch",
-                            "browser.watch",
                         } and isinstance(payload, dict):
                             spec = self.ui_specs.get(name)
                             payload = dict(payload)
@@ -1522,9 +1355,7 @@ class MCPHandler:
                             result["_meta"] = {
                                 "commandcore/operation": {
                                     "tool": name,
-                                    "kind": "browser"
-                                    if name.startswith("browser.")
-                                    else "activity",
+                                    "kind": "activity",
                                     "status": "error",
                                 }
                             }

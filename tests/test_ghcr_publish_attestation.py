@@ -9,7 +9,15 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ghcr-publish
 
 def test_ghcr_publish_generates_and_verifies_signed_digest_provenance():
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
-    assert workflow["on"] == {"push": {"branches": ["main"], "tags": ["v*"]}}
+    push_cfg = workflow["on"]["push"]
+    assert set(workflow["on"]) == {"push"}
+    assert push_cfg["branches"] == ["main"]
+    assert push_cfg["tags"] == ["v*"]
+    ignored = set(push_cfg.get("paths-ignore", []))
+    assert "docs/**" in ignored and "ROADMAP.md" in ignored
+    assert not any(
+        x.startswith(("apps/", "agent/", "deploy/", "install/")) for x in ignored
+    )
 
     job = workflow["jobs"]["publish"]
     assert job["environment"] == "ghcr-publish"

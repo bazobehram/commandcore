@@ -98,7 +98,7 @@ SQLite tables include devices, grants, enrollment tokens, selection handles, job
 
 ## Capability model
 
-Implemented capability families include filesystem, shell, process, system, transfer, Git, Docker, Linux services/packages/power and Agent update lifecycle. Interactive desktop/screen/keyboard/mouse/clipboard capabilities are experimental and advertised only when a usable backend exists. The **optional managed Browser** has a separate owner-bound worker architecture; it is not an Agent-hosted browser and is not enabled by default. Capability/version advertisement lets old and new Agents coexist. See [BROWSER.md](BROWSER.md) for operator prerequisites and deployment limits.
+Implemented capability families include filesystem, shell, process, system, transfer, Git, Docker, Linux services/packages/power and Agent update lifecycle. Interactive desktop/screen/keyboard/mouse/clipboard capabilities are experimental and advertised only when a usable backend exists. The **optional managed Browser** has a separate owner-bound worker architecture; it is not an Agent-hosted browser and is not enabled by default. Capability/version advertisement lets old and new Agents coexist. See BROWSER.md (retired pre-V1) for operator prerequisites and deployment limits.
 
 ## Native Agent
 
@@ -169,7 +169,7 @@ control the user's existing desktop Chrome. A first-party preview or Browser
 handoff must re-check the OAuth issuer and subject; a known `client_id` is
 not proof of ownership. Physical isolation and proxy policy require deployment
 acceptance beyond passing Python route tests. See
-[BROWSER_SECURITY_REVIEW.md](BROWSER_SECURITY_REVIEW.md).
+BROWSER_SECURITY_REVIEW.md (retired pre-V1).
 
 ### Public and private deployments
 
