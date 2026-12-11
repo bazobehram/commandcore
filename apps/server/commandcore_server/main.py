@@ -434,12 +434,15 @@ async def oauth_protected_resource() -> JSONResponse:
 
 
 @app.get("/healthz")
-async def healthz() -> dict[str, Any]:
-    return {
-        "status": "ok",
-        "version": __version__,
-        "agents_online": await agents.count(),
-    }
+async def healthz() -> JSONResponse:
+    return JSONResponse(
+        {
+            "status": "ok",
+            "version": __version__,
+            "agents_online": await agents.count(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.post("/api/session")

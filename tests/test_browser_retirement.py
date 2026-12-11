@@ -74,3 +74,22 @@ def test_workspace_angular_has_no_standalone_browser_view() -> None:
     assert "/api/browser/" not in app_ts
     assert "loadBrowserSessions" not in app_ts
     assert "view()==='browser'" not in app_html
+
+
+def test_healthz_disables_caching(monkeypatch, tmp_path):
+    import importlib
+    import sys
+
+    monkeypatch.setenv("COMMANDCORE_API_TOKEN", "a" * 40)
+    monkeypatch.setenv("COMMANDCORE_PANEL_SESSION_SECRET", "b" * 40)
+    monkeypatch.setenv("COMMANDCORE_DB_PATH", str(tmp_path / "healthz.sqlite3"))
+    sys.modules.pop("commandcore_server.main", None)
+    sys.modules.pop("commandcore_server.config", None)
+    main = importlib.import_module("commandcore_server.main")
+    from starlette.testclient import TestClient
+
+    with TestClient(main.app) as client:
+        resp = client.get("/healthz")
+    assert resp.status_code == 200
+    assert resp.headers.get("cache-control") == "no-store"
+    assert resp.json()["status"] == "ok"
