@@ -193,10 +193,36 @@ def latest_successful_run_id(workflow_runs: list[dict], commit: str) -> int | No
     return int(best["id"])
 
 
-def mint_scoped_deploy_token(app_id: str, private_key_pem: str) -> str:
+ALLOWED_DISPATCH_APP_PERMISSIONS = {"actions": "write", "metadata": "read"}
+
+
+def verify_dedicated_dispatch_installation(inst: dict[str, Any]) -> tuple[int, str]:
+    """Fail closed if the dispatch GitHub App has broad permissions or wide repo access."""
+    inst_id = int(inst["id"])
+    app_slug = str(inst.get("app_slug") or "").strip()
+    if not app_slug or app_slug == "commandercore-bot":
+        raise RuntimeError(
+            f"refusing non-dedicated dispatch GitHub App slug: {app_slug!r}"
+        )
+    if inst.get("suspended_at") is not None:
+        raise RuntimeError("dispatch GitHub App installation is suspended")
+    if inst.get("repository_selection") != "selected":
+        raise RuntimeError(
+            "dispatch GitHub App must use selected-repository installation scope"
+        )
+    perms = dict(inst.get("permissions") or {})
+    if perms != ALLOWED_DISPATCH_APP_PERMISSIONS:
+        raise RuntimeError(
+            f"dispatch GitHub App must have strictly least-privilege permissions "
+            f"{ALLOWED_DISPATCH_APP_PERMISSIONS}, got {perms}"
+        )
+    return inst_id, app_slug
+
+
+def mint_scoped_deploy_token(app_id: str, private_key_pem: str) -> tuple[str, str, int]:
     jwt = sign_app_jwt(app_id, private_key_pem)
     _, inst = github_api(f"/repos/{DEPLOY_REPO}/installation", jwt)
-    inst_id = int(inst["id"])
+    inst_id, app_slug = verify_dedicated_dispatch_installation(inst)
     _, tok_resp = github_api(
         f"/app/installations/{inst_id}/access_tokens",
         jwt,
@@ -207,19 +233,21 @@ def mint_scoped_deploy_token(app_id: str, private_key_pem: str) -> str:
         },
     )
     token = tok_resp["token"]
-    if tok_resp.get("permissions") != {
-        "actions": "write",
-        "metadata": "read",
-    } and tok_resp.get("permissions") != {"actions": "write"}:
-        # GitHub implicitly includes metadata:read; reject any unexpected write scopes
-        perms = dict(tok_resp.get("permissions") or {})
-        perms.pop("metadata", None)
-        if perms != {"actions": "write"}:
-            revoke_installation_token(token)
-            raise RuntimeError(
-                f"unexpected installation token permissions: {tok_resp.get('permissions')}"
-            )
-    return token
+    _, repos_doc = github_api("/installation/repositories?per_page=100", token)
+    repo_names = {r.get("full_name") for r in repos_doc.get("repositories", [])}
+    if repos_doc.get("total_count") != 1 or repo_names != {DEPLOY_REPO}:
+        revoke_installation_token(token)
+        raise RuntimeError(
+            f"dispatch GitHub App must be installed only on {DEPLOY_REPO}, got {sorted(repo_names)}"
+        )
+    perms = dict(tok_resp.get("permissions") or {})
+    perms.pop("metadata", None)
+    if perms != {"actions": "write"}:
+        revoke_installation_token(token)
+        raise RuntimeError(
+            f"unexpected installation token permissions: {tok_resp.get('permissions')}"
+        )
+    return token, app_slug, inst_id
 
 
 def revoke_installation_token(token: str) -> None:
@@ -304,7 +332,9 @@ def evaluate_and_dispatch(
         }
 
     dispatched: list[str] = []
-    deploy_token = mint_scoped_deploy_token(app_id, app_private_key_pem)
+    deploy_token, app_slug, inst_id = mint_scoped_deploy_token(
+        app_id, app_private_key_pem
+    )
     try:
         if should_dispatch_server:
             github_api(
@@ -358,6 +388,8 @@ def evaluate_and_dispatch(
         "live_version": live_version,
         "ghcr_run_id": ghcr_run_id,
         "native_runs": native_runs,
+        "dispatch_app_slug": app_slug,
+        "dispatch_installation_id": inst_id,
         "dispatched": dispatched,
     }
 
