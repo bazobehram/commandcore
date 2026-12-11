@@ -36,12 +36,11 @@ Both distributions must provide the same core capabilities and share the same co
 - No Standalone Browser runtime services or mounts.
 - No development workloads or permanent runtime dependencies on the development environment.
 
-### Release Signing Architecture (Transitioning from Offline Workstation to Automated Secure Signing)
+### Release Signing Architecture (Verified Automated Option 1A + Cold Offline Backup)
 
-- **Current verified baseline:** Isolated offline Ed25519 signing environment using the existing trusted release signing key (`fd9b6ad16fa3f19a8103fefe395fbff7b58119d4463db861b65e6edf81408e02`).
-- **Pre-V1 target:** Secure automated native release signing architecture that eliminates routine manual workstation sign-in while preserving strict key isolation (never exposing private signing material to internet-facing services, public repositories, ordinary CI jobs, or untrusted pull requests), artifact/provenance binding, independent verification, auditable history, and recovery/rotation controls.
-- Any irreversible key migration, trust-root transition, external paid service, or major change in signing-key isolation requires explicit owner decision and approval after end-to-end validation with isolated test keys.
-- The legacy offline signing workstation is retired only after the replacement has successfully signed, published, and deployed a real release and recovery has been verified.
+- **Active verified architecture:** Automated Ed25519 native release signing inside the private `bazobehram/commandcore-deploy` repository under a `main`-only protected GitHub Environment (`release-signing`), using the existing trusted release key (`fd9b6ad16fa3f19a8103fefe395fbff7b58119d4463db861b65e6edf81408e02`). Private signing material is never stored in the public repository, never exposed to internet-facing services, and never accessible to pull requests or ordinary CI jobs.
+- **Provenance & verification gates:** Every native release passes online SLSA provenance verification (`verify-provenance`), isolated Ed25519 manifest signing (`sign-production`), and key-less independent verification (`independent-verify`) before emitting a Production-admissible `signed-native-distribution` artifact; Production independently re-verifies Ed25519 signatures and strict SemVer monotonicity against its root-owned public-key-only trust config before atomic activation.
+- **Cold recovery backup:** The legacy offline signing workstation has been eliminated as an operational dependency and is retained strictly as a powered-off cold recovery backup.
 
 ### GitHub Repositories and Identity Policy
 
@@ -53,7 +52,8 @@ Canonical repositories:
 Mandatory automated identity policy:
 
 - All automated commits, pushes, pull requests, comments, reviews, merges, and branch operations must use **CommanderCore Bot** (`commandercore-bot[bot]`, `361857479+commandercore-bot[bot]@users.noreply.github.com`, with matching DCO `Signed-off-by`).
-- Production deployment operations must use **`commandcore-deploy-bot`**.
+- Event-driven release and signing workflow dispatch from `bazobehram/commandcore` to `bazobehram/commandcore-deploy` must use the dedicated least-privilege **`commandcore-release-dispatch[bot]`** GitHub App (scoped strictly to `actions: write` + `metadata: read` on `bazobehram/commandcore-deploy` only, using short-lived installation tokens revoked immediately after each dispatch; never reusing `commandercore-bot` or any personal PAT).
+- Production release intake on the managed host must use the strictly read-only **`commandcore-deploy-bot`** GitHub App.
 - The repository owner's personal GitHub account is strictly read-only for automated operations.
 - Never fall back to personal credentials if bot authentication fails, and never include personal identity in generated logs, documentation, fixtures, commit trailers, or published artifacts.
 
@@ -75,7 +75,7 @@ The following engineering phases were implemented, CI-verified, and merged onto 
 All remaining pre-V1 work is organized into nine sequential, verifiable tracks. V1 (`1.0.0`) is blocked until all mandatory acceptance criteria are supported by actual behavioral test evidence.
 
 ### Track 1 — Real Device Lifecycle Acceptance
-- **Status:** `0.9.3` (`24068654b665`) deployed live on Production with signed Linux (`x86_64`, `arm64`) and Windows (`x86_64`) distributions. Linux `0.9.2 → 0.9.3` upgrade, identity preservation, `check-identity`, and single-instance lock verified live. Real Windows CI Cases 1–8 green.
+- **Status:** `0.9.4` (`2b0b78035b59`, superseding `0.9.3`) deployed live on Production with automatically signed Linux (`x86_64`, `arm64`) and Windows (`x86_64`) distributions. Linux `0.9.2 → 0.9.3` upgrade, identity preservation, `check-identity`, and single-instance lock verified live; real Windows CI Cases 1–8 green.
 - **Remaining:** Owner real Windows hardware acceptance covering fresh Workspace Add Device install, default `FULL_CONTROL` UAC approval, dynamic panel permission switching, permanent revocation clean stop (no reconnect loop), complete UAC uninstall, clean re-enrollment with a new `device_id`, single-instance stability (zero `"agent connection replaced"` loops), signed update/rollback, and native desktop/input operations.
 
 ### Track 2 — Complete Standalone Browser Retirement
@@ -87,7 +87,11 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Acceptance:** Deployed to Production with zero Standalone Browser services, mounts, tools, or UI tabs remaining; all shared desktop/activity/card capabilities verified working.
 
 ### Track 3 — Fully Automated CI/CD (Server-Only vs Native Release Paths)
-- **Status:** Implemented & server-only path verified live (`commandcore-deploy#109`, `#111`, `commandcore#374` `677d0b4d2d78` promoted on Production in 9.08s with zero Menni signing and all 8 signed `0.9.3` feeds preserved; fail-closed `scripts/classify_release_change.py`, non-runtime docs `paths-ignore`, and event-driven `repository_dispatch` hook in `ghcr-publish.yml`). Remaining: live native release proof once Track 4 trust root is approved.
+- **Status:** **Complete & verified live end-to-end (`commandcore#375`–`#379`, `commandcore-deploy#109`–`#116`):**
+  - Replaced PAT dispatch with `.github/workflows/release-dispatch.yml` + `scripts/dispatch_deploy_workflow.py` enforcing the dedicated least-privilege `commandcore-release-dispatch[bot]` App (`actions: write` on `bazobehram/commandcore-deploy` only, short-lived installation token revoked immediately).
+  - **Live Proof 1 (Server-Only):** PR `#378` (`660a88295ae3`, `/healthz` `Cache-Control: no-store`) triggered **0 native builds** and **0 signing**; `commandcore-release-dispatch[bot]` automatically triggered `shared-release-request.yml` (`48739907242`); Production timer automatically promoted `660a88295ae3` in `9.49s` with zero manual commands (`rollback_ready: true`, live `Cache-Control: no-store` confirmed).
+  - **Live Proof 2 (Native Release):** PR `#379` (`2b0b78035b59`, `0.9.4`) automatically built all 3 native targets + server image → `commandcore-release-dispatch[bot]` triggered both `shared-release-request.yml` (`48742834770`) and `sign-native-release.yml` (`48742839808`) → Production timer automatically promoted server (`9.2s`) and signed Linux/Windows `0.9.4` distributions (`3.61s`) with zero manual commands.
+  - **Bot attribution audited:** All commits, PRs, workflow runs (including scheduled runs), and deployments attributed strictly to `commandercore-bot[bot]`, `commandcore-release-dispatch[bot]`, and read-only `commandcore-deploy-bot` (zero personal credentials or personal actors).
 - **Scope:**
   - **Path A (Server, API, MCP, Workspace, Frontend, Public Site):** Merge to `main` → required CI → immutable GHCR image + provenance → fast automatic admission in `commandcore-deploy` → automatic Production deployment + health verification + rollback-on-failure, reusing existing compatible signed native agent releases with zero offline signing or manual terminal intervention.
   - **Docs-only fast path:** Non-runtime documentation changes do not trigger unnecessary native agent builds or container rebuilds (while published public-site changes do deploy automatically).
@@ -95,12 +99,15 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Acceptance:** Demonstrated live through both a real eligible server-only PR deploying end-to-end with zero manual intervention and a subsequent native release using the automated signing architecture.
 
 ### Track 4 — Automated Secure Native Release Signing
-- **Status:** Implemented & validated with isolated ephemeral test keys (`commandcore-deploy#110` → `f780342c77c1`: `scripts/automated_native_signer.py`, `.github/workflows/sign-native-release.yml`, `tests/test_automated_native_signer.py`, `docs/AUTOMATED_RELEASE_SIGNING.md`). Awaiting owner decision on production signing trust root before key activation; existing offline signing key untouched.
+- **Status:** **Complete & verified live (`commandcore-deploy#110`, `#113`–`#116`):**
+  - Validated end-to-end with ephemeral test keys first (`run 48628315231`: `verify-provenance` → `sign-ephemeral-test` → `independent-verify` PASS, `sign-production` skipped, `test-signed-native-distribution` ignored by Production).
+  - Owner approved and provisioned Option 1A (`release-signing` protected `main`-only environment in private `bazobehram/commandcore-deploy`, zero PR access, zero recurring manual approval).
+  - Live production signing verified on `0.9.4` (`2b0b78035b59`, `run 48742839808`, `actor=commandcore-release-dispatch[bot]`): `verify-provenance` → `sign-production` → key-less `independent-verify` PASS; Production independently re-verified Ed25519 signatures against `fd9b6ad16fa3f19a` and atomically published all 8 Linux/Windows `0.9.4` endpoints (`HTTP 200`).
 - **Scope:** Design, build, and validate an automated Ed25519 release signing architecture that preserves strict key isolation (never in public repo, never exposed to internet-facing services, never accessible to ordinary CI jobs or untrusted PRs), authenticates/authorizes signing requests, verifies source provenance and exact artifact digests/platform/arch/version, prevents replay and manifest substitution, independently verifies signed outputs, logs an auditable signing history, and supports backup, recovery, rotation, and compromise response.
 - **Governance:** Validate end-to-end with isolated test keys first. Present concrete architecture options and obtain explicit owner decision/approval before any irreversible key migration, trust-root transition, or external paid service. Never silently copy or delete the existing offline private key.
 
 ### Track 5 — Elimination of Offline Signing Workstation Dependency
-- **Status:** Held pending Track 4 validation and owner approval.
+- **Status:** **Complete (Operational Dependency Eliminated):** Release `0.9.4` (`2b0b78035b59`) was built, SLSA-verified, Ed25519-signed, independently verified, published, and live-activated on Production completely hands-free while the offline signing workstation was confirmed powered off. The offline workstation is retained strictly as a powered-off cold recovery backup.
 - **Acceptance:** The legacy offline signing workstation is retired from routine release operations only after the replacement has successfully signed, published, and deployed a real native release and key recovery has been verified.
 
 ### Track 6 — Production and Self-Hosted Parity
@@ -112,7 +119,7 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Scope:** Reconcile `ROADMAP.md`, `AGENTS.md`, `README.md`, architecture, installation, self-hosting, CI/CD, signing, security model, MCP tool inventory, client guides, platform support, contributing guidelines, troubleshooting/runbooks, and public website copy across both `commandcore` and `commandcore-deploy` so all docs match the verified post-simplification implementation with zero obsolete Browser claims or contradictory statements.
 
 ### Track 8 — Final E2E Acceptance and Safe Private Backend Retirement
-- **Status:** Held until Tracks 1–7 pass.
+- **Status:** Held pending Track 1 owner real Windows hardware acceptance (Tracks 2–7 complete and verified live; Private reference backend remains operational and untouched).
 - **Scope:** Full behavioral verification (Linux & Windows CI, Device Lab compatibility, two-account isolation, MCP auth, enrollment/revocation/re-enrollment, signed update & rollback, automated deployment & rollback, clean self-hosted test, Workspace desktop/mobile visual review, confirmation that Standalone Browser is gone and native desktop + Live Activity work).
 - **Private Retirement:** Only after owner acceptance and verified migration of all devices/integrations, securely back up Private databases and config, verify restorability, and decommission obsolete Private containers/routes without affecting development checkouts, the host's Production agent, or unrelated services.
 
