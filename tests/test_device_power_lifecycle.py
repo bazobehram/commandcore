@@ -15,7 +15,20 @@ def test_expected_sleep_and_wake_proof_after_offline_reconnect(monkeypatch, tmp_
     device = _device(server)
     assert server.db.power_policy("owner-one", device)["auto_suspend_enabled"] is False
 
-    # Wake-on-LAN registration must not depend on an existing policy row.
+    # A packet to an unverified offline device is not proof of safe suspend.
+    server.db.note_wake_packet(device, "owner-one")
+    server.db.mark_online(
+        device,
+        ip="127.0.0.1",
+        agent_version="1.0",
+        capabilities={"shell": True},
+        agent_protocol_version="1",
+    )
+    assert server.db.power_policy("owner-one", device)["wake_verified_at"] is None
+
+    server.db.note_sleep_requested(device, "owner-one")
+    server.db.mark_offline(device)
+    assert server.db.get_device(device)["status"] == "suspended"
     server.db.note_wake_packet(device, "owner-one")
     server.db.mark_online(
         device,
@@ -25,18 +38,6 @@ def test_expected_sleep_and_wake_proof_after_offline_reconnect(monkeypatch, tmp_
         agent_protocol_version="1",
     )
     assert server.db.power_policy("owner-one", device)["wake_verified_at"] is not None
-
-    server.db.note_sleep_requested(device, "owner-one")
-    server.db.mark_offline(device)
-    assert server.db.get_device(device)["status"] == "suspended"
-
-    server.db.mark_online(
-        device,
-        ip="127.0.0.1",
-        agent_version="1.0",
-        capabilities={"shell": True},
-        agent_protocol_version="1",
-    )
     server.db.mark_offline(device)
     assert server.db.get_device(device)["status"] == "offline"
 
@@ -91,6 +92,15 @@ def test_changing_wake_settings_disables_unattended_sleep(monkeypatch, tmp_path)
         "broadcast_address": "192.168.1.255",
     }
     server.db.upsert_wake_config("owner-one", target, **config)
+    server.db.mark_online(
+        target,
+        ip=None,
+        agent_version="1",
+        capabilities={},
+        agent_protocol_version="1",
+    )
+    server.db.note_sleep_requested(target, "owner-one")
+    server.db.mark_offline(target)
     server.db.note_wake_packet(target, "owner-one")
     server.db.mark_online(
         target,
@@ -99,6 +109,7 @@ def test_changing_wake_settings_disables_unattended_sleep(monkeypatch, tmp_path)
         capabilities={},
         agent_protocol_version="1",
     )
+    assert server.db.power_policy("owner-one", target)["wake_verified_at"] is not None
     server.db.set_power_policy(
         "owner-one",
         target,

@@ -299,3 +299,21 @@ def test_work_on_suspended_device_sends_wake_without_running_original_command(
     assert dispatch.await_count == 1
     assert dispatch.await_args.kwargs["tool"] == "shell.exec"
     assert "WOL_SENT" in dispatch.await_args.kwargs["arguments"]["command"]
+
+
+def test_opt_in_policy_never_sleeps_before_full_idle_interval(monkeypatch, tmp_path):
+    main = _server(monkeypatch, tmp_path)
+    target, relay = _registered_pair(main)
+    main.db.set_power_policy(
+        "owner-one", target, "owner-one", enabled=True, idle_minutes=30
+    )
+    policies = main.db.enabled_power_policies()
+    assert any(p["device_id"] == target and p["updated_at"] for p in policies)
+    monkeypatch.setattr(
+        main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
+    )
+    dispatch = AsyncMock()
+    monkeypatch.setattr(main.agents, "dispatch", dispatch)
+    asyncio.run(main.tools.auto_sleep_tick())
+    dispatch.assert_not_awaited()
+    assert main.db.get_device(target)["status"] == "online"

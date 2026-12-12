@@ -1310,6 +1310,11 @@ class ToolService:
                 ):
                     continue
                 idle_min = int(policy["idle_minutes"])
+                # Enabling the policy must never cause immediate sleep on a
+                # machine without recorded CommandCore work. The policy's last
+                # transition (opt-in, wake, or suspend attempt) starts the clock.
+                if time.time() - float(policy["updated_at"]) < idle_min * 60:
+                    continue
                 if self.db.recent_device_jobs(device_id, time.time() - idle_min * 60):
                     continue
                 if not self.db.claim_auto_suspend(device_id, idle_min):

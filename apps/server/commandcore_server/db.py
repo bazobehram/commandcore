@@ -806,7 +806,7 @@ class Database:
         with self.lock:
             rows = self.conn.execute(
                 """SELECT p.device_id,p.actor_subject,p.idle_minutes,p.auto_attempt_at,
-                          d.owner_id,d.status,d.platform
+                          p.updated_at,d.owner_id,d.status,d.platform
                    FROM device_power_policies p JOIN devices d ON d.id=p.device_id
                    WHERE p.auto_suspend_enabled=1 AND d.revoked_at IS NULL
                      AND d.status='online'""",
@@ -861,9 +861,10 @@ class Database:
             old_state = self.conn.execute(
                 "SELECT status FROM devices WHERE id=?", (device_id,)
             ).fetchone()
-            if old_state and old_state["status"] in {"offline", "suspended"}:
-                # A reconnect after a recorded packet proves the wake path works,
-                # whether the device was originally offline or intentionally asleep.
+            if old_state and old_state["status"] == "suspended":
+                # Safe unattended sleep needs proof of a previously planned
+                # suspend, successful wake packet and authenticated reconnect.
+                # Merely reconnecting after an unexplained outage is not enough.
                 now = time.time()
                 self.conn.execute(
                     """UPDATE device_power_policies SET
