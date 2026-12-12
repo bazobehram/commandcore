@@ -1334,7 +1334,17 @@ class ToolService:
     async def send_wake(self, principal: Principal, device_id: str) -> dict[str, Any]:
         device = self._managed_power_target(principal, device_id)
         online_ids = set(await self.agents.online_device_ids())
-        if device["status"] == "online" or device_id in online_ids:
+        if device["status"] == "online" or (
+            device_id in online_ids and device["status"] != "suspended"
+        ):
+            if (
+                self.db.power_policy(device["owner_id"], device_id)["transition_state"]
+                == "suspending"
+            ):
+                raise ToolError(
+                    "device_suspending",
+                    "Sleep is scheduled; wait for the Agent to disconnect before sending Wake.",
+                )
             raise ToolError("device_already_online")
         config = self.db.get_wake_config(device["owner_id"], device_id)
         if not config:
@@ -1408,7 +1418,15 @@ class ToolService:
             raise ToolError("wake_relay_not_ready")
         if not allowed(self._power_effective_profile(principal, relay), "shell.exec"):
             raise ToolError("wake_relay_permission_denied")
-        command = suspend_command(str(device["platform"]))
+        if (
+            self.db.power_policy(device["owner_id"], device_id)["transition_state"]
+            == "suspending"
+        ):
+            raise ToolError("device_suspending")
+        try:
+            command = suspend_command(str(device["platform"]))
+        except ValueError as exc:
+            raise ToolError("suspend_unsupported_platform") from exc
         if dry_run:
             return {"state": "dry_run", "device_id": device_id, "eligible": True}
         if self.db.device_has_running_jobs(device_id):
@@ -2007,6 +2025,23 @@ class ToolService:
             self.live_activity.set_device(live_key, device_id)
             if getattr(self, "timeline", None) is not None:
                 self.timeline.device(live_key, device_id)
+            effective_profile = self._effective_device_profile(principal, device)
+            if not allowed(effective_profile, name):
+                raise ToolError(
+                    "permission_denied",
+                    f"{name} is not allowed by effective profile {effective_profile}",
+                )
+            if (
+                device["status"] == "online"
+                and self.db.power_policy(device["owner_id"], device_id)[
+                    "transition_state"
+                ]
+                == "suspending"
+            ):
+                raise ToolError(
+                    "device_suspending",
+                    "Sleep is scheduled; the original command was not executed. Poll devices.info.",
+                )
             if device["status"] != "online":
                 if device["status"] in {
                     "suspended",
@@ -2022,7 +2057,6 @@ class ToolService:
                         "Call devices.info until status is online, then retry.",
                     )
                 raise ToolError("device_offline")
-            effective_profile = self._effective_device_profile(principal, device)
             if _owner_job is not None and (
                 not device.get("is_owner")
                 or effective_profile != "FULL_CONTROL"
@@ -2032,11 +2066,6 @@ class ToolService:
                 is not True
             ):
                 raise ToolError("owner_job_device_not_eligible")
-            if not allowed(effective_profile, name):
-                raise ToolError(
-                    "permission_denied",
-                    f"{name} is not allowed by effective profile {effective_profile}",
-                )
             device = dict(device)
             device["permission_profile"] = effective_profile
             forwarded = {

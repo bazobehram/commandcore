@@ -12,7 +12,7 @@ type Device = {
  id:string; display_name:string; hostname?:string; platform?:string; architecture?:string;
  wake_config?:{mac_address:string;relay_device_id:string;broadcast_address:string;updated_at?:string}|null;
  wake_discovery?:{status:string;source:string;last_attempt_at:number}|null;
- power_policy?:{auto_suspend_enabled:boolean;idle_minutes:number;wake_verified_at?:number|null;updated_at?:number|null};
+ power_policy?:{auto_suspend_enabled:boolean;idle_minutes:number;wake_verified_at?:number|null;updated_at?:number|null;transition_state?:"suspending"|"waking"|"wake_unconfirmed"|null};
  status?:string; connected?:boolean; revoked_at?:string|null; is_owner?:boolean; approved_at?:string; agent_protocol_version?:string; key_generation?:number|string; recommended_agent_version?:string; agent_update_available?:boolean; agent_update?:{state?:string;installed_version?:string|null;recommended_version?:string|null;available?:boolean;can_start?:boolean;blockers?:string[]};
  permission_profile?:string; access_max_permission_profile?:string; agent_version?:string; active_jobs?:any[];
  last_seen?:number|string; managed_by_me?:boolean; capabilities?:Record<string,any>; grants?:any[];
@@ -93,7 +93,7 @@ export class App implements OnInit, OnDestroy {
  }
  wakeDiscoveryLabel(){
   const d=this.selectedDevice();
-  if(d?.wake_config)return 'Wake path configured — physical wake unverified until tested.';
+  if(d?.wake_config)return d.power_policy?.wake_verified_at?'Wake path configured — authenticated recovery observed.':'Wake path configured — physical wake unverified until tested.';
   const s=this.wakeDiscoverState()||d?.wake_discovery?.status||'';
   const msg:Record<string,string>={
    'no_relay':'No authorized online relay found.',
@@ -157,7 +157,7 @@ export class App implements OnInit, OnDestroy {
 
  async suspendDevice(){
   const d=this.selectedDevice();
-  if(!d||( !d.is_owner&&!d.managed_by_me)||this.sleepBusy()||!this.deviceOnline(d)||!d.wake_config)return;
+  if(!d||( !d.is_owner&&!d.managed_by_me)||this.sleepBusy()||!this.deviceOnline(d)||!d.wake_config||d.power_policy?.transition_state==="suspending")return;
   if(!window.confirm('Suspend '+d.display_name+'? Active applications and hosted services may become unavailable. The configured wake relay must remain online.'))return;
   this.sleepBusy.set(true);this.wakeError.set('');
   try{
@@ -185,14 +185,21 @@ export class App implements OnInit, OnDestroy {
   finally{this.powerPolicyBusy.set(false);}
  }
  deviceSuspended(d:Device){return !this.deviceOnline(d)&&d.status==='suspended';}
- deviceStateLabel(d:Device){return this.deviceOnline(d)?'Online':this.deviceSuspended(d)?'Suspended':'Offline';}
+ deviceStateLabel(d:Device){
+  switch(d.power_policy?.transition_state){
+   case 'suspending':return 'Suspending';
+   case 'waking':return 'Waking';
+   case 'wake_unconfirmed':return 'Wake unconfirmed';
+   default:return this.deviceOnline(d)?'Online':this.deviceSuspended(d)?'Suspended':'Offline';
+  }
+ }
 
  filteredActivity=computed(()=>{const filter=this.activityFilter().trim().toLowerCase();return filter?this.activity().filter(e=>(this.dataItem(e)+' '+this.dataDetail(e)+' '+String(e.status||'')).toLowerCase().includes(filter)):this.activity();});
  pageCount=computed(()=>Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize)));
  pagedActivity=computed(()=>this.filteredActivity().slice((this.activityPage()-1)*this.activityPageSize,this.activityPage()*this.activityPageSize));
  activeOperations=computed(()=>this.jobsById()[this.selectedDevice()?.id||'']||0);
  logoFor(status:'online'|'offline'|'loading'|'working'|'attention'|'completed'|'idle'){return '/brand/octopus-'+status+'.svg?v=20261029-v8';}
- deviceOnline(d:Device){return typeof d.connected==='boolean'?d.connected:d.status==='online';}
+ deviceOnline(d:Device){return d.status!=='suspended'&&(typeof d.connected==='boolean'?d.connected:d.status==='online');}
  deviceWorking(d:Device){return this.deviceOnline(d)&&(this.jobsById()[d.id]||0)>0;}
  devicePermission(d:Device){return this.levelName(d.permission_profile||null);}
  deviceRole(d:Device){return deviceDisplayRole(d, this.roleOverrides());}

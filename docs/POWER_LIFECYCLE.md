@@ -8,7 +8,13 @@ CommandCore production LAN or on a specific named host.
 Online means the Agent is connected. Suspended means an authorized sleep request
 preceded a disconnect in a bounded transition window; it is an *expected*
 state rather than proof from hardware sensors. Offline means no known planned
-sleep transition.
+sleep transition. The power policy additionally exposes a nullable
+`transition_state`: `suspending`, `waking`, or `wake_unconfirmed`.
+While a planned sleep is pending, new device commands and premature wake
+requests are rejected rather than dispatching work during the transition.
+Only a wake attempt made after the current planned sleep can contribute to
+wake verification. A reconnect consumes the attempt, including reconnects
+observed through authenticated heartbeats.
 
 Workspace and MCP share the backend for devices.wake (send WoL via authorized
 online relay), devices.suspend (explicitly schedule sleep), and

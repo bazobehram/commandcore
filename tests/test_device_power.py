@@ -317,3 +317,29 @@ def test_opt_in_policy_never_sleeps_before_full_idle_interval(monkeypatch, tmp_p
     asyncio.run(main.tools.auto_sleep_tick())
     dispatch.assert_not_awaited()
     assert main.db.get_device(target)["status"] == "online"
+
+
+def test_scheduled_sleep_rejects_early_wake_and_work(monkeypatch, tmp_path):
+    from commandcore_server.tools import ToolError
+
+    main = _server(monkeypatch, tmp_path)
+    target, relay = _registered_pair(main)
+    main.db.note_sleep_requested(target, "owner-one")
+    monkeypatch.setattr(
+        main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
+    )
+    dispatch = AsyncMock()
+    monkeypatch.setattr(main.agents, "dispatch", dispatch)
+    for name, args in [
+        ("devices.wake", {}),
+        ("devices.suspend", {"confirm": True}),
+        ("system.info", {}),
+    ]:
+        with pytest.raises(ToolError) as error:
+            asyncio.run(
+                main.tools.call(
+                    Principal("owner-one"), name, {"device_id": target, **args}
+                )
+            )
+        assert error.value.code == "device_suspending"
+    dispatch.assert_not_awaited()

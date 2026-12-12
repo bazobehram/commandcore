@@ -137,3 +137,55 @@ def test_changing_wake_settings_disables_unattended_sleep(monkeypatch, tmp_path)
     )
     assert server.db.delete_wake_config("owner-one", target)
     assert not server.db.power_policy("owner-one", target)["auto_suspend_enabled"]
+
+
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+def test_power_transition_clears_previous_wake_attempt(monkeypatch, tmp_path, platform):
+    server = _server(monkeypatch, tmp_path)
+    device = _device(server, platform=platform)
+    server.db.note_wake_packet(device)
+    server.db.mark_online(
+        device,
+        ip=None,
+        agent_version="1",
+        capabilities={},
+        agent_protocol_version="1",
+    )
+    server.db.note_sleep_requested(device, "owner-one")
+    assert (
+        server.db.power_policy("owner-one", device)["transition_state"] == "suspending"
+    )
+    server.db.mark_offline(device)
+    server.db.mark_online(
+        device,
+        ip=None,
+        agent_version="1",
+        capabilities={},
+        agent_protocol_version="1",
+    )
+    assert server.db.power_policy("owner-one", device)["wake_verified_at"] is None
+    assert server.db.power_policy("owner-one", device)["transition_state"] is None
+
+
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+def test_heartbeat_consumes_current_wake_attempt(monkeypatch, tmp_path, platform):
+    server = _server(monkeypatch, tmp_path)
+    device = _device(server, platform=platform)
+    server.db.mark_online(
+        device,
+        ip=None,
+        agent_version="1",
+        capabilities={},
+        agent_protocol_version="1",
+    )
+    server.db.note_sleep_requested(device, "owner-one")
+    server.db.mark_offline(device)
+    server.db.note_wake_packet(device)
+    assert server.db.power_policy("owner-one", device)["transition_state"] == "waking"
+    server.db.heartbeat(device)
+    verified = server.db.power_policy("owner-one", device)["wake_verified_at"]
+    assert verified is not None
+    assert server.db.power_policy("owner-one", device)["transition_state"] is None
+    server.db.mark_offline(device)
+    server.db.heartbeat(device)
+    assert server.db.power_policy("owner-one", device)["wake_verified_at"] == verified

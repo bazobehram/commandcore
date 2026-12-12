@@ -92,7 +92,7 @@
                   <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><rect x="5" y="7" width="30" height="23" rx="2.5"/><path d="M20 30v5m-8 0h16"/></svg>
                 }
               </span>
-              <span class="device-status" [class.is-offline]="!deviceOnline(d)" [class.is-suspended]="deviceSuspended(d)"><i [class.offline]="!deviceOnline(d)"></i>{{deviceWorking(d)?'Working':deviceOnline(d)?'Connected':deviceSuspended(d)?'Suspended':'Offline'}}</span>
+              <span class="device-status" [class.is-offline]="!deviceOnline(d)" [class.is-suspended]="deviceSuspended(d)"><i [class.offline]="!deviceOnline(d)"></i>{{d.power_policy?.transition_state?deviceStateLabel(d):deviceWorking(d)?'Working':deviceOnline(d)?'Connected':deviceStateLabel(d)}}</span>
             </div>
             <div class="tile-bottom"><div class="tile-category">{{deviceType(d)}}</div><strong>{{d.display_name}}</strong><small><span class="device-os-symbol">{{osSymbol(d)}}</span> {{deviceOS(d)}} <span>·</span> {{d.architecture||'Unknown architecture'}}</small><span class="tile-permission">Access · {{devicePermission(d)}}</span></div>
             <div class="tile-corner">↗</div>
@@ -102,17 +102,17 @@
       @if(selectedDevice();as d){
       <section class="workspace-frame">
         <div class="frame-top">
-          <div class="frame-breadcrumb"><span class="frame-device-icon frame-hardware-glyph" [attr.data-role]="deviceRole(d)" aria-hidden="true">{{deviceRole(d)==='server'?'▥':deviceRole(d)==='laptop'?'▰':deviceRole(d)==='workstation'?'▣':'▤'}}</span><div><div class="frame-device-name">{{d.display_name}} <span class="pill-online" [class.is-offline]="!deviceOnline(d)" [class.is-suspended]="deviceSuspended(d)">{{deviceOnline(d)?'● connected':deviceSuspended(d)?'☾ suspended':'○ offline'}}</span></div><span class="frame-subtitle">{{d.hostname||'Device'}} <span>·</span> {{d.agent_version||'Agent version unknown'}}</span></div></div>
+          <div class="frame-breadcrumb"><span class="frame-device-icon frame-hardware-glyph" [attr.data-role]="deviceRole(d)" aria-hidden="true">{{deviceRole(d)==='server'?'▥':deviceRole(d)==='laptop'?'▰':deviceRole(d)==='workstation'?'▣':'▤'}}</span><div><div class="frame-device-name">{{d.display_name}} <span class="pill-online" [class.is-offline]="!deviceOnline(d)" [class.is-suspended]="deviceSuspended(d)">{{d.power_policy?.transition_state?deviceStateLabel(d):deviceOnline(d)?'● connected':deviceSuspended(d)?'☾ suspended':'○ offline'}}</span></div><span class="frame-subtitle">{{d.hostname||'Device'}} <span>·</span> {{d.agent_version||'Agent version unknown'}}</span></div></div>
           <div class="frame-controls">
             @if(d.is_owner||d.managed_by_me){
               @if(d.wake_config){
-                <button type="button" class="wake-action" data-testid="device-wake" [disabled]="deviceOnline(d)||wakeBusy()" (click)="wakeDevice()" [title]="deviceOnline(d)?'Device is already online':'Send Wake-on-LAN from the configured relay'"><span aria-hidden="true">⏻</span> {{wakeBusy()?'Sending…':deviceOnline(d)?'Awake':'Wake device'}}</button>
+                <button type="button" class="wake-action" data-testid="device-wake" [disabled]="deviceOnline(d)||wakeBusy()" (click)="wakeDevice()" [title]="deviceOnline(d)?'Device is already online':'Send Wake-on-LAN from the configured relay'"><span aria-hidden="true">⏻</span> {{wakeBusy()?'Sending…':d.power_policy?.transition_state==='suspending'?'Suspending…':deviceOnline(d)?'Awake':d.power_policy?.transition_state==='waking'?'Retry wake':'Wake device'}}</button>
               } @else {
                 <button type="button" class="wake-action wake-setup" (click)="show('hardware')" title="Configure Wake-on-LAN">⏻ Wake setup</button>
               }
             }
             @if((d.is_owner||d.managed_by_me)&&d.wake_config&&deviceOnline(d)){
-              <button type="button" class="wake-action wake-sleep" data-testid="device-suspend" [disabled]="sleepBusy()" (click)="suspendDevice()" title="Schedule system suspend; requires FULL_CONTROL"><span aria-hidden="true">☾</span> {{sleepBusy()?'Scheduling…':'Suspend'}}</button>
+              <button type="button" class="wake-action wake-sleep" data-testid="device-suspend" [disabled]="sleepBusy()||d.power_policy?.transition_state==='suspending'" (click)="suspendDevice()" title="Schedule system suspend; requires FULL_CONTROL"><span aria-hidden="true">☾</span> {{sleepBusy()?'Scheduling…':'Suspend'}}</button>
             }
             @if(updateAvailable()){<button type="button" class="update-pill" (click)="show('hardware')" title="Signed Agent update available">↑ Update {{d.recommended_agent_version}} ↗</button>}<button type="button" class="permission-tag permission-shortcut" (click)="show('access')" title="Manage device permissions">Access: {{levelName(effectivePermission())}} ↗</button></div>
         </div>
