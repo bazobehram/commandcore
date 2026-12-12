@@ -9,6 +9,7 @@ type View = 'workspace'|'hardware'|'activity'|'access'|'files';
 type Device = {
  id:string; display_name:string; hostname?:string; platform?:string; architecture?:string;
  wake_config?:{mac_address:string;relay_device_id:string;broadcast_address:string;updated_at?:string}|null;
+ power_policy?:{auto_suspend_enabled:boolean;idle_minutes:number;wake_verified_at?:number|null;updated_at?:number|null};
  status?:string; connected?:boolean; revoked_at?:string|null; is_owner?:boolean; approved_at?:string; agent_protocol_version?:string; key_generation?:number|string; recommended_agent_version?:string; agent_update_available?:boolean; agent_update?:{state?:string;installed_version?:string|null;recommended_version?:string|null;available?:boolean;can_start?:boolean;blockers?:string[]};
  permission_profile?:string; access_max_permission_profile?:string; agent_version?:string; active_jobs?:any[];
  last_seen?:number|string; managed_by_me?:boolean; capabilities?:Record<string,any>; grants?:any[];
@@ -35,6 +36,8 @@ export class App implements OnInit, OnDestroy {
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
  wakeBusy=signal(false); wakeError=signal(''); wakeNotice=signal('');
  wakeMac=''; wakeBroadcast='255.255.255.255'; wakeRelay='';
+ sleepBusy=signal(false); powerPolicyBusy=signal(false);
+ autoSuspendEnabled=false; idleMinutes=30;
 
  cancellingJobId=signal('');
  theme=signal<'light'|'dark'>('light');
@@ -60,6 +63,8 @@ export class App implements OnInit, OnDestroy {
   this.wakeMac=c?.mac_address||'';
   this.wakeBroadcast=c?.broadcast_address||'255.255.255.255';
   this.wakeRelay=c?.relay_device_id||'';
+  this.autoSuspendEnabled=this.selectedDevice()?.power_policy?.auto_suspend_enabled||false;
+  this.idleMinutes=this.selectedDevice()?.power_policy?.idle_minutes||30;
   this.wakeError.set('');this.wakeNotice.set('');
  }
  async saveWakeConfig(){
@@ -97,6 +102,38 @@ export class App implements OnInit, OnDestroy {
   }catch(e){this.wakeError.set('Wake failed: '+this.err(e));this.message('Wake failed: '+this.err(e));}
   finally{this.wakeBusy.set(false);}
  }
+
+ async suspendDevice(){
+  const d=this.selectedDevice();
+  if(!d||( !d.is_owner&&!d.managed_by_me)||this.sleepBusy()||!this.deviceOnline(d)||!d.wake_config)return;
+  if(!window.confirm('Suspend '+d.display_name+'? Active applications and hosted services may become unavailable. The configured wake relay must remain online.'))return;
+  this.sleepBusy.set(true);this.wakeError.set('');
+  try{
+   await request('/api/devices/'+encodeURIComponent(d.id)+'/suspend','POST',{confirm:true,dry_run:false});
+   this.wakeNotice.set('Suspend scheduled. The status will change after the Agent disconnects.');
+   this.message('Suspend scheduled for '+d.display_name+'.');
+   void this.refreshDeviceStates();
+  }catch(e){this.wakeError.set('Suspend failed: '+this.err(e));}
+  finally{this.sleepBusy.set(false);}
+ }
+ async savePowerPolicy(){
+  const d=this.selectedDevice();if(!d||(!d.is_owner&&!d.managed_by_me)||this.powerPolicyBusy())return;
+  if(this.autoSuspendEnabled&&!d.power_policy?.wake_verified_at){
+   this.wakeError.set('Verify a successful wake from suspend before enabling automatic sleep.');return;
+  }
+  if(this.autoSuspendEnabled&&!window.confirm('Enable automatic sleep after '+this.idleMinutes+' minutes of verified inactivity? It will be blocked by active work, services or missing wake relay.'))return;
+  this.powerPolicyBusy.set(true);this.wakeError.set('');
+  try{
+   await request('/api/devices/'+encodeURIComponent(d.id)+'/power-policy','PUT',{
+    enabled:this.autoSuspendEnabled,idle_minutes:this.idleMinutes,confirm:this.autoSuspendEnabled
+   });
+   await this.refresh(true);this.loadWakeDraft();
+   this.wakeNotice.set('Automatic sleep policy saved.');
+  }catch(e){this.wakeError.set('Could not update sleep policy: '+this.err(e));}
+  finally{this.powerPolicyBusy.set(false);}
+ }
+ deviceSuspended(d:Device){return !this.deviceOnline(d)&&d.status==='suspended';}
+ deviceStateLabel(d:Device){return this.deviceOnline(d)?'Online':this.deviceSuspended(d)?'Suspended':'Offline';}
 
  filteredActivity=computed(()=>{const filter=this.activityFilter().trim().toLowerCase();return filter?this.activity().filter(e=>(this.dataItem(e)+' '+this.dataDetail(e)+' '+String(e.status||'')).toLowerCase().includes(filter)):this.activity();});
  pageCount=computed(()=>Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize)));

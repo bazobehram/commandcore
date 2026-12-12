@@ -60,7 +60,7 @@ def test_v04_database_is_adopted_by_numbered_migrations(tmp_path):
             "SELECT version FROM schema_migrations ORDER BY version"
         )
     ]
-    assert versions == [1, 2, 3, 4, 5, 6, 7]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8]
     device = db.get_device("d1")
     assert device is not None
     assert device["key_generation"] == 1
@@ -70,7 +70,7 @@ def test_v04_database_is_adopted_by_numbered_migrations(tmp_path):
 def test_fresh_database_reports_current_migration_version(tmp_path):
     db = Database(str(tmp_path / "fresh.sqlite3"))
     row = db.conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
-    assert row["v"] == 7
+    assert row["v"] == 8
 
 
 def test_legacy_enrollment_records_are_standard_on_migration(tmp_path):

@@ -396,6 +396,9 @@ def install_routes(
                 device["wake_config"] = db.get_wake_config(
                     device["owner_id"], device["id"]
                 )
+                device["power_policy"] = db.power_policy(
+                    device["owner_id"], device["id"]
+                )
                 device["grants"] = db.list_device_grants(
                     settings.bootstrap_subject, device["id"]
                 )

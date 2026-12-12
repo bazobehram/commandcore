@@ -235,6 +235,25 @@ def migration_007_device_wake_config(conn: sqlite3.Connection) -> None:
     """)
 
 
+def migration_008_device_power_policy(conn: sqlite3.Connection) -> None:
+    """Expected sleep state and opt-in inactivity policy, scoped per device."""
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS device_power_policies (
+       device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+       actor_subject TEXT NOT NULL,
+       auto_suspend_enabled INTEGER NOT NULL DEFAULT 0 CHECK(auto_suspend_enabled IN (0,1)),
+       idle_minutes INTEGER NOT NULL DEFAULT 30 CHECK(idle_minutes BETWEEN 15 AND 240),
+       sleep_requested_at REAL,
+       wake_requested_at REAL,
+       wake_verified_at REAL,
+       auto_attempt_at REAL,
+       updated_at REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_power_policy_enabled
+      ON device_power_policies(auto_suspend_enabled);
+    """)
+
+
 MIGRATIONS = (
     Migration(1, "baseline_v0_4_schema", migration_001_baseline),
     Migration(2, "device_key_lifecycle", migration_002_device_key_lifecycle),
@@ -245,6 +264,9 @@ MIGRATIONS = (
         6, "initial_permission_preference", migration_006_initial_permission_preference
     ),
     Migration(7, "owner_scoped_wake_config", migration_007_device_wake_config),
+    Migration(
+        8, "device_expected_sleep_and_idle_policy", migration_008_device_power_policy
+    ),
 )
 
 

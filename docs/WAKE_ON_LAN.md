@@ -49,3 +49,47 @@ target's normal Agent reconnection. A successful send does not guarantee wake-up
 
 All endpoints use the existing authenticated Workspace API authorization,
 origin checks, and standard device ownership boundaries.
+
+## Device sleep and agent access
+
+CommandCore exposes the same account-scoped power operations in the Workspace
+and MCP. Devices report **Online** while connected, **Suspended** only after a
+recent, explicitly scheduled sleep followed by Agent disconnection, and
+**Offline** for an unexplained disconnect. Suspended reflects an expected power
+state, not a physical hardware measurement.
+
+- `devices.wake` and `POST /api/devices/{id}/wake`: send a magic packet via the
+  saved, authorized, online relay. The result is `wake_packet_sent`, **not** a
+  claim that the device has booted. Observe reconnection via `devices.info`.
+- `devices.suspend` and `POST /api/devices/{id}/suspend`: require explicit
+  confirmation, effective `FULL_CONTROL`, an online source of wake packets,
+  and no active work. A dry run tests readiness without sleeping the machine.
+  Supported manual targets currently include Linux and Windows.
+- `devices.power_policy` and `GET/PUT /api/devices/{id}/power-policy`:
+  read or change automatic inactivity-based suspend. Defaults to **off** for
+  every new or existing device. The supported interval is **15–240 minutes**;
+  the suggested interval is 30 minutes.
+
+When an MCP operation targets a configured but disconnected device, CommandCore
+may initiate a wake request. It **does not execute the original operation**
+until an Agent reconnects. MCP callers should poll `devices.info` and retry
+the original operation once the target is online. This avoids an operation being
+run after the client has timed out.
+
+### Safety limits for automatic suspend
+
+Automatic inactivity-based suspend currently supports **Linux targets only**.
+It requires an explicit owner/manager opt-in, a recorded reconnect shortly
+after a prior wake request, a configured authorized relay, and effective
+`FULL_CONTROL`. Before sleeping, the server checks for recent CommandCore jobs
+and queries the target for common active services, containers, sessions,
+inhibitors, CPU load, and long-running workloads. Unknown or failing checks
+block sleep. This is conservative screening, not a universal guarantee that
+all background work has finished. Hosts running production services should
+leave the policy disabled unless they have verified their own readiness.
+
+The central CommandCore server coordinates authorization and state, but cannot
+send layer-2 Wake-on-LAN packets into an unrelated private network. The wake
+relay must remain reachable and capable of reaching the sleeping device's LAN.
+Neither a successful packet send nor the saved state proves a machine can wake
+from every hardware power state.

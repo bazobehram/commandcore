@@ -20,7 +20,9 @@ from .live_activity import LiveActivity
 from .models import Principal
 from .owner_job_relay import parse_routing
 from .permissions import allowed, risk_class
+from .power import idle_probe_command, suspend_command
 from .tool_scope_policy import required_oauth_scope
+from .wake import wake_command
 
 
 def _device_ref_schema() -> dict[str, Any]:
@@ -78,6 +80,38 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 }
             },
             ["device"],
+        ),
+    },
+    {
+        "name": "devices.wake",
+        "title": "Wake a suspended or offline device",
+        "description": "Send a Wake-on-LAN magic packet through this user's configured, online, authorized relay Agent. Works when the target Agent is offline. Packet sent does not prove the device is awake; call devices.info until it reconnects.",
+        "inputSchema": _obj(_device_ref_schema()),
+    },
+    {
+        "name": "devices.suspend",
+        "title": "Suspend a device",
+        "description": "FULL_CONTROL. With confirm=true, schedule system sleep on an online device with an available configured Wake-on-LAN relay. Does not guarantee that the platform will wake; dry_run validates without sleeping.",
+        "inputSchema": _obj(
+            {
+                **_device_ref_schema(),
+                "confirm": {"type": "boolean"},
+                "dry_run": {"type": "boolean"},
+            },
+            ["confirm"],
+        ),
+    },
+    {
+        "name": "devices.power_policy",
+        "title": "Read or configure automatic device sleep",
+        "description": "FULL_CONTROL required. Read the opt-in sleep policy, or explicitly set enabled and idle_minutes (15-240). Enabling requires confirm=true, a previously observed wake and a configured relay. Automatic sleep is conservative, blocks active local services and workloads, and currently supports Linux only.",
+        "inputSchema": _obj(
+            {
+                **_device_ref_schema(),
+                "enabled": {"type": "boolean"},
+                "idle_minutes": {"type": "integer", "minimum": 15, "maximum": 240},
+                "confirm": {"type": "boolean"},
+            },
         ),
     },
     {
@@ -930,6 +964,9 @@ CORE_TOOL_NAMES = {
     "devices.list",
     "devices.info",
     "devices.select",
+    "devices.wake",
+    "devices.suspend",
+    "devices.power_policy",
     "system.info",
     "system.metrics",
     "fs.list",
@@ -1047,7 +1084,263 @@ class ToolService:
         return {
             **device,
             "wake_config": self.db.get_wake_config(device["owner_id"], device["id"]),
+            "power_policy": self.db.power_policy(device["owner_id"], device["id"]),
         }
+
+    def _managed_power_target(
+        self, principal: Principal, device_id: str
+    ) -> dict[str, Any]:
+        device = self.db.get_accessible_device(principal.subject, device_id)
+        if (
+            device is None
+            and principal.auth_kind in {"oauth2-panel", "panel-cookie"}
+            and self.db.is_device_manager(principal.subject, device_id)
+        ):
+            # A panel manager may configure a managed target without a command
+            # grant; executing a command on a relay still requires a grant.
+            raw = self.db.get_device(device_id)
+            if raw is not None:
+                device = {
+                    **raw,
+                    "is_owner": False,
+                    "access_max_permission_profile": "READ_ONLY",
+                }
+        if not device or device.get("revoked_at"):
+            raise ToolError("device_not_found")
+        if not (
+            device.get("is_owner")
+            or (
+                principal.auth_kind in {"oauth2-panel", "panel-cookie"}
+                and self.db.is_device_manager(principal.subject, device_id)
+            )
+        ):
+            raise ToolError("device_manager_required")
+        return device
+
+    def _power_effective_profile(
+        self, principal: Principal, device: dict[str, Any]
+    ) -> str:
+        # Better Auth panel sessions are authenticated first-party manager
+        # sessions, not an OAuth MCP bearer with reduced scopes.
+        if principal.auth_kind in {"oauth2-panel", "panel-cookie"}:
+            return self._min_profile(
+                str(device["permission_profile"]),
+                str(device.get("access_max_permission_profile", "READ_ONLY")),
+                str(
+                    device.get("capabilities", {}).get(
+                        "local_max_permission_profile", "STANDARD"
+                    )
+                ),
+            )
+        return self._effective_device_profile(principal, device)
+
+    async def send_wake(self, principal: Principal, device_id: str) -> dict[str, Any]:
+        device = self._managed_power_target(principal, device_id)
+        online_ids = set(await self.agents.online_device_ids())
+        if device["status"] == "online" or device_id in online_ids:
+            raise ToolError("device_already_online")
+        config = self.db.get_wake_config(device["owner_id"], device_id)
+        if not config:
+            raise ToolError("wake_not_configured")
+        relay_id = str(config["relay_device_id"])
+        relay = self._managed_power_target(principal, relay_id)
+        if relay["owner_id"] != device["owner_id"]:
+            raise ToolError("wake_relay_owner_mismatch")
+        if relay_id not in set(await self.agents.online_device_ids()):
+            raise ToolError("wake_relay_offline")
+        if self.db.get_accessible_device(principal.subject, relay_id) is None:
+            raise ToolError("wake_relay_grant_required")
+        profile = self._power_effective_profile(principal, relay)
+        if not allowed(profile, "shell.exec"):
+            raise ToolError("wake_relay_permission_denied")
+        try:
+            command = wake_command(
+                platform=str(relay["platform"]),
+                mac_address=str(config["mac_address"]),
+                broadcast_address=str(config["broadcast_address"]),
+            )
+            result = await self.agents.dispatch(
+                owner_id=principal.subject,
+                device={**relay, "permission_profile": profile},
+                tool="shell.exec",
+                arguments={"command": command, "timeout_ms": 8000},
+                timeout_ms=8000,
+            )
+        except (ValueError, RuntimeError) as exc:
+            raise ToolError("wake_relay_dispatch_failed") from exc
+        if (
+            result.status != "ok"
+            or result.exit_code != 0
+            or "WOL_SENT" not in result.stdout
+        ):
+            raise ToolError("wake_packet_delivery_failed")
+        self.db.note_wake_packet(device_id)
+        return {
+            "state": "wake_packet_sent",
+            "device_id": device_id,
+            "relay_device_id": relay_id,
+            "online_confirmed": False,
+        }
+
+    async def request_suspend(
+        self,
+        principal: Principal,
+        device_id: str,
+        *,
+        confirm: bool,
+        dry_run: bool = False,
+        automatic: bool = False,
+    ) -> dict[str, Any]:
+        device = self._managed_power_target(principal, device_id)
+        if confirm is not True:
+            raise ToolError("confirm_required")
+        if device["status"] != "online" or device_id not in set(
+            await self.agents.online_device_ids()
+        ):
+            raise ToolError("device_not_online")
+        profile = self._power_effective_profile(principal, device)
+        if profile != "FULL_CONTROL":
+            raise ToolError("suspend_full_control_required")
+        config = self.db.get_wake_config(device["owner_id"], device_id)
+        if not config:
+            raise ToolError("wake_not_configured")
+        relay = self._managed_power_target(principal, str(config["relay_device_id"]))
+        if relay["owner_id"] != device["owner_id"] or relay["id"] not in set(
+            await self.agents.online_device_ids()
+        ):
+            raise ToolError("wake_relay_not_ready")
+        if not allowed(self._power_effective_profile(principal, relay), "shell.exec"):
+            raise ToolError("wake_relay_permission_denied")
+        command = suspend_command(str(device["platform"]))
+        if dry_run:
+            return {"state": "dry_run", "device_id": device_id, "eligible": True}
+        if self.db.device_has_running_jobs(device_id):
+            raise ToolError("device_has_active_jobs")
+        if not automatic and self.db.recent_device_jobs(device_id, time.time() - 10):
+            raise ToolError("device_has_recent_jobs")
+        try:
+            result = await self.agents.dispatch(
+                owner_id=principal.subject,
+                device={**device, "permission_profile": profile},
+                tool="shell.exec",
+                arguments={"command": command, "timeout_ms": 8000},
+                timeout_ms=8000,
+            )
+        except RuntimeError as exc:
+            raise ToolError("suspend_dispatch_failed") from exc
+        if (
+            result.status != "ok"
+            or result.exit_code != 0
+            or "SUSPEND_SCHEDULED" not in result.stdout
+        ):
+            raise ToolError("suspend_not_scheduled")
+        self.db.note_sleep_requested(device_id, principal.subject)
+        return {
+            "state": "suspend_scheduled",
+            "device_id": device_id,
+            "status_pending": True,
+            "wake_relay_device_id": relay["id"],
+        }
+
+    def configure_power_policy(
+        self,
+        principal: Principal,
+        device_id: str,
+        *,
+        enabled: bool,
+        idle_minutes: int,
+        confirm: bool,
+    ) -> dict[str, Any]:
+        device = self._managed_power_target(principal, device_id)
+        if self._power_effective_profile(principal, device) != "FULL_CONTROL":
+            raise ToolError("power_policy_full_control_required")
+        if (
+            type(enabled) is not bool
+            or type(idle_minutes) is not int
+            or not 15 <= idle_minutes <= 240
+        ):
+            raise ToolError("invalid_power_policy")
+        if enabled:
+            if confirm is not True:
+                raise ToolError("confirm_required")
+            if "linux" not in str(device["platform"]).lower():
+                raise ToolError("automatic_suspend_platform_unsupported")
+            if not self.db.get_wake_config(device["owner_id"], device_id):
+                raise ToolError("wake_not_configured")
+            if not self.db.power_policy(device["owner_id"], device_id)[
+                "wake_verified_at"
+            ]:
+                raise ToolError("wake_not_verified")
+        return self.db.set_power_policy(
+            device["owner_id"],
+            device_id,
+            principal.subject,
+            enabled=enabled,
+            idle_minutes=idle_minutes,
+        )
+
+    async def auto_sleep_tick(self) -> None:
+        """Fail-closed policy evaluator. No policy is enabled on enrollment."""
+        online = set(await self.agents.online_device_ids())
+        for policy in self.db.enabled_power_policies():
+            try:
+                device_id = str(policy["device_id"])
+                actor = str(policy["actor_subject"])
+                if (
+                    device_id not in online
+                    or "linux" not in str(policy["platform"]).lower()
+                ):
+                    continue
+                principal = Principal(subject=actor, auth_kind="panel-cookie")
+                device = self._managed_power_target(principal, device_id)
+                if self._power_effective_profile(principal, device) != "FULL_CONTROL":
+                    continue
+                if not self.db.power_policy(device["owner_id"], device_id)[
+                    "wake_verified_at"
+                ]:
+                    continue
+                cfg = self.db.get_wake_config(device["owner_id"], device_id)
+                if not cfg or str(cfg["relay_device_id"]) not in online:
+                    continue
+                relay = self._managed_power_target(
+                    principal, str(cfg["relay_device_id"])
+                )
+                if not allowed(
+                    self._power_effective_profile(principal, relay), "shell.exec"
+                ):
+                    continue
+                idle_min = int(policy["idle_minutes"])
+                if self.db.recent_device_jobs(device_id, time.time() - idle_min * 60):
+                    continue
+                if not self.db.claim_auto_suspend(device_id, idle_min):
+                    continue
+                result = await self.agents.dispatch(
+                    owner_id=actor,
+                    device={**device, "permission_profile": "FULL_CONTROL"},
+                    tool="shell.exec",
+                    arguments={
+                        "command": idle_probe_command(str(device["platform"])),
+                        "timeout_ms": 8000,
+                    },
+                    timeout_ms=8000,
+                )
+                if (
+                    result.status != "ok"
+                    or result.exit_code != 0
+                    or "CC_IDLE_SAFE" not in result.stdout
+                ):
+                    continue
+                # Probe itself is a recent Agent job; schedule after an
+                # explicit new check for pending/other work, not blind sleep.
+                if self.db.device_has_running_jobs(device_id):
+                    continue
+                await self.request_suspend(
+                    principal, device_id, confirm=True, automatic=True
+                )
+            except (RuntimeError, ToolError, ValueError, KeyError):
+                # Lost permissions, absent helpers, busy hosts and disconnects
+                # are all reasons to leave a device awake.
+                continue
 
     def _approval_ledger(self) -> ApprovalLedger:
         if self._collaboration_ledger is None:
@@ -1458,6 +1751,35 @@ class ToolService:
                 device = self._resolve_device(principal, args)
                 return {"device": self._owner_wake_metadata(principal, device)}
 
+            if name == "devices.wake":
+                device = self._resolve_device(principal, args)
+                return await self.send_wake(principal, str(device["id"]))
+            if name == "devices.suspend":
+                device = self._resolve_device(principal, args)
+                return await self.request_suspend(
+                    principal,
+                    str(device["id"]),
+                    confirm=args.get("confirm") is True,
+                    dry_run=args.get("dry_run") is True,
+                )
+            if name == "devices.power_policy":
+                device = self._resolve_device(principal, args)
+                if "enabled" not in args and "idle_minutes" not in args:
+                    return {
+                        "power_policy": self.db.power_policy(
+                            device["owner_id"], device["id"]
+                        )
+                    }
+                return {
+                    "power_policy": self.configure_power_policy(
+                        principal,
+                        str(device["id"]),
+                        enabled=args.get("enabled"),
+                        idle_minutes=args.get("idle_minutes", 30),
+                        confirm=args.get("confirm") is True,
+                    )
+                }
+
             if name not in DEVICE_TOOLS:
                 raise ToolError("unknown_tool")
             device = self._resolve_device(principal, args)
@@ -1466,6 +1788,19 @@ class ToolService:
             if getattr(self, "timeline", None) is not None:
                 self.timeline.device(live_key, device_id)
             if device["status"] != "online":
+                if device["status"] in {
+                    "suspended",
+                    "offline",
+                } and self.db.get_wake_config(device["owner_id"], device_id):
+                    await self.send_wake(principal, device_id)
+                    # Do not execute the original command until reconnection is
+                    # confirmed. MCP callers can safely poll and retry without
+                    # risking an ambiguous write that outlives their timeout.
+                    raise ToolError(
+                        "device_waking",
+                        "Wake signal sent; original command was not executed. "
+                        "Call devices.info until status is online, then retry.",
+                    )
                 raise ToolError("device_offline")
             effective_profile = self._effective_device_profile(principal, device)
             if _owner_job is not None and (

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -32,7 +33,6 @@ from .mcp import MCPHandler
 from .metrics import Metrics
 from .models import Principal
 from .owner_job_pilot import handle_pilot, validate_pilot
-from .permissions import allowed
 from .private_owner import owner_allowed
 from .security import (
     audit_summary,
@@ -42,7 +42,7 @@ from .security import (
 )
 from .tools import CORE_TOOL_DEFINITIONS, TOOL_DEFINITIONS, ToolError, ToolService
 from .update_policy import manual_update_info
-from .wake import normalize_broadcast, normalize_mac, wake_command
+from .wake import normalize_broadcast, normalize_mac
 from .web_assets import web_asset, web_page
 
 settings = Settings()
@@ -60,6 +60,8 @@ tools = ToolService(
 visible_tools = TOOL_DEFINITIONS
 visible_core_tools = CORE_TOOL_DEFINITIONS
 fleet = FleetRolloutService(db, agents)
+power_logger = logging.getLogger("commandcore.power")
+
 branding_icons = [
     {
         "src": settings.public_base_url.rstrip("/")
@@ -133,6 +135,17 @@ class PanelLoginRequest(BaseModel):
 class DeviceUpdateRequest(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=120)
     tags: list[str] | None = None
+
+
+class PowerPolicyRequest(BaseModel):
+    enabled: bool
+    idle_minutes: int = Field(default=30, ge=15, le=240)
+    confirm: bool = False
+
+
+class SuspendRequest(BaseModel):
+    confirm: bool
+    dry_run: bool = False
 
 
 class WakeConfigRequest(BaseModel):
@@ -353,6 +366,18 @@ def _audit_admin(
     )
 
 
+async def automatic_suspend_monitor() -> None:
+    """Opt-in only; all platform/job/readiness checks fail closed."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await tools.auto_sleep_tick()
+        except Exception:
+            power_logger.exception(
+                "Automatic sleep evaluation failed; leaving devices online"
+            )
+
+
 async def heartbeat_monitor() -> None:
     while True:
         await asyncio.sleep(max(5, settings.heartbeat_timeout_seconds // 3))
@@ -361,7 +386,10 @@ async def heartbeat_monitor() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    tasks = [asyncio.create_task(heartbeat_monitor())]
+    tasks = [
+        asyncio.create_task(heartbeat_monitor()),
+        asyncio.create_task(automatic_suspend_monitor()),
+    ]
     try:
         yield
     finally:
@@ -678,6 +706,7 @@ def _decorate_agent_update(
         device["wake_config"] = db.get_wake_config(
             device["owner_id"], str(device["id"])
         )
+        device["power_policy"] = db.power_policy(device["owner_id"], str(device["id"]))
     # Don't leak release manifest URLs to untrusted panel inputs. All update
     # dispatches use the configured server URL, never a client-submitted URL.
 
@@ -948,86 +977,87 @@ async def delete_device_wake_config(
 async def wake_device(
     device_id: str, principal: Principal = Depends(require_principal)
 ) -> dict[str, Any]:
-    """Send WoL via a separate connected manager-controlled Agent."""
-    device = _wake_managed_device(principal, device_id)
-    config = db.get_wake_config(device["owner_id"], device_id)
-    if config is None:
-        raise HTTPException(409, "wake_not_configured")
-    online = set(await agents.online_device_ids())
-    if device_id in online:
-        raise HTTPException(409, "device_already_online")
-    relay_id = str(config["relay_device_id"])
-    relay = _wake_managed_device(principal, relay_id)
-    if relay_id not in online:
-        raise HTTPException(409, "wake_relay_offline")
-    relay_access = db.get_accessible_device(principal.subject, relay_id)
-    if relay_access is None:
-        # Manager status alone is not a grant to execute commands.
-        raise HTTPException(403, "wake_relay_grant_required")
-    local_ceiling = str(
-        relay["capabilities"].get("local_max_permission_profile", "STANDARD")
-    )
-    oauth_ceiling = (
-        "FULL_CONTROL"
-        if principal.auth_kind in {"oauth2-panel", "panel-cookie"}
-        else tools._oauth_permission_ceiling(principal)
-    )
-    effective = tools._min_profile(
-        str(relay["permission_profile"]),
-        str(relay_access["access_max_permission_profile"]),
-        local_ceiling,
-        oauth_ceiling,
-    )
-    if not allowed(effective, "shell.exec"):
-        raise HTTPException(403, "wake_relay_permission_denied")
+    _wake_managed_device(principal, device_id)
     try:
-        command = wake_command(
-            platform=str(relay["platform"]),
-            mac_address=str(config["mac_address"]),
-            broadcast_address=str(config["broadcast_address"]),
+        response = await tools.send_wake(principal, device_id)
+    except ToolError as exc:
+        code = (
+            502
+            if exc.code == "wake_packet_delivery_failed"
+            else 403
+            if exc.code.endswith("denied") or exc.code.endswith("required")
+            else 409
         )
-        dispatch_device = dict(relay)
-        dispatch_device["permission_profile"] = effective
-        receipt = await agents.dispatch(
-            owner_id=principal.subject,
-            device=dispatch_device,
-            tool="shell.exec",
-            arguments={"command": command, "timeout_ms": 8000},
-            timeout_ms=8000,
-        )
-    except (RuntimeError, ValueError) as exc:
-        _audit_admin(
-            principal,
-            tool="admin.device.wake",
-            device_id=device_id,
-            arguments={"relay_device_id": relay_id, "method": "wol"},
-            status="error",
-            risk="medium",
-        )
-        raise HTTPException(409, "wake_relay_dispatch_failed") from exc
-    if (
-        receipt.status != "ok"
-        or receipt.exit_code != 0
-        or "WOL_SENT" not in receipt.stdout
-    ):
-        _audit_admin(
-            principal,
-            tool="admin.device.wake",
-            device_id=device_id,
-            arguments={"relay_device_id": relay_id, "method": "wol"},
-            status="error",
-            risk="medium",
-        )
-        raise HTTPException(502, "wake_packet_delivery_failed")
+        raise HTTPException(code, exc.code) from exc
     _audit_admin(
         principal,
         tool="admin.device.wake",
         device_id=device_id,
-        arguments={"relay_device_id": relay_id, "method": "wol"},
+        arguments={"relay_device_id": response["relay_device_id"], "method": "wol"},
         risk="medium",
     )
-    # Sending packets is not proof of a successful hardware wake.
-    return {"ok": True, "state": "wake_packet_sent", "relay_device_id": relay_id}
+    return {"ok": True, **response}
+
+
+@app.get("/api/devices/{device_id}/power-policy")
+async def get_device_power_policy(
+    device_id: str, principal: Principal = Depends(require_principal)
+) -> dict[str, Any]:
+    device = _wake_managed_device(principal, device_id)
+    return {"power_policy": db.power_policy(device["owner_id"], device_id)}
+
+
+@app.put("/api/devices/{device_id}/power-policy")
+async def set_device_power_policy(
+    device_id: str,
+    req: PowerPolicyRequest,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, Any]:
+    _wake_managed_device(principal, device_id)
+    try:
+        policy = tools.configure_power_policy(
+            principal,
+            device_id,
+            enabled=req.enabled,
+            idle_minutes=req.idle_minutes,
+            confirm=req.confirm,
+        )
+    except ToolError as exc:
+        raise HTTPException(403 if "required" in exc.code else 409, exc.code) from exc
+    _audit_admin(
+        principal,
+        tool="admin.device.power_policy",
+        device_id=device_id,
+        arguments={"enabled": req.enabled, "idle_minutes": req.idle_minutes},
+        risk="high",
+    )
+    return {"ok": True, "power_policy": policy}
+
+
+@app.post("/api/devices/{device_id}/suspend")
+async def suspend_device(
+    device_id: str,
+    req: SuspendRequest,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, Any]:
+    _wake_managed_device(principal, device_id)
+    try:
+        result = await tools.request_suspend(
+            principal,
+            device_id,
+            confirm=req.confirm,
+            dry_run=req.dry_run,
+        )
+    except ToolError as exc:
+        raise HTTPException(403 if "required" in exc.code else 409, exc.code) from exc
+    _audit_admin(
+        principal,
+        tool="admin.device.suspend",
+        device_id=device_id,
+        arguments={"dry_run": req.dry_run, "method": "scheduled_power_action"},
+        risk="critical",
+    )
+    return {"ok": True, **result}
 
 
 @app.get("/api/devices/{device_id}/grants")
