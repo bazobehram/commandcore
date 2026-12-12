@@ -622,3 +622,16 @@ html[data-theme="dark"] .device-status.is-suspended{color:#edc983}
 html[data-theme="dark"] .power-idle-divider{background:#38506a}
 html[data-theme="dark"] .power-policy-toggle,html[data-theme="dark"] .power-policy-time{color:#c9d9e8}
 html[data-theme="dark"] .power-policy-time input{background:#1d2b3b;border-color:#42566a;color:#e2f1ff}
+
+/* Automatic Wake-on-LAN discovery is primary; manual setup stays accessible. */
+.wake-auto-discovery{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px 18px;margin:14px 0;border:1px solid #cbddea;border-radius:12px;background:#f1f7fc}
+.wake-auto-discovery strong{font-size:13px;color:#244d6b}
+.wake-auto-discovery p{font-size:12px;line-height:1.5;color:#4f7088;margin:5px 0 0;max-width:520px}
+.wake-auto-discovery button{flex-shrink:0}
+.wake-advanced{margin-top:10px}
+.wake-advanced summary{cursor:pointer;font-size:12px;font-weight:600;color:#4f7088;padding:10px 0}
+.wake-advanced:focus-within summary{outline-offset:3px}
+html[data-theme="dark"] .wake-auto-discovery{background:#203448;border-color:#3c5772}
+html[data-theme="dark"] .wake-auto-discovery strong{color:#d6eaff}
+html[data-theme="dark"] .wake-auto-discovery p,html[data-theme="dark"] .wake-advanced summary{color:#b7cee0}
+@media(max-width:560px){.wake-auto-discovery{align-items:stretch;flex-direction:column}.wake-auto-discovery button{align-self:flex-start}}

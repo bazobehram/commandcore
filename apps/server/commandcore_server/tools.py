@@ -23,6 +23,7 @@ from .permissions import allowed, risk_class
 from .power import idle_probe_command, suspend_command
 from .tool_scope_policy import required_oauth_scope
 from .wake import wake_command
+from .wake_discovery import matching_paths, network_probe_command, parse_interfaces
 
 
 def _device_ref_schema() -> dict[str, Any]:
@@ -81,6 +82,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             },
             ["device"],
         ),
+    },
+    {
+        "name": "devices.discover_wake",
+        "title": "Automatically discover Wake-on-LAN settings",
+        "description": "Read-only network-interface detection on your online device and eligible online relays. Auto-saves only an unambiguous same-manager subnet candidate; does not verify physical wake, suspend the device or enable automatic sleep.",
+        "inputSchema": _obj(_device_ref_schema()),
     },
     {
         "name": "devices.wake",
@@ -964,6 +971,7 @@ CORE_TOOL_NAMES = {
     "devices.list",
     "devices.info",
     "devices.select",
+    "devices.discover_wake",
     "devices.wake",
     "devices.suspend",
     "devices.power_policy",
@@ -1084,6 +1092,7 @@ class ToolService:
         return {
             **device,
             "wake_config": self.db.get_wake_config(device["owner_id"], device["id"]),
+            "wake_discovery": self.db.wake_discovery(device["owner_id"], device["id"]),
             "power_policy": self.db.power_policy(device["owner_id"], device["id"]),
         }
 
@@ -1110,7 +1119,7 @@ class ToolService:
         if not (
             device.get("is_owner")
             or (
-                principal.auth_kind in {"oauth2-panel", "panel-cookie"}
+                principal.auth_kind in {"oauth2-panel", "panel-cookie", "oauth2"}
                 and self.db.is_device_manager(principal.subject, device_id)
             )
         ):
@@ -1133,6 +1142,183 @@ class ToolService:
                 ),
             )
         return self._effective_device_profile(principal, device)
+
+    async def _network_probe(
+        self, principal: Principal, device: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        profile = self._power_effective_profile(principal, device)
+        if not allowed(profile, "shell.exec"):
+            raise ToolError("wake_discovery_permission_required")
+        try:
+            cmd = network_probe_command(str(device["platform"]))
+            result = await self.agents.dispatch(
+                owner_id=principal.subject,
+                device={**device, "permission_profile": profile},
+                tool="shell.exec",
+                arguments={"command": cmd, "timeout_ms": 8000},
+                timeout_ms=8000,
+            )
+            if result.status != "ok" or result.exit_code != 0:
+                raise ToolError("wake_discovery_probe_failed")
+            return parse_interfaces(result.stdout)
+        except (RuntimeError, ValueError, KeyError) as exc:
+            raise ToolError("wake_discovery_probe_failed") from exc
+
+    async def discover_wake(
+        self,
+        principal: Principal,
+        device_id: str,
+        *,
+        automatic: bool = False,
+        relay_device_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Account-scoped, bounded probing; never guess a relay across tenants.
+
+        LAN subnet agreement alone is not verified physical Wake-on-LAN.
+        No power state changes or hardware broadcasts happen during discovery.
+        """
+        target = self._managed_power_target(principal, device_id)
+        if self.db.get_wake_config(target["owner_id"], device_id):
+            return {
+                "status": "already_configured",
+                "wake_config": self.db.get_wake_config(target["owner_id"], device_id),
+                "wake_verified": bool(
+                    self.db.power_policy(target["owner_id"], device_id)[
+                        "wake_verified_at"
+                    ]
+                ),
+            }
+        online = set(await self.agents.online_device_ids())
+        if device_id not in online:
+            if not automatic:
+                self.db.mark_wake_discovery(
+                    device_id, "not_available", source="user-requested"
+                )
+            return {"status": "device_offline", "candidates": []}
+        if automatic and not self.db.claim_wake_discovery(device_id):
+            return {"status": "recently_checked", "candidates": []}
+        source = "automatic" if automatic else "user-requested"
+        try:
+            target_interfaces = await self._network_probe(principal, target)
+        except ToolError:
+            self.db.mark_wake_discovery(device_id, "probe_failed", source=source)
+            return {"status": "probe_failed", "candidates": []}
+        if not target_interfaces:
+            self.db.mark_wake_discovery(device_id, "no_interface", source=source)
+            return {"status": "no_compatible_interface", "candidates": []}
+        # Must have a common authorized *manager* (not merely a shared
+        # bootstrap registry owner or overlapping RFC1918 address).
+        devices = self.db.list_accessible_devices(principal.subject)
+        relays = []
+        for d in devices:
+            if d["id"] == device_id or d["id"] not in online or d.get("revoked_at"):
+                continue
+            if relay_device_id and d["id"] != relay_device_id:
+                continue
+            if d["owner_id"] != target["owner_id"]:
+                continue
+            if not (
+                d.get("is_owner")
+                or (
+                    principal.auth_kind in {"oauth2-panel", "panel-cookie", "oauth2"}
+                    and self.db.is_device_manager(principal.subject, d["id"])
+                )
+            ):
+                continue
+            if not any(
+                x in str(d.get("platform", "")).lower() for x in ("linux", "win")
+            ):
+                continue
+            if not allowed(self._power_effective_profile(principal, d), "shell.exec"):
+                continue
+            relays.append(d)
+        if not relays:
+            self.db.mark_wake_discovery(device_id, "no_relay", source=source)
+            return {"status": "no_authorized_online_relay", "candidates": []}
+        candidates = []
+        for relay in relays[:8]:
+            try:
+                relay_interfaces = await self._network_probe(principal, relay)
+            except ToolError:
+                continue
+            for route in matching_paths(target_interfaces, relay_interfaces):
+                candidates.append(
+                    {
+                        "relay_device_id": relay["id"],
+                        "relay_name": str(relay["display_name"]),
+                        "mac_address": route["mac_address"],
+                        "broadcast_address": route["broadcast_address"],
+                        "network": route["network"],
+                    }
+                )
+        # Auto-configure only one unambiguous network path; never overwrite a
+        # manual or newly concurrent configuration.
+        unique = {
+            (c["relay_device_id"], c["mac_address"], c["broadcast_address"]): c
+            for c in candidates
+        }
+        candidates = list(unique.values())
+        if not candidates:
+            status = "network_mismatch"
+        elif len(candidates) > 1:
+            status = "ambiguous_relay"
+        else:
+            chosen = candidates[0]
+            if self.db.get_wake_config(target["owner_id"], device_id):
+                status = "already_configured"
+            else:
+                try:
+                    saved = self.db.upsert_wake_config(
+                        target["owner_id"],
+                        device_id,
+                        relay_device_id=chosen["relay_device_id"],
+                        mac_address=chosen["mac_address"],
+                        broadcast_address=chosen["broadcast_address"],
+                        only_if_unconfigured=True,
+                    )
+                except ValueError:
+                    status = "manual_required"
+                else:
+                    self.db.mark_wake_discovery(device_id, "configured", source=source)
+                    self.db.add_audit(
+                        user_id=principal.subject,
+                        client_id="commandcore-wake-discovery",
+                        device_id=device_id,
+                        tool="devices.discover_wake",
+                        args_summary=json.dumps(
+                            {
+                                "relay_device_id": saved["relay_device_id"],
+                                "path_status": "unverified",
+                                "automatic": automatic,
+                            },
+                            separators=(",", ":"),
+                        ),
+                        execution_id=None,
+                        status="configured",
+                        duration_ms=0,
+                        exit_code=0,
+                        risk_class="medium",
+                    )
+                    return {
+                        "status": "configured_unverified",
+                        "wake_config": saved,
+                        "wake_verified": False,
+                        "candidates": candidates,
+                        "message": "Wake path detected, but hardware suspend/wake has not been verified.",
+                    }
+        self.db.mark_wake_discovery(device_id, status, source=source)
+        return {"status": status, "candidates": candidates}
+
+    async def auto_discover_wake_tick(self) -> None:
+        """Single lightweight discovery attempt per tick; never suspend."""
+        for row in self.db.discovery_candidates(limit=1):
+            principal = Principal(subject=row["subject"], auth_kind="panel-cookie")
+            try:
+                await self.discover_wake(
+                    principal, str(row["target_id"]), automatic=True
+                )
+            except (ToolError, RuntimeError, ValueError, KeyError):
+                self.db.mark_wake_discovery(str(row["target_id"]), "probe_failed")
 
     async def send_wake(self, principal: Principal, device_id: str) -> dict[str, Any]:
         device = self._managed_power_target(principal, device_id)
@@ -1771,6 +1957,9 @@ class ToolService:
                 device = self._resolve_device(principal, args)
                 return {"device": self._owner_wake_metadata(principal, device)}
 
+            if name == "devices.discover_wake":
+                device = self._resolve_device(principal, args)
+                return await self.discover_wake(principal, str(device["id"]))
             if name == "devices.wake":
                 device = self._resolve_device(principal, args)
                 return await self.send_wake(principal, str(device["id"]))

@@ -305,6 +305,25 @@
     },
     "title": "List desktop windows"
   },
+  "devices.discover_wake": {
+    "description": "Read-only network-interface detection on your online device and eligible online relays. Auto-saves only an unambiguous same-manager subnet candidate; does not verify physical wake, suspend the device or enable automatic sleep.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "description": "Explicit immutable CommandCore device ID. Overrides selection_id.",
+          "type": "string"
+        },
+        "selection_id": {
+          "description": "Selection handle returned by devices.select.",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "title": "Automatically discover Wake-on-LAN settings"
+  },
   "devices.info": {
     "description": "Get one device. Pass device_id, selection_id, or device_ref (exact display name/hostname).",
     "inputSchema": {
