@@ -1036,6 +1036,19 @@ class ToolService:
         self.timeline = LiveExecutionTimeline(self.live_activity.session_tag)
         self._collaboration_ledger: ApprovalLedger | None = None
 
+    def _owner_wake_metadata(
+        self, principal: Principal, device: dict[str, Any]
+    ) -> dict[str, Any]:
+        # Delegated users may use a device but do not receive its wake details.
+        if not device.get("is_owner") and not self.db.is_device_manager(
+            principal.subject, device["id"]
+        ):
+            return device
+        return {
+            **device,
+            "wake_config": self.db.get_wake_config(device["owner_id"], device["id"]),
+        }
+
     def _approval_ledger(self) -> ApprovalLedger:
         if self._collaboration_ledger is None:
             # Separate adjacent WAL database avoids modifying the live
@@ -1410,7 +1423,7 @@ class ToolService:
             if name == "devices.list":
                 return {
                     "devices": [
-                        d
+                        self._owner_wake_metadata(principal, d)
                         for d in self.db.list_accessible_devices(principal.subject)
                         if not d["revoked_at"]
                     ]
@@ -1428,19 +1441,22 @@ class ToolService:
                 sel = self.db.create_selection(
                     principal.subject, device["id"], self.selection_ttl_seconds
                 )
-                return {**sel, "device": device}
+                return {**sel, "device": self._owner_wake_metadata(principal, device)}
             if name == "devices.info":
                 if args.get("device_ref"):
                     try:
                         return {
-                            "device": self.db.resolve_accessible_device(
-                                principal.subject, str(args["device_ref"])
+                            "device": self._owner_wake_metadata(
+                                principal,
+                                self.db.resolve_accessible_device(
+                                    principal.subject, str(args["device_ref"])
+                                ),
                             )
                         }
                     except (KeyError, ValueError, PermissionError) as exc:
                         raise ToolError(str(exc).strip("'")) from exc
                 device = self._resolve_device(principal, args)
-                return {"device": device}
+                return {"device": self._owner_wake_metadata(principal, device)}
 
             if name not in DEVICE_TOOLS:
                 raise ToolError("unknown_tool")

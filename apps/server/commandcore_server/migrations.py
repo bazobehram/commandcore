@@ -221,6 +221,20 @@ def migration_006_initial_permission_preference(conn: sqlite3.Connection) -> Non
     )
 
 
+def migration_007_device_wake_config(conn: sqlite3.Connection) -> None:
+    # No changes to enrollment identity; only owner-managed wake parameters.
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS device_wake_configs (
+      device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+      relay_device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      mac_address TEXT NOT NULL,
+      broadcast_address TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_wake_relay ON device_wake_configs(relay_device_id);
+    """)
+
+
 MIGRATIONS = (
     Migration(1, "baseline_v0_4_schema", migration_001_baseline),
     Migration(2, "device_key_lifecycle", migration_002_device_key_lifecycle),
@@ -230,6 +244,7 @@ MIGRATIONS = (
     Migration(
         6, "initial_permission_preference", migration_006_initial_permission_preference
     ),
+    Migration(7, "owner_scoped_wake_config", migration_007_device_wake_config),
 )
 
 

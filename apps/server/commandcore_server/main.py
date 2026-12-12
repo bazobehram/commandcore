@@ -32,6 +32,7 @@ from .mcp import MCPHandler
 from .metrics import Metrics
 from .models import Principal
 from .owner_job_pilot import handle_pilot, validate_pilot
+from .permissions import allowed
 from .private_owner import owner_allowed
 from .security import (
     audit_summary,
@@ -41,6 +42,7 @@ from .security import (
 )
 from .tools import CORE_TOOL_DEFINITIONS, TOOL_DEFINITIONS, ToolError, ToolService
 from .update_policy import manual_update_info
+from .wake import normalize_broadcast, normalize_mac, wake_command
 from .web_assets import web_asset, web_page
 
 settings = Settings()
@@ -131,6 +133,12 @@ class PanelLoginRequest(BaseModel):
 class DeviceUpdateRequest(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=120)
     tags: list[str] | None = None
+
+
+class WakeConfigRequest(BaseModel):
+    mac_address: str = Field(min_length=11, max_length=20)
+    relay_device_id: str = Field(min_length=1, max_length=80)
+    broadcast_address: str = Field(default="255.255.255.255", max_length=15)
 
 
 class DeviceGrantRequest(BaseModel):
@@ -662,6 +670,14 @@ def _decorate_agent_update(
     )
     device["agent_update"] = info
     device["agent_update_available"] = info["available"]
+    # Wake settings are visible to owners and designated device managers,
+    # never to ordinary device grantees.
+    if device.get("is_owner") or db.is_device_manager(
+        principal.subject, str(device["id"])
+    ):
+        device["wake_config"] = db.get_wake_config(
+            device["owner_id"], str(device["id"])
+        )
     # Don't leak release manifest URLs to untrusted panel inputs. All update
     # dispatches use the configured server URL, never a client-submitted URL.
 
@@ -844,6 +860,174 @@ async def update_device(
         risk="low",
     )
     return {"ok": True, "device": db.get_device(device_id)}
+
+
+def _wake_managed_device(principal: Principal, device_id: str) -> dict[str, Any]:
+    """Authorize first-party device managers or registry owners, never grantees."""
+    device = db.get_device(device_id)
+    if not device:
+        raise HTTPException(404, "device not found")
+    if device["revoked_at"]:
+        raise HTTPException(409, "device revoked")
+    if device["owner_id"] == principal.subject:
+        if principal.auth_kind not in {
+            "bootstrap-bearer",
+            "panel-cookie",
+            "oauth2-panel",
+        } and not scope_allows(principal.scopes, ADMIN_SCOPE):
+            raise HTTPException(403, "admin scope required")
+        return device
+    if principal.auth_kind in {"oauth2-panel", "panel-cookie"} and db.is_device_manager(
+        principal.subject, device_id
+    ):
+        return device
+    raise HTTPException(404, "device not found")
+
+
+@app.get("/api/devices/{device_id}/wake-config")
+async def get_device_wake_config(
+    device_id: str, principal: Principal = Depends(require_principal)
+) -> dict[str, Any]:
+    device = _wake_managed_device(principal, device_id)
+    return {"wake_config": db.get_wake_config(device["owner_id"], device_id)}
+
+
+@app.put("/api/devices/{device_id}/wake-config")
+async def set_device_wake_config(
+    device_id: str,
+    req: WakeConfigRequest,
+    principal: Principal = Depends(require_principal),
+) -> dict[str, Any]:
+    device = _wake_managed_device(principal, device_id)
+    relay = _wake_managed_device(principal, req.relay_device_id)
+    if relay["owner_id"] != device["owner_id"]:
+        raise HTTPException(400, "wake_relay_owner_mismatch")
+    if req.relay_device_id == device_id:
+        raise HTTPException(400, "wake_relay_must_be_another_device")
+    if not any(p in str(relay["platform"]).lower() for p in ("linux", "win")):
+        raise HTTPException(400, "unsupported_wake_relay_platform")
+    try:
+        mac = normalize_mac(req.mac_address)
+        broadcast = normalize_broadcast(req.broadcast_address)
+        config = db.upsert_wake_config(
+            device["owner_id"],
+            device_id,
+            relay_device_id=req.relay_device_id,
+            mac_address=mac,
+            broadcast_address=broadcast,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _audit_admin(
+        principal,
+        tool="admin.device.wake_config",
+        device_id=device_id,
+        arguments={"relay_device_id": req.relay_device_id, "method": "wol"},
+        risk="medium",
+    )
+    return {"ok": True, "wake_config": config}
+
+
+@app.delete("/api/devices/{device_id}/wake-config")
+async def delete_device_wake_config(
+    device_id: str, principal: Principal = Depends(require_principal)
+) -> dict[str, Any]:
+    device = _wake_managed_device(principal, device_id)
+    db.delete_wake_config(device["owner_id"], device_id)
+    _audit_admin(
+        principal,
+        tool="admin.device.wake_config_deleted",
+        device_id=device_id,
+        arguments={},
+        risk="medium",
+    )
+    return {"ok": True}
+
+
+@app.post("/api/devices/{device_id}/wake")
+async def wake_device(
+    device_id: str, principal: Principal = Depends(require_principal)
+) -> dict[str, Any]:
+    """Send WoL via a separate connected manager-controlled Agent."""
+    device = _wake_managed_device(principal, device_id)
+    config = db.get_wake_config(device["owner_id"], device_id)
+    if config is None:
+        raise HTTPException(409, "wake_not_configured")
+    online = set(await agents.online_device_ids())
+    if device_id in online:
+        raise HTTPException(409, "device_already_online")
+    relay_id = str(config["relay_device_id"])
+    relay = _wake_managed_device(principal, relay_id)
+    if relay_id not in online:
+        raise HTTPException(409, "wake_relay_offline")
+    relay_access = db.get_accessible_device(principal.subject, relay_id)
+    if relay_access is None:
+        # Manager status alone is not a grant to execute commands.
+        raise HTTPException(403, "wake_relay_grant_required")
+    local_ceiling = str(
+        relay["capabilities"].get("local_max_permission_profile", "STANDARD")
+    )
+    oauth_ceiling = (
+        "FULL_CONTROL"
+        if principal.auth_kind in {"oauth2-panel", "panel-cookie"}
+        else tools._oauth_permission_ceiling(principal)
+    )
+    effective = tools._min_profile(
+        str(relay["permission_profile"]),
+        str(relay_access["access_max_permission_profile"]),
+        local_ceiling,
+        oauth_ceiling,
+    )
+    if not allowed(effective, "shell.exec"):
+        raise HTTPException(403, "wake_relay_permission_denied")
+    try:
+        command = wake_command(
+            platform=str(relay["platform"]),
+            mac_address=str(config["mac_address"]),
+            broadcast_address=str(config["broadcast_address"]),
+        )
+        dispatch_device = dict(relay)
+        dispatch_device["permission_profile"] = effective
+        receipt = await agents.dispatch(
+            owner_id=principal.subject,
+            device=dispatch_device,
+            tool="shell.exec",
+            arguments={"command": command, "timeout_ms": 8000},
+            timeout_ms=8000,
+        )
+    except (RuntimeError, ValueError) as exc:
+        _audit_admin(
+            principal,
+            tool="admin.device.wake",
+            device_id=device_id,
+            arguments={"relay_device_id": relay_id, "method": "wol"},
+            status="error",
+            risk="medium",
+        )
+        raise HTTPException(409, "wake_relay_dispatch_failed") from exc
+    if (
+        receipt.status != "ok"
+        or receipt.exit_code != 0
+        or "WOL_SENT" not in receipt.stdout
+    ):
+        _audit_admin(
+            principal,
+            tool="admin.device.wake",
+            device_id=device_id,
+            arguments={"relay_device_id": relay_id, "method": "wol"},
+            status="error",
+            risk="medium",
+        )
+        raise HTTPException(502, "wake_packet_delivery_failed")
+    _audit_admin(
+        principal,
+        tool="admin.device.wake",
+        device_id=device_id,
+        arguments={"relay_device_id": relay_id, "method": "wol"},
+        risk="medium",
+    )
+    # Sending packets is not proof of a successful hardware wake.
+    return {"ok": True, "state": "wake_packet_sent", "relay_device_id": relay_id}
 
 
 @app.get("/api/devices/{device_id}/grants")

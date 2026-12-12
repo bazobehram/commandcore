@@ -8,6 +8,7 @@ import { deviceDisplayRole, deviceDisplayType, deviceDisplayOS, deviceDisplayOSS
 type View = 'workspace'|'hardware'|'activity'|'access'|'files';
 type Device = {
  id:string; display_name:string; hostname?:string; platform?:string; architecture?:string;
+ wake_config?:{mac_address:string;relay_device_id:string;broadcast_address:string;updated_at?:string}|null;
  status?:string; connected?:boolean; revoked_at?:string|null; is_owner?:boolean; approved_at?:string; agent_protocol_version?:string; key_generation?:number|string; recommended_agent_version?:string; agent_update_available?:boolean; agent_update?:{state?:string;installed_version?:string|null;recommended_version?:string|null;available?:boolean;can_start?:boolean;blockers?:string[]};
  permission_profile?:string; access_max_permission_profile?:string; agent_version?:string; active_jobs?:any[];
  last_seen?:number|string; managed_by_me?:boolean; capabilities?:Record<string,any>; grants?:any[];
@@ -32,6 +33,9 @@ export class App implements OnInit, OnDestroy {
  commandQuery=signal(''); typedCode=''; grantMyself=true; confirmName=''; confirmation: (()=>Promise<void>)|null=null;
  search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full'); lastRevokedDevice=signal<{name:string;isWindows:boolean}|null>(null);
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
+ wakeBusy=signal(false); wakeError=signal(''); wakeNotice=signal('');
+ wakeMac=''; wakeBroadcast='255.255.255.255'; wakeRelay='';
+
  cancellingJobId=signal('');
  theme=signal<'light'|'dark'>('light');
  permissionChoice='STANDARD'; userIntent=''; installPrompt:any=null;
@@ -48,6 +52,52 @@ export class App implements OnInit, OnDestroy {
  private readonly sessionEpoch=new SessionEpoch();
 
  selectedDevice=computed(()=>this.devices()[this.selected()] ?? null);
+ wakeRelays(target:Device):Device[]{
+  return this.devices().filter(d=>d.id!==target.id && (d.is_owner||d.managed_by_me) && !d.revoked_at && /linux|win/i.test(d.platform||''));
+ }
+ loadWakeDraft(){
+  const c=this.selectedDevice()?.wake_config;
+  this.wakeMac=c?.mac_address||'';
+  this.wakeBroadcast=c?.broadcast_address||'255.255.255.255';
+  this.wakeRelay=c?.relay_device_id||'';
+  this.wakeError.set('');this.wakeNotice.set('');
+ }
+ async saveWakeConfig(){
+  const d=this.selectedDevice();if(!(d?.is_owner||d?.managed_by_me)||this.wakeBusy())return;
+  this.wakeBusy.set(true);this.wakeError.set('');
+  try{
+   await request('/api/devices/'+encodeURIComponent(d.id)+'/wake-config','PUT',{
+    mac_address:this.wakeMac.trim(),relay_device_id:this.wakeRelay,broadcast_address:this.wakeBroadcast.trim()
+   });
+   await this.refresh(true);this.loadWakeDraft();
+   this.wakeNotice.set('Wake-on-LAN settings saved for this device.');
+   this.message('Wake-on-LAN configured.');
+  }catch(e){this.wakeError.set('Could not save: '+this.err(e));}
+  finally{this.wakeBusy.set(false);}
+ }
+ async removeWakeConfig(){
+  const d=this.selectedDevice();if(!(d?.is_owner||d?.managed_by_me)||this.wakeBusy())return;
+  this.wakeBusy.set(true);this.wakeError.set('');
+  try{
+   await request('/api/devices/'+encodeURIComponent(d.id)+'/wake-config','DELETE');
+   await this.refresh(true);this.loadWakeDraft();
+   this.wakeNotice.set('Wake settings removed.');
+   this.message('Wake configuration removed.');
+  }catch(e){this.wakeError.set('Could not remove: '+this.err(e));}
+  finally{this.wakeBusy.set(false);}
+ }
+ async wakeDevice(){
+  const d=this.selectedDevice();if(!(d?.is_owner||d?.managed_by_me)||!d.wake_config||this.deviceOnline(d)||this.wakeBusy())return;
+  this.wakeBusy.set(true);this.wakeError.set('');
+  try{
+   await request('/api/devices/'+encodeURIComponent(d.id)+'/wake','POST');
+   this.wakeNotice.set('Wake signal sent. Waiting for the device to reconnect…');
+   this.message('Wake-on-LAN signal sent to '+d.display_name+'.');
+   void this.refreshDeviceStates();
+  }catch(e){this.wakeError.set('Wake failed: '+this.err(e));this.message('Wake failed: '+this.err(e));}
+  finally{this.wakeBusy.set(false);}
+ }
+
  filteredActivity=computed(()=>{const filter=this.activityFilter().trim().toLowerCase();return filter?this.activity().filter(e=>(this.dataItem(e)+' '+this.dataDetail(e)+' '+String(e.status||'')).toLowerCase().includes(filter)):this.activity();});
  pageCount=computed(()=>Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize)));
  pagedActivity=computed(()=>this.filteredActivity().slice((this.activityPage()-1)*this.activityPageSize,this.activityPage()*this.activityPageSize));
@@ -303,12 +353,13 @@ export class App implements OnInit, OnDestroy {
    this.deviceRefreshApplied=generation;this.managerError.set(m.failed);
    const prior=this.selectedDevice()?.id;
    this.devices.set(list);this.pending.set(p.enrollments||[]);
+   if(!quiet)this.loadWakeDraft();
    if(prior){const idx=list.findIndex(x=>x.id===prior);this.selected.set(idx>=0?idx:0);}
    if(!quiet){this.lastSynced.set(Date.now());this.syncHealthy.set(true);this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
   }catch(e){if(!this.sessionEpoch.isCurrent(sessionVersion))return;if(isUnauthorized(e))this.endSession('Your session expired. Sign in again to continue.');else if(!quiet)this.message('Devices: '+this.err(e));}
  }
  async move(step:number){const n=this.devices().length;if(!n)return;await this.select((this.selected()+step+n)%n);}
- async select(i:number){this.selected.set(i);this.detail.set(null);this.inspect.set(null);this.resetActivity();this.permissionError.set('');this.updateStatus.set('');this.updateError.set('');this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';this.mobileFocusWorkspace();if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
+ async select(i:number){this.selected.set(i);this.loadWakeDraft();this.detail.set(null);this.inspect.set(null);this.resetActivity();this.permissionError.set('');this.updateStatus.set('');this.updateError.set('');this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';this.mobileFocusWorkspace();if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
  async show(view:View){this.view.set(view);this.accountMenu.set(false);this.overlay.set('none');this.mobileFocusWorkspace();if(view==='hardware'||(view==='workspace'&&!this.inspect()))await this.loadInspect();if(view==='access')this.onAccess();if(view==='activity'||view==='workspace'||view==='files')await this.loadActivity();}
  async loadInspect(){const sessionVersion=this.sessionEpoch.snapshot();const device=this.selectedDevice();if(!device)return;if(!this.deviceOnline(device)){this.inspect.set(null);return;}
   const generation=++this.staleInspect;

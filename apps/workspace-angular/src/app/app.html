@@ -103,7 +103,15 @@
       <section class="workspace-frame">
         <div class="frame-top">
           <div class="frame-breadcrumb"><span class="frame-device-icon frame-hardware-glyph" [attr.data-role]="deviceRole(d)" aria-hidden="true">{{deviceRole(d)==='server'?'▥':deviceRole(d)==='laptop'?'▰':deviceRole(d)==='workstation'?'▣':'▤'}}</span><div><div class="frame-device-name">{{d.display_name}} <span class="pill-online" [class.is-offline]="!deviceOnline(d)">{{deviceOnline(d)?'● connected':'○ offline'}}</span></div><span class="frame-subtitle">{{d.hostname||'Device'}} <span>·</span> {{d.agent_version||'Agent version unknown'}}</span></div></div>
-          <div class="frame-controls">@if(updateAvailable()){<button type="button" class="update-pill" (click)="show('hardware')" title="Signed Agent update available">↑ Update {{d.recommended_agent_version}} ↗</button>}<button type="button" class="permission-tag permission-shortcut" (click)="show('access')" title="Manage device permissions">Access: {{levelName(effectivePermission())}} ↗</button></div>
+          <div class="frame-controls">
+            @if(d.is_owner||d.managed_by_me){
+              @if(d.wake_config){
+                <button type="button" class="wake-action" data-testid="device-wake" [disabled]="deviceOnline(d)||wakeBusy()" (click)="wakeDevice()" [title]="deviceOnline(d)?'Device is already online':'Send Wake-on-LAN from the configured relay'"><span aria-hidden="true">⏻</span> {{wakeBusy()?'Sending…':deviceOnline(d)?'Awake':'Wake device'}}</button>
+              } @else {
+                <button type="button" class="wake-action wake-setup" (click)="show('hardware')" title="Configure Wake-on-LAN">⏻ Wake setup</button>
+              }
+            }
+            @if(updateAvailable()){<button type="button" class="update-pill" (click)="show('hardware')" title="Signed Agent update available">↑ Update {{d.recommended_agent_version}} ↗</button>}<button type="button" class="permission-tag permission-shortcut" (click)="show('access')" title="Manage device permissions">Access: {{levelName(effectivePermission())}} ↗</button></div>
         </div>
         <nav class="workspace-tabs" aria-label="Device workspace sections">
           @for(tab of tabs;track tab.key){<button type="button" [class.current]="view()===tab.key" [attr.aria-current]="view()===tab.key?'page':null" (click)="show(tab.key)"><span class="tab-icon">{{tab.icon}}</span>{{tab.label}}</button>}
@@ -166,6 +174,26 @@
                   <option value="auto">Automatic</option><option value="server">Server / rack</option><option value="workstation">Workstation</option><option value="desktop">Desktop PC</option><option value="laptop">Laptop</option><option value="computer">Computer</option>
                 </select>
               </div>
+              @if(d.is_owner||d.managed_by_me){
+                <section class="wake-panel" aria-label="Wake-on-LAN settings" data-testid="wake-settings">
+                  <div class="wake-panel-head">
+                    <div><span class="section-eyebrow">REMOTE POWER / WAKE-ON-LAN</span><strong>Wake this device</strong><p>Save the device's Ethernet MAC and choose another online CommandCore device on the same network to send the magic packet. Works while the target Agent is offline.</p></div>
+                    <span class="wake-config-state">{{d.wake_config?'Configured':'Not configured'}}</span>
+                  </div>
+                  <div class="wake-fields">
+                    <label>Ethernet MAC address<input type="text" [ngModel]="wakeMac" (ngModelChange)="wakeMac=$event" placeholder="02:11:22:33:44:55" aria-label="Wake target MAC address" autocomplete="off" spellcheck="false"/></label>
+                    <label>Wake relay device<select [ngModel]="wakeRelay" (ngModelChange)="wakeRelay=$event" aria-label="Wake relay device"><option value="">Choose an online device</option>@for(source of wakeRelays(d);track source.id){<option [value]="source.id">{{source.display_name}} — {{deviceOnline(source)?'Online':'Offline'}}</option>}</select></label>
+                    <label>LAN broadcast address<input type="text" [ngModel]="wakeBroadcast" (ngModelChange)="wakeBroadcast=$event" placeholder="192.168.1.255" aria-label="Wake LAN broadcast address" autocomplete="off" spellcheck="false"/></label>
+                  </div>
+                  <div class="wake-panel-actions">
+                    <button type="button" class="primary-small" [disabled]="wakeBusy()||!wakeMac.trim()||!wakeRelay" (click)="saveWakeConfig()">{{wakeBusy()?'Saving…':'Save wake settings'}}</button>
+                    @if(d.wake_config){<button type="button" class="subtle-action" [disabled]="wakeBusy()" (click)="removeWakeConfig()">Remove settings</button>}
+                  </div>
+                  @if(wakeError()){<p class="wake-error" role="alert">{{wakeError()}}</p>}
+                  @if(wakeNotice()){<p class="wake-feedback" role="status">{{wakeNotice()}}</p>}
+                  <p class="wake-footnote">The relay must stay online and allow commands. Sending a packet does not guarantee the target hardware will wake; Wake-on-LAN must be enabled on that computer.</p>
+                </section>
+              }
               <div class="details-divider"></div>
               <div class="section-eyebrow">AGENT / IDENTITY</div>
               <div class="identity-grid">
