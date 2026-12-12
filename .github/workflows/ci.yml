@@ -148,7 +148,18 @@ jobs:
           rustc --version
           cargo --version
       - name: Rust components
-        run: rustup component add rustfmt clippy
+        run: |
+          # GitHub-hosted runners sometimes already contain working Rust
+          # components outside rustup's component registry. Reinstalling an
+          # existing cargo-clippy binary can fail with a file conflict.
+          if ! cargo fmt --version >/dev/null 2>&1; then
+            rustup component add rustfmt
+          fi
+          if ! cargo clippy --version >/dev/null 2>&1; then
+            rustup component add clippy
+          fi
+          cargo fmt --version
+          cargo clippy --version
       - name: Rust format gate
         run: cargo fmt --manifest-path agent/rust/Cargo.toml --check
       - name: Rust compile and unit tests
