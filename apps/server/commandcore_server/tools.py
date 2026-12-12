@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -1206,6 +1207,9 @@ class ToolService:
         if not target_interfaces:
             self.db.mark_wake_discovery(device_id, "no_interface", source=source)
             return {"status": "no_compatible_interface", "candidates": []}
+        if not any(path.get("medium") == "ethernet" for path in target_interfaces):
+            self.db.mark_wake_discovery(device_id, "unsupported_target", source=source)
+            return {"status": "unsupported_target", "candidates": []}
         # Must have a common authorized *manager* (not merely a shared
         # bootstrap registry owner or overlapping RFC1918 address).
         devices = self.db.list_accessible_devices(principal.subject)
@@ -1310,15 +1314,22 @@ class ToolService:
         return {"status": status, "candidates": candidates}
 
     async def auto_discover_wake_tick(self) -> None:
-        """Single lightweight discovery attempt per tick; never suspend."""
-        for row in self.db.discovery_candidates(limit=1):
-            principal = Principal(subject=row["subject"], auth_kind="panel-cookie")
-            try:
-                await self.discover_wake(
-                    principal, str(row["target_id"]), automatic=True
-                )
-            except (ToolError, RuntimeError, ValueError, KeyError):
-                self.db.mark_wake_discovery(str(row["target_id"]), "probe_failed")
+        """Bounded public discovery batch; never causes power changes."""
+        rows = self.db.discovery_candidates(limit=8)
+        semaphore = asyncio.Semaphore(3)
+
+        async def inspect(row: dict[str, Any]) -> None:
+            async with semaphore:
+                principal = Principal(subject=row["subject"], auth_kind="panel-cookie")
+                try:
+                    await self.discover_wake(
+                        principal, str(row["target_id"]), automatic=True
+                    )
+                except (ToolError, RuntimeError, ValueError, KeyError):
+                    self.db.mark_wake_discovery(str(row["target_id"]), "probe_failed")
+
+        if rows:
+            await asyncio.gather(*(inspect(row) for row in rows))
 
     async def send_wake(self, principal: Principal, device_id: str) -> dict[str, Any]:
         device = self._managed_power_target(principal, device_id)
