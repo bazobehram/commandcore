@@ -99,6 +99,7 @@ export class App implements OnInit, OnDestroy {
    'no_relay':'No authorized online relay found.',
    'no_authorized_online_relay':'No authorized online relay found.',
    'network_mismatch':'No matching local network detected.',
+   'unsupported_target':'No eligible Ethernet wake target detected. Wi-Fi can still act as a relay.',
    'ambiguous_relay':'Multiple possible routes — choose in Advanced settings.',
    'no_interface':'No compatible active Ethernet interface detected.',
    'no_compatible_interface':'No compatible active Ethernet interface detected.',

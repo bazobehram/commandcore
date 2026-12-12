@@ -521,7 +521,7 @@ class Database:
             self.conn.commit()
         return cur.rowcount > 0
 
-    def discovery_candidates(self, limit: int = 3) -> list[dict[str, str]]:
+    def discovery_candidates(self, limit: int = 8) -> list[dict[str, str]]:
         """Only same-manager, mutually granted online pairs; no cross-account mixing."""
         with self.lock:
             rows = self.conn.execute(
@@ -548,7 +548,7 @@ class Database:
                          AND (LOWER(relay.platform) LIKE '%linux%' OR LOWER(relay.platform) LIKE '%win%')
                      )
                    ORDER BY COALESCE(x.last_attempt_at,0), t.created_at LIMIT ?""",
-                (time.time() - 1800, max(1, min(3, limit))),
+                (time.time() - 1800, max(1, min(8, limit))),
             ).fetchall()
         return [dict(row) for row in rows]
 

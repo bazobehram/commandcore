@@ -391,3 +391,72 @@ def test_discovery_atomic_guard_never_overwrites_manual_config(monkeypatch, tmp_
         main.db.get_wake_config("owner-one", target)["mac_address"]
         == "02:33:44:55:66:77"
     )
+
+
+def test_wifi_only_target_is_explicitly_unsupported(monkeypatch, tmp_path):
+    main = _server(monkeypatch, tmp_path)
+    target = _device(main)
+    relay = _device(main)
+    manager(main, "wifi-user", target, relay)
+    monkeypatch.setattr(
+        main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
+    )
+    dispatch = AsyncMock(
+        return_value=SimpleNamespace(
+            status="ok",
+            exit_code=0,
+            stdout=snapshot("192.168.1.25", "02:11:22:33:44:55", iface="wlp9s9"),
+        )
+    )
+    monkeypatch.setattr(main.agents, "dispatch", dispatch)
+    result = asyncio.run(
+        main.tools.discover_wake(
+            Principal(
+                "wifi-user", auth_kind="oauth2", scopes=("commandcore:standard",)
+            ),
+            target,
+        )
+    )
+    assert result["status"] == "unsupported_target"
+    assert dispatch.await_count == 1
+    assert main.db.get_wake_config("owner-one", target) is None
+    assert main.db.power_policy("owner-one", target)["auto_suspend_enabled"] is False
+
+
+def test_background_discovers_multiple_managers_per_tick(monkeypatch, tmp_path):
+    main = _server(monkeypatch, tmp_path)
+    t1, r1, t2, r2 = (_device(main) for _ in range(4))
+    manager(main, "user-one", t1, r1)
+    manager(main, "user-two", t2, r2)
+    network = {
+        t1: snapshot("192.168.8.25", "02:11:22:33:44:55"),
+        r1: snapshot("192.168.8.33", "02:aa:bb:cc:dd:ee", iface="wlp9s0"),
+        t2: snapshot("192.168.9.25", "02:11:22:33:44:66"),
+        r2: snapshot("192.168.9.33", "02:aa:bb:cc:dd:ff", iface="wlp9s1"),
+    }
+    for device_id in network:
+        main.db.mark_online(
+            device_id,
+            ip=None,
+            agent_version="1",
+            capabilities={},
+            agent_protocol_version="1",
+        )
+    monkeypatch.setattr(
+        main.agents, "online_device_ids", AsyncMock(return_value=list(network))
+    )
+
+    async def dispatch(**kwargs):
+        return SimpleNamespace(
+            status="ok", exit_code=0, stdout=network[kwargs["device"]["id"]]
+        )
+
+    monkeypatch.setattr(main.agents, "dispatch", AsyncMock(side_effect=dispatch))
+    assert len(main.db.discovery_candidates(limit=8)) == 4
+    asyncio.run(main.tools.auto_discover_wake_tick())
+    assert main.db.get_wake_config("owner-one", t1)["relay_device_id"] == r1
+    assert main.db.get_wake_config("owner-one", t2)["relay_device_id"] == r2
+    assert main.db.get_wake_config("owner-one", r1) is None
+    assert main.db.get_wake_config("owner-one", r2) is None
+    assert main.db.power_policy("owner-one", t1)["auto_suspend_enabled"] is False
+    assert main.db.power_policy("owner-one", t2)["auto_suspend_enabled"] is False

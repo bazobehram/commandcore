@@ -367,13 +367,14 @@ def _audit_admin(
 
 
 async def automatic_wake_discovery_monitor() -> None:
-    await asyncio.sleep(45)
+    # Short startup delay, then bounded batches without overlapping ticks.
+    await asyncio.sleep(10)
     while True:
         try:
             await tools.auto_discover_wake_tick()
         except Exception:
             power_logger.exception("Wake discovery monitor failed")
-        await asyncio.sleep(300)
+        await asyncio.sleep(45)
 
 
 async def automatic_suspend_monitor() -> None:
