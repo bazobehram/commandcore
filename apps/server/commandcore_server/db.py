@@ -453,6 +453,105 @@ class Database:
                 is not None
             )
 
+    def wake_discovery(self, owner_id: str, device_id: str) -> dict[str, Any] | None:
+        with self.lock:
+            row = self.conn.execute(
+                """SELECT x.status, x.source, x.last_attempt_at
+                   FROM device_wake_discovery x
+                   JOIN devices d ON d.id=x.device_id
+                   WHERE d.id=? AND d.owner_id=? AND d.revoked_at IS NULL""",
+                (device_id, owner_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def mark_wake_discovery(
+        self, device_id: str, status: str, *, source: str = "automatic"
+    ) -> None:
+        if status not in {
+            "configured",
+            "no_relay",
+            "ambiguous_relay",
+            "network_mismatch",
+            "unsupported_target",
+            "no_interface",
+            "not_available",
+            "no_permission",
+            "probe_failed",
+            "manual_required",
+        }:
+            raise ValueError("invalid_wake_discovery_status")
+        if source not in {"automatic", "manual", "user-requested"}:
+            raise ValueError("invalid_wake_discovery_source")
+        now = time.time()
+        with self.lock:
+            self.conn.execute(
+                """INSERT INTO device_wake_discovery
+                   (device_id,last_attempt_at,status,source,updated_at)
+                   VALUES(?,?,?,?,?)
+                   ON CONFLICT(device_id) DO UPDATE SET
+                     last_attempt_at=excluded.last_attempt_at,
+                     status=excluded.status, source=excluded.source,
+                     updated_at=excluded.updated_at""",
+                (device_id, now, status, source, now),
+            )
+            self.conn.commit()
+
+    def claim_wake_discovery(
+        self, device_id: str, cooldown_seconds: int = 1800
+    ) -> bool:
+        """Atomic throttle: prevent concurrent workers reprobing the same target."""
+        now = time.time()
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT last_attempt_at FROM device_wake_discovery WHERE device_id=?",
+                (device_id,),
+            ).fetchone()
+            if row and row["last_attempt_at"] > now - cooldown_seconds:
+                return False
+            cur = self.conn.execute(
+                """INSERT INTO device_wake_discovery
+                   (device_id,last_attempt_at,status,source,updated_at)
+                   VALUES(?,?,?,?,?)
+                   ON CONFLICT(device_id) DO UPDATE SET
+                     last_attempt_at=excluded.last_attempt_at,
+                     status=excluded.status,source=excluded.source,
+                     updated_at=excluded.updated_at""",
+                (device_id, now, "not_available", "automatic", now),
+            )
+            self.conn.commit()
+        return cur.rowcount > 0
+
+    def discovery_candidates(self, limit: int = 3) -> list[dict[str, str]]:
+        """Only same-manager, mutually granted online pairs; no cross-account mixing."""
+        with self.lock:
+            rows = self.conn.execute(
+                """SELECT DISTINCT t.id AS target_id, t.owner_id, m.subject
+                   FROM devices t
+                   JOIN device_managers m ON m.device_id=t.id
+                   JOIN device_grants g ON g.device_id=t.id AND g.subject=m.subject
+                   LEFT JOIN device_wake_configs w ON w.device_id=t.id
+                   LEFT JOIN device_wake_discovery x ON x.device_id=t.id
+                   WHERE w.device_id IS NULL AND t.revoked_at IS NULL
+                     AND t.status='online' AND t.permission_profile != 'READ_ONLY'
+                     AND g.max_permission_profile != 'READ_ONLY'
+                     AND (LOWER(t.platform) LIKE '%linux%' OR LOWER(t.platform) LIKE '%win%')
+                     AND (x.last_attempt_at IS NULL OR x.last_attempt_at<?)
+                     AND EXISTS (
+                       SELECT 1 FROM devices relay
+                       JOIN device_managers rm ON rm.device_id=relay.id
+                       JOIN device_grants rg ON rg.device_id=relay.id AND rg.subject=m.subject
+                       WHERE relay.id!=t.id AND relay.owner_id=t.owner_id
+                         AND relay.revoked_at IS NULL AND relay.status='online'
+                         AND rm.subject=m.subject
+                         AND relay.permission_profile != 'READ_ONLY'
+                         AND rg.max_permission_profile != 'READ_ONLY'
+                         AND (LOWER(relay.platform) LIKE '%linux%' OR LOWER(relay.platform) LIKE '%win%')
+                     )
+                   ORDER BY COALESCE(x.last_attempt_at,0), t.created_at LIMIT ?""",
+                (time.time() - 1800, max(1, min(3, limit))),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_wake_config(self, owner_id: str, device_id: str) -> dict[str, Any] | None:
         """Return wake settings only when the target belongs to this owner."""
         with self.lock:
@@ -473,6 +572,7 @@ class Database:
         relay_device_id: str,
         mac_address: str,
         broadcast_address: str,
+        only_if_unconfigured: bool = False,
     ) -> dict[str, Any]:
         """Both devices must be owned by the same account and not revoked."""
         with self.lock:
@@ -487,6 +587,8 @@ class Database:
                    FROM device_wake_configs WHERE device_id=?""",
                 (device_id,),
             ).fetchone()
+            if only_if_unconfigured and old_config is not None:
+                raise ValueError("wake_already_configured")
             wake_path_changed = old_config is None or (
                 old_config["relay_device_id"] != relay_device_id
                 or old_config["mac_address"] != mac_address

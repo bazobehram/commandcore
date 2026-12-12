@@ -366,6 +366,16 @@ def _audit_admin(
     )
 
 
+async def automatic_wake_discovery_monitor() -> None:
+    await asyncio.sleep(45)
+    while True:
+        try:
+            await tools.auto_discover_wake_tick()
+        except Exception:
+            power_logger.exception("Wake discovery monitor failed")
+        await asyncio.sleep(300)
+
+
 async def automatic_suspend_monitor() -> None:
     """Opt-in only; all platform/job/readiness checks fail closed."""
     while True:
@@ -389,6 +399,7 @@ async def lifespan(app: FastAPI):
     tasks = [
         asyncio.create_task(heartbeat_monitor()),
         asyncio.create_task(automatic_suspend_monitor()),
+        asyncio.create_task(automatic_wake_discovery_monitor()),
     ]
     try:
         yield
@@ -706,6 +717,9 @@ def _decorate_agent_update(
         device["wake_config"] = db.get_wake_config(
             device["owner_id"], str(device["id"])
         )
+        device["wake_discovery"] = db.wake_discovery(
+            device["owner_id"], str(device["id"])
+        )
         device["power_policy"] = db.power_policy(device["owner_id"], str(device["id"]))
     # Don't leak release manifest URLs to untrusted panel inputs. All update
     # dispatches use the configured server URL, never a client-submitted URL.
@@ -911,6 +925,18 @@ def _wake_managed_device(principal: Principal, device_id: str) -> dict[str, Any]
     ):
         return device
     raise HTTPException(404, "device not found")
+
+
+@app.post("/api/devices/{device_id}/wake-discover")
+async def discover_device_wake(
+    device_id: str, principal: Principal = Depends(require_principal)
+) -> dict[str, Any]:
+    _wake_managed_device(principal, device_id)
+    try:
+        result = await tools.discover_wake(principal, device_id)
+    except ToolError as exc:
+        raise HTTPException(403 if "permission" in exc.code else 409, exc.code) from exc
+    return {"ok": True, **result}
 
 
 @app.get("/api/devices/{device_id}/wake-config")

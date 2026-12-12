@@ -18,7 +18,7 @@ def test_baseline_is_unchanged():
 
     baseline = json.loads(gate.BASELINE.read_text())
     assert gate.check(gate.snapshot(gate.TOOL_DEFINITIONS), baseline) == []
-    assert len(gate.TOOL_DEFINITIONS) == 53
+    assert len(gate.TOOL_DEFINITIONS) == 54
     assert {"activity.feed", "activity.watch", "commandcore.watch"} <= set(baseline)
 
 

@@ -180,9 +180,17 @@
               @if(d.is_owner||d.managed_by_me){
                 <section class="wake-panel" aria-label="Wake-on-LAN settings" data-testid="wake-settings">
                   <div class="wake-panel-head">
-                    <div><span class="section-eyebrow">REMOTE POWER / WAKE-ON-LAN</span><strong>Wake this device</strong><p>Save the device's Ethernet MAC and choose another online CommandCore device on the same network to send the magic packet. Works while the target Agent is offline.</p></div>
+                    <div><span class="section-eyebrow">REMOTE POWER / WAKE-ON-LAN</span><strong>Wake this device</strong><p>CommandCore discovers an eligible network interface and an authorized wake relay automatically. No manual MAC address entry is needed on supported networks.</p></div>
                     <span class="wake-config-state">{{d.wake_config?'Configured':'Not configured'}}</span>
                   </div>
+                  <div class="wake-auto-discovery">
+                    <div><strong>Automatic discovery</strong><p>{{wakeDiscoveryLabel()}}</p>
+                    </div>
+                    <button type="button" class="primary-small" data-testid="wake-discover" [disabled]="wakeDiscoverBusy()||!deviceOnline(d)||!!d.wake_config" (click)="discoverWakeConfig()">{{wakeDiscoverBusy()?'Detecting…':d.wake_config?'Configured':'Detect automatically'}}</button>
+                  </div>
+                  <details class="wake-advanced" data-testid="wake-advanced">
+                    <summary>Advanced manual configuration</summary>
+                    <p class="wake-footnote">Use manual settings only if automatic discovery cannot identify the right interface or relay.</p>
                   <div class="wake-fields">
                     <label>Ethernet MAC address<input type="text" [ngModel]="wakeMac" (ngModelChange)="wakeMac=$event" placeholder="02:11:22:33:44:55" aria-label="Wake target MAC address" autocomplete="off" spellcheck="false"/></label>
                     <label>Wake relay device<select [ngModel]="wakeRelay" (ngModelChange)="wakeRelay=$event" aria-label="Wake relay device"><option value="">Choose an online device</option>@for(source of wakeRelays(d);track source.id){<option [value]="source.id">{{source.display_name}} — {{deviceOnline(source)?'Online':'Offline'}}</option>}</select></label>
@@ -192,6 +200,7 @@
                     <button type="button" class="primary-small" [disabled]="wakeBusy()||!wakeMac.trim()||!wakeRelay" (click)="saveWakeConfig()">{{wakeBusy()?'Saving…':'Save wake settings'}}</button>
                     @if(d.wake_config){<button type="button" class="subtle-action" [disabled]="wakeBusy()" (click)="removeWakeConfig()">Remove settings</button>}
                   </div>
+                  </details>
                   @if(wakeError()){<p class="wake-error" role="alert">{{wakeError()}}</p>}
                   @if(wakeNotice()){<p class="wake-feedback" role="status">{{wakeNotice()}}</p>}
                   <p class="wake-footnote">The relay must stay online and allow commands. Sending a packet does not guarantee the target hardware will wake; Wake-on-LAN must be enabled on that computer.</p>

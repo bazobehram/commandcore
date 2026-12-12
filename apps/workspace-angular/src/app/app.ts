@@ -6,9 +6,12 @@ import { SessionEpoch, isUnauthorized } from './session-epoch';
 import { deviceDisplayRole, deviceDisplayType, deviceDisplayOS, deviceDisplayOSSymbol, isDeviceDisplayRole } from './device-presentation';
 
 type View = 'workspace'|'hardware'|'activity'|'access'|'files';
+type WakeCandidate = { relay_device_id:string; relay_name:string; mac_address:string; broadcast_address:string; network:string };
+type WakeDiscoveryResult = { status:string; wake_config?:Device['wake_config']; candidates?:WakeCandidate[]; message?:string };
 type Device = {
  id:string; display_name:string; hostname?:string; platform?:string; architecture?:string;
  wake_config?:{mac_address:string;relay_device_id:string;broadcast_address:string;updated_at?:string}|null;
+ wake_discovery?:{status:string;source:string;last_attempt_at:number}|null;
  power_policy?:{auto_suspend_enabled:boolean;idle_minutes:number;wake_verified_at?:number|null;updated_at?:number|null};
  status?:string; connected?:boolean; revoked_at?:string|null; is_owner?:boolean; approved_at?:string; agent_protocol_version?:string; key_generation?:number|string; recommended_agent_version?:string; agent_update_available?:boolean; agent_update?:{state?:string;installed_version?:string|null;recommended_version?:string|null;available?:boolean;can_start?:boolean;blockers?:string[]};
  permission_profile?:string; access_max_permission_profile?:string; agent_version?:string; active_jobs?:any[];
@@ -35,6 +38,8 @@ export class App implements OnInit, OnDestroy {
  search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full'); lastRevokedDevice=signal<{name:string;isWindows:boolean}|null>(null);
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
  wakeBusy=signal(false); wakeError=signal(''); wakeNotice=signal('');
+ wakeDiscoverBusy=signal(false); wakeDiscoverState=signal(''); wakeDiscoverCandidates=signal<WakeCandidate[]>([]);
+ private wakeDiscoverySeen=new Set<string>();
  wakeMac=''; wakeBroadcast='255.255.255.255'; wakeRelay='';
  sleepBusy=signal(false); powerPolicyBusy=signal(false);
  autoSuspendEnabled=false; idleMinutes=30;
@@ -58,6 +63,51 @@ export class App implements OnInit, OnDestroy {
  wakeRelays(target:Device):Device[]{
   return this.devices().filter(d=>d.id!==target.id && (d.is_owner||d.managed_by_me) && !d.revoked_at && /linux|win/i.test(d.platform||''));
  }
+ async discoverWakeConfig(background=false){
+  const d=this.selectedDevice();
+  if(!d||( !d.is_owner&&!d.managed_by_me)||!this.deviceOnline(d)||d.wake_config||this.wakeDiscoverBusy())return;
+  if(background&&this.wakeDiscoverySeen.has(d.id))return;
+  this.wakeDiscoverySeen.add(d.id);
+  this.wakeDiscoverBusy.set(true);this.wakeError.set('');this.wakeDiscoverState.set('');
+  const currentId=d.id;
+  try{
+   const result=await request<WakeDiscoveryResult>('/api/devices/'+encodeURIComponent(d.id)+'/wake-discover','POST',{});
+   if(this.selectedDevice()?.id!==currentId)return;
+   this.wakeDiscoverState.set(result.status);
+   const candidates=result.candidates||[];
+   this.wakeDiscoverCandidates.set(candidates);
+   if(result.status==='configured_unverified'){
+     await this.refresh(true);this.loadWakeDraft();
+     this.wakeNotice.set('Wake settings discovered automatically. Verify a real suspend/wake cycle before automatic sleep.');
+   }else if(candidates.length===1){
+     this.wakeMac=candidates[0].mac_address;
+     this.wakeBroadcast=candidates[0].broadcast_address;
+     this.wakeRelay=candidates[0].relay_device_id;
+   }else if(candidates.length>1){
+     this.wakeNotice.set('Several possible wake paths were detected. Select the correct relay below, then save. A shared subnet alone cannot prove devices are on the same LAN.');
+   }else if(!background){
+     this.wakeNotice.set('No safe automatic wake path found. Check that another authorized Agent is online in the same network, or use Advanced manual setup.');
+   }
+  }catch(e){if(!background)this.wakeError.set('Automatic detection failed: '+this.err(e));}
+  finally{this.wakeDiscoverBusy.set(false);}
+ }
+ wakeDiscoveryLabel(){
+  const d=this.selectedDevice();
+  if(d?.wake_config)return 'Wake path configured — physical wake unverified until tested.';
+  const s=this.wakeDiscoverState()||d?.wake_discovery?.status||'';
+  const msg:Record<string,string>={
+   'no_relay':'No authorized online relay found.',
+   'no_authorized_online_relay':'No authorized online relay found.',
+   'network_mismatch':'No matching local network detected.',
+   'ambiguous_relay':'Multiple possible routes — choose in Advanced settings.',
+   'no_interface':'No compatible active Ethernet interface detected.',
+   'no_compatible_interface':'No compatible active Ethernet interface detected.',
+   'probe_failed':'Could not read network interfaces. Check Agent permissions.',
+   'not_available':'Automatic discovery not available yet.',
+   'device_offline':'Device must be online for initial discovery.',
+  };
+  return msg[s]||'Discover Wake-on-LAN settings without entering network addresses.';
+ }
  loadWakeDraft(){
   const c=this.selectedDevice()?.wake_config;
   this.wakeMac=c?.mac_address||'';
@@ -66,6 +116,7 @@ export class App implements OnInit, OnDestroy {
   this.autoSuspendEnabled=this.selectedDevice()?.power_policy?.auto_suspend_enabled||false;
   this.idleMinutes=this.selectedDevice()?.power_policy?.idle_minutes||30;
   this.wakeError.set('');this.wakeNotice.set('');
+  this.wakeDiscoverCandidates.set([]);this.wakeDiscoverState.set('');
  }
  async saveWakeConfig(){
   const d=this.selectedDevice();if(!(d?.is_owner||d?.managed_by_me)||this.wakeBusy())return;
@@ -396,8 +447,8 @@ export class App implements OnInit, OnDestroy {
   }catch(e){if(!this.sessionEpoch.isCurrent(sessionVersion))return;if(isUnauthorized(e))this.endSession('Your session expired. Sign in again to continue.');else if(!quiet)this.message('Devices: '+this.err(e));}
  }
  async move(step:number){const n=this.devices().length;if(!n)return;await this.select((this.selected()+step+n)%n);}
- async select(i:number){this.selected.set(i);this.loadWakeDraft();this.detail.set(null);this.inspect.set(null);this.resetActivity();this.permissionError.set('');this.updateStatus.set('');this.updateError.set('');this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';this.mobileFocusWorkspace();if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
- async show(view:View){this.view.set(view);this.accountMenu.set(false);this.overlay.set('none');this.mobileFocusWorkspace();if(view==='hardware'||(view==='workspace'&&!this.inspect()))await this.loadInspect();if(view==='access')this.onAccess();if(view==='activity'||view==='workspace'||view==='files')await this.loadActivity();}
+ async select(i:number){this.selected.set(i);this.loadWakeDraft();if(this.view()==='hardware')void this.discoverWakeConfig(true);this.detail.set(null);this.inspect.set(null);this.resetActivity();this.permissionError.set('');this.updateStatus.set('');this.updateError.set('');this.permissionChoice=this.ownGrant()||'STANDARD';this.renameValue=this.selectedDevice()?.display_name||'';this.mobileFocusWorkspace();if(this.view()==='workspace'||this.view()==='hardware')await this.loadInspect();if(this.view()==='activity'||this.view()==='workspace')await this.loadActivity();await this.loadSelectedJobs();}
+ async show(view:View){this.view.set(view);this.accountMenu.set(false);this.overlay.set('none');this.mobileFocusWorkspace();if(view==='hardware')void this.discoverWakeConfig(true);if(view==='hardware'||(view==='workspace'&&!this.inspect()))await this.loadInspect();if(view==='access')this.onAccess();if(view==='activity'||view==='workspace'||view==='files')await this.loadActivity();}
  async loadInspect(){const sessionVersion=this.sessionEpoch.snapshot();const device=this.selectedDevice();if(!device)return;if(!this.deviceOnline(device)){this.inspect.set(null);return;}
   const generation=++this.staleInspect;
   try{const result=await request<Inspect>('/api/devices/'+encodeURIComponent(device.id)+'/inspect','POST');if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleInspect&&this.selectedDevice()?.id===device.id)this.inspect.set(result);}catch{if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleInspect)this.inspect.set(null);}

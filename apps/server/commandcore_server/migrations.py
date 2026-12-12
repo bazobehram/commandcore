@@ -254,6 +254,21 @@ def migration_008_device_power_policy(conn: sqlite3.Connection) -> None:
     """)
 
 
+def migration_009_wake_discovery(conn: sqlite3.Connection) -> None:
+    """Keep bounded discovery attempts without collecting LAN inventory."""
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS device_wake_discovery (
+        device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+        last_attempt_at REAL NOT NULL,
+        status TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'automatic',
+        updated_at REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_device_wake_discovery_attempts
+        ON device_wake_discovery(last_attempt_at);
+    """)
+
+
 MIGRATIONS = (
     Migration(1, "baseline_v0_4_schema", migration_001_baseline),
     Migration(2, "device_key_lifecycle", migration_002_device_key_lifecycle),
@@ -267,6 +282,7 @@ MIGRATIONS = (
     Migration(
         8, "device_expected_sleep_and_idle_policy", migration_008_device_power_policy
     ),
+    Migration(9, "wake_network_discovery", migration_009_wake_discovery),
 )
 
 

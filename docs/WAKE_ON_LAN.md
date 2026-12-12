@@ -93,3 +93,29 @@ send layer-2 Wake-on-LAN packets into an unrelated private network. The wake
 relay must remain reachable and capable of reaching the sleeping device's LAN.
 Neither a successful packet send nor the saved state proves a machine can wake
 from every hardware power state.
+
+## Automatic wake discovery (v9)
+
+When a newly enrolled or existing device is online, CommandCore can inspect
+its local network interfaces without altering host networking or power state.
+It looks for an online Linux/Windows relay managed by the same authenticated
+user with a current STANDARD+ command grant. Background probes are throttled.
+
+- The Hardware panel runs discovery on first visit and offers Detect automatically.
+- A background enrollment/online monitor attempts discovery of unconfigured
+  devices with a rate limit.
+- One unique eligible physical Ethernet path saves MAC/broadcast/relay automatically.
+- Zero or several paths leave settings unset, with an Advanced manual fallback.
+- Cross-account comparisons are prohibited even for identical private subnets.
+- A matching subnet is not proof of a shared Layer-2 LAN or working hardware wake.
+- Discovery sends no wake packets, changes no power states, and never enables
+  automatic suspend. Real suspend/wake/Agent reconnection must be verified
+  before unattended sleep is enabled.
+
+Panel API: POST /api/devices/{id}/wake-discover.
+MCP tool: devices.discover_wake.
+Both require authenticated, authorized device management and STANDARD+
+execution capability on the Agent doing read-only network inspection.
+
+The feature is generic for all eligible accounts, not bound to a named host,
+domain, MAC address, or LAN. Unsupported networks retain manual configuration.
