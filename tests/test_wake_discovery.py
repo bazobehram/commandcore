@@ -67,6 +67,7 @@ def test_parse_network_snapshot_and_no_network_scanning():
             "ip_address": "192.168.8.25",
             "network": "192.168.8.0/24",
             "broadcast_address": "192.168.8.255",
+            "medium": "ethernet",
         }
     ]
     assert parse_interfaces(snapshot("8.8.8.8", "02:11:22:33:44:55")) == []
@@ -91,6 +92,16 @@ def test_relay_network_match_requires_same_subnet_and_distinct_nic():
     assert matching_paths(target, good)[0]["broadcast_address"] == "192.168.8.255"
     assert matching_paths(target, wrong) == []
     assert matching_paths(target, target) == []
+
+
+def test_wifi_relay_can_wake_ethernet_target_not_wifi_target():
+    target = parse_interfaces(snapshot("192.168.8.25", "02:11:22:33:44:55"))
+    wifi = parse_interfaces(
+        snapshot("192.168.8.33", "02:aa:bb:cc:dd:ee", iface="wlp9s0")
+    )
+    assert wifi[0]["medium"] == "wifi"
+    assert len(matching_paths(target, wifi)) == 1
+    assert matching_paths(wifi, target) == []
 
 
 def test_probe_commands_have_no_suspend_or_wake_packet_calls():

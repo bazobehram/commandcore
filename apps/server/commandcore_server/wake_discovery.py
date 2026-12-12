@@ -14,7 +14,7 @@ from typing import Any
 from .wake import normalize_broadcast, normalize_mac
 
 # Interface metadata is sourced from the authenticated Agent, never web input.
-# Avoid virtual interfaces, tunnels, and non-Ethernet adapters.
+# Avoid virtual interfaces/tunnels; Wi-Fi may relay to wired sleeping devices.
 _LINUX_PROBE = r"""
 import json, os, subprocess
 def run(args):
@@ -42,8 +42,9 @@ for d in rows:
         continue
     for a in d.get("addr_info",[]):
         if a.get("family")=="inet" and a.get("scope")=="global":
+            medium="wifi" if name.lower().startswith(("wl","wifi")) or os.path.exists("/sys/class/net/"+name+"/wireless") else "ethernet"
             out.append({"mac":mac,"ip":a.get("local"),"prefix":a.get("prefixlen"),
-                        "iface":name})
+                        "iface":name,"medium":medium})
 print("CC_NETWORK_V1:"+json.dumps({"interfaces":out[:16]},separators=(",",":")))
 """
 _WINDOWS_PROBE = r"""
@@ -51,7 +52,8 @@ $ErrorActionPreference='Stop'
 $rows=@()
 foreach($nic in @(Get-NetAdapter | Where-Object {$_.Status -eq 'Up' -and $_.HardwareInterface -eq $true})){
   foreach($a in @(Get-NetIPAddress -InterfaceIndex $nic.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.PrefixOrigin -ne 'WellKnown'})){
-    $rows += @{mac=$nic.MacAddress;ip=$a.IPAddress;prefix=$a.PrefixLength;iface=$nic.Name}
+    $medium=if($nic.NdisPhysicalMedium -match '802.11|Wireless' -or $nic.Name -match 'Wi-Fi|Wireless'){'wifi'}else{'ethernet'}
+    $rows += @{mac=$nic.MacAddress;ip=$a.IPAddress;prefix=$a.PrefixLength;iface=$nic.Name;medium=$medium}
   }
 }
 $body=@{interfaces=@($rows | Select-Object -First 16)} | ConvertTo-Json -Compress -Depth 5
@@ -145,6 +147,9 @@ def parse_interfaces(stdout: str) -> list[dict[str, Any]]:
                 "ip_address": str(address.ip),
                 "network": str(address.network),
                 "broadcast_address": broadcast,
+                "medium": "wifi"
+                if row.get("medium") == "wifi" or iface.startswith(("wl", "wifi"))
+                else "ethernet",
             }
         )
     return valid
@@ -157,7 +162,8 @@ def matching_paths(
     for t in target:
         for r in relay:
             if (
-                t["network"] == r["network"]
+                t.get("medium") == "ethernet"
+                and t["network"] == r["network"]
                 and t["ip_address"] != r["ip_address"]
                 and t["mac_address"] != r["mac_address"]
             ):

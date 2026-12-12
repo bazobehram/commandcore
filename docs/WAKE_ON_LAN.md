@@ -104,7 +104,7 @@ user with a current STANDARD+ command grant. Background probes are throttled.
 - The Hardware panel runs discovery on first visit and offers Detect automatically.
 - A background enrollment/online monitor attempts discovery of unconfigured
   devices with a rate limit.
-- One unique eligible physical Ethernet path saves MAC/broadcast/relay automatically.
+- One unique eligible physical Ethernet target and authorized online relay (Ethernet or Wi-Fi) saves MAC/broadcast/relay automatically.
 - Zero or several paths leave settings unset, with an Advanced manual fallback.
 - Cross-account comparisons are prohibited even for identical private subnets.
 - A matching subnet is not proof of a shared Layer-2 LAN or working hardware wake.
