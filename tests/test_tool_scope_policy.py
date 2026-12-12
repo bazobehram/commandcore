@@ -17,6 +17,8 @@ FULL_ONLY = {
     "package.install",
     "system.reboot",
     "system.shutdown",
+    "devices.suspend",
+    "devices.power_policy",
     "docker.ps",
     "docker.inspect",
     "docker.logs",

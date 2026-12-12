@@ -1,0 +1,59 @@
+# CommandCore device power lifecycle
+
+This public, account-scoped feature never assumes a device lives on the
+CommandCore production LAN or on a specific named host.
+
+## State and shared control
+
+Online means the Agent is connected. Suspended means an authorized sleep request
+preceded a disconnect in a bounded transition window; it is an *expected*
+state rather than proof from hardware sensors. Offline means no known planned
+sleep transition.
+
+Workspace and MCP share the backend for devices.wake (send WoL via authorized
+online relay), devices.suspend (explicitly schedule sleep), and
+devices.power_policy (read/configure opt-in inactivity sleep).
+
+When an MCP command arrives for a known suspended device, CommandCore sends
+Wake-on-LAN and responds with device_waking. The AI client should poll
+devices.info and retry the command only after the Agent reconnects.
+This avoids silently queuing non-idempotent writes and double execution.
+
+## General network support
+
+A public cloud server cannot reliably broadcast WoL packets into arbitrary
+private home networks. Users configure an online relay in the target's LAN
+or a network able to reach the target. No relay or no authorization means
+no wake. This is not tied to the developer's personal computers or Netti.
+
+## Optional automatic inactivity sleep
+
+Default OFF. Manual suspend supports Linux and Windows. Automatic sleep currently
+supports Linux only and requires:
+
+1. A configured and currently reachable Wake-on-LAN relay.
+2. A previously observed successful physical recovery (Agent reconnect after
+   the authorized wake).
+3. Explicit owner or manager authorization and FULL_CONTROL on the target.
+4. An opt-in inactivity interval of 15 to 240 minutes (suggested 30).
+5. No recent or active CommandCore jobs or attached user sessions.
+6. The local read-only safety probe passing CPU-load, network listener,
+   running Docker containers, systemd inhibitor and workload-process checks.
+
+Any unknown, failed, or busy condition blocks automatic sleep. The policy
+does not guarantee a server with active applications will ever qualify.
+Machines with unreliable firmware sleep/wake should keep it disabled.
+
+The Wake-on-LAN packet is not the same thing as an ordinary ping. Sending
+a packet does not establish that the hardware actually woke; only the
+subsequent authenticated Agent reconnect verifies online availability.
+
+## API
+
+POST /api/devices/{id}/wake
+POST /api/devices/{id}/suspend — confirm, optional dry_run
+GET /api/devices/{id}/power-policy
+PUT /api/devices/{id}/power-policy — enabled, idle_minutes, confirm
+
+No device is automatically suspended by feature deployment alone. All
+authorization and audit boundaries apply equally to panel and MCP requests.

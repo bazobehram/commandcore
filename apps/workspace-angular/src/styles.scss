@@ -605,3 +605,20 @@ html[data-theme="dark"] .wake-config-state{background:#253e50;border-color:#415a
 html[data-theme="dark"] .wake-fields input,html[data-theme="dark"] .wake-fields select{background:#162535;border-color:#41556a;color:#e1eef8}
 @media(max-width:900px){.wake-fields{grid-template-columns:1fr 1fr}.wake-fields label:last-child{grid-column:1/-1}}
 @media(max-width:520px){.wake-panel{padding:16px}.wake-panel-head{flex-direction:column}.wake-fields{grid-template-columns:1fr}.wake-fields label:last-child{grid-column:auto}.wake-action{padding:8px 11px;font-size:10px}}
+
+/* Device power state and opt-in idle policy */
+.pill-online.is-suspended{color:#a16c20;background:#fff0d4}
+.device-status.is-suspended{color:#a16c20}
+.device-status.is-suspended i{background:#e3a73e}
+.wake-sleep{background:#f5f5f5;color:#52667a;border-color:#c9d7e5}
+.power-idle-divider{height:1px;background:#d6e3ee;margin:22px 0}
+.power-policy-controls{display:flex;gap:14px;align-items:end;flex-wrap:wrap;margin-top:14px}
+.power-policy-toggle{display:flex;align-items:center;gap:9px;color:#365b78;font-size:12px;font-weight:650;min-height:40px}
+.power-policy-toggle input{accent-color:#397f9f;width:16px;height:16px}
+.power-policy-time{display:flex;flex-direction:column;gap:5px;font-size:11px;color:#546f87}
+.power-policy-time input{max-width:104px;border:1px solid #ccdce9;border-radius:8px;padding:8px 9px;background:#fff;color:#375a75}
+html[data-theme="dark"] .pill-online.is-suspended{background:#4b3517;color:#edc983}
+html[data-theme="dark"] .device-status.is-suspended{color:#edc983}
+html[data-theme="dark"] .power-idle-divider{background:#38506a}
+html[data-theme="dark"] .power-policy-toggle,html[data-theme="dark"] .power-policy-time{color:#c9d9e8}
+html[data-theme="dark"] .power-policy-time input{background:#1d2b3b;border-color:#42566a;color:#e2f1ff}
