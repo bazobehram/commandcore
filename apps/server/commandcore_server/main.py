@@ -871,7 +871,9 @@ def _wake_managed_device(principal: Principal, device_id: str) -> dict[str, Any]
         raise HTTPException(409, "device revoked")
     if device["owner_id"] == principal.subject:
         if principal.auth_kind not in {
-            "bootstrap-bearer", "panel-cookie", "oauth2-panel"
+            "bootstrap-bearer",
+            "panel-cookie",
+            "oauth2-panel",
         } and not scope_allows(principal.scopes, ADMIN_SCOPE):
             raise HTTPException(403, "admin scope required")
         return device
@@ -917,7 +919,8 @@ async def set_device_wake_config(
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     _audit_admin(
-        principal, tool="admin.device.wake_config",
+        principal,
+        tool="admin.device.wake_config",
         device_id=device_id,
         arguments={"relay_device_id": req.relay_device_id, "method": "wol"},
         risk="medium",
@@ -932,8 +935,11 @@ async def delete_device_wake_config(
     device = _wake_managed_device(principal, device_id)
     db.delete_wake_config(device["owner_id"], device_id)
     _audit_admin(
-        principal, tool="admin.device.wake_config_deleted",
-        device_id=device_id, arguments={}, risk="medium",
+        principal,
+        tool="admin.device.wake_config_deleted",
+        device_id=device_id,
+        arguments={},
+        risk="medium",
     )
     return {"ok": True}
 
@@ -991,9 +997,12 @@ async def wake_device(
         )
     except (RuntimeError, ValueError) as exc:
         _audit_admin(
-            principal, tool="admin.device.wake", device_id=device_id,
+            principal,
+            tool="admin.device.wake",
+            device_id=device_id,
             arguments={"relay_device_id": relay_id, "method": "wol"},
-            status="error", risk="medium",
+            status="error",
+            risk="medium",
         )
         raise HTTPException(409, "wake_relay_dispatch_failed") from exc
     if (
@@ -1002,13 +1011,18 @@ async def wake_device(
         or "WOL_SENT" not in receipt.stdout
     ):
         _audit_admin(
-            principal, tool="admin.device.wake", device_id=device_id,
+            principal,
+            tool="admin.device.wake",
+            device_id=device_id,
             arguments={"relay_device_id": relay_id, "method": "wol"},
-            status="error", risk="medium",
+            status="error",
+            risk="medium",
         )
         raise HTTPException(502, "wake_packet_delivery_failed")
     _audit_admin(
-        principal, tool="admin.device.wake", device_id=device_id,
+        principal,
+        tool="admin.device.wake",
+        device_id=device_id,
         arguments={"relay_device_id": relay_id, "method": "wol"},
         risk="medium",
     )

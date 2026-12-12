@@ -445,10 +445,13 @@ class Database:
 
     def is_device_manager(self, subject: str, device_id: str) -> bool:
         with self.lock:
-            return self.conn.execute(
-                "SELECT 1 FROM device_managers WHERE subject=? AND device_id=?",
-                (subject, device_id),
-            ).fetchone() is not None
+            return (
+                self.conn.execute(
+                    "SELECT 1 FROM device_managers WHERE subject=? AND device_id=?",
+                    (subject, device_id),
+                ).fetchone()
+                is not None
+            )
 
     def get_wake_config(self, owner_id: str, device_id: str) -> dict[str, Any] | None:
         """Return wake settings only when the target belongs to this owner."""
@@ -477,10 +480,7 @@ class Database:
                 "SELECT id FROM devices WHERE owner_id=? AND revoked_at IS NULL AND id IN (?, ?)",
                 (owner_id, device_id, relay_device_id),
             ).fetchall()
-            if (
-                device_id == relay_device_id
-                or len(rows) != 2
-            ):
+            if device_id == relay_device_id or len(rows) != 2:
                 raise ValueError("invalid_wake_relay")
             now = now_iso()
             self.conn.execute(

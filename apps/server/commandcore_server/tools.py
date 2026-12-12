@@ -1046,9 +1046,7 @@ class ToolService:
             return device
         return {
             **device,
-            "wake_config": self.db.get_wake_config(
-                device["owner_id"], device["id"]
-            ),
+            "wake_config": self.db.get_wake_config(device["owner_id"], device["id"]),
         }
 
     def _approval_ledger(self) -> ApprovalLedger:
@@ -1448,10 +1446,11 @@ class ToolService:
                 if args.get("device_ref"):
                     try:
                         return {
-                             "device": self._owner_wake_metadata(
-                                principal, self.db.resolve_accessible_device(
+                            "device": self._owner_wake_metadata(
+                                principal,
+                                self.db.resolve_accessible_device(
                                     principal.subject, str(args["device_ref"])
-                                )
+                                ),
                             )
                         }
                     except (KeyError, ValueError, PermissionError) as exc:

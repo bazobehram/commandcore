@@ -1,4 +1,5 @@
 """Owner-managed Wake-on-LAN configuration and safe packet commands."""
+
 from __future__ import annotations
 
 import ipaddress
@@ -43,22 +44,22 @@ def wake_command(*, platform: str, mac_address: str, broadcast_address: str) -> 
         array = ",".join(f"0x{o:02x}" for o in octets)
         return (
             "powershell -NoProfile -NonInteractive -Command "
-            f"\"$m=[byte[]]({array});"
+            f'"$m=[byte[]]({array});'
             "$p=([byte[]](0xFF)*6)+($m*16);"
             "$s=New-Object System.Net.Sockets.UdpClient;"
             "$s.EnableBroadcast=$true;"
             f"for($i=0;$i -lt 3;$i++){{[void]$s.Send($p,$p.Length,'{broadcast}',9);"
             "Start-Sleep -Milliseconds 250};"
-            "$s.Close();Write-Output WOL_SENT\""
+            '$s.Close();Write-Output WOL_SENT"'
         )
     if "linux" not in platform.lower():
         raise ValueError("unsupported_wake_relay_platform")
     hex_mac = mac.replace(":", "")
     return (
         "python3 -c 'import socket,time;"
-        f"m=bytes.fromhex(\"{hex_mac}\");p=bytes([255])*6+m*16;"
+        f'm=bytes.fromhex("{hex_mac}");p=bytes([255])*6+m*16;'
         "s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);"
         "s.setsockopt(socket.SOL_SOCKET,socket.SO_BROADCAST,1);"
-        f"[(s.sendto(p,(\"{broadcast}\",9)),time.sleep(.25)) for _ in range(3)];"
-        "s.close();print(\"WOL_SENT\")'"
+        f'[(s.sendto(p,("{broadcast}",9)),time.sleep(.25)) for _ in range(3)];'
+        's.close();print("WOL_SENT")\''
     )
