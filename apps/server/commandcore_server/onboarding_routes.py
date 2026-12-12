@@ -393,6 +393,9 @@ def install_routes(
             if device:
                 device["connected"] = device["id"] in online
                 device["managed_by_me"] = True
+                device["wake_config"] = db.get_wake_config(
+                    device["owner_id"], device["id"]
+                )
                 device["grants"] = db.list_device_grants(
                     settings.bootstrap_subject, device["id"]
                 )

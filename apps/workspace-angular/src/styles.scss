@@ -575,3 +575,33 @@ html[data-theme="dark"] .health-warning{background:rgba(217,154,43,.16);border-c
 .lifecycle-cmd-group label{font-size:12px;font-weight:600;color:var(--muted)}
 :root[data-theme="dark"] .revoked-lifecycle-banner{background:rgba(15,23,42,.85);border-color:rgba(148,163,184,.25)}
 :root[data-theme="dark"] .lifecycle-card{background:rgba(30,41,59,.65);border-color:rgba(148,163,184,.22)}
+
+/* Owner-scoped remote wake settings. Does not issue any sleep/shutdown action. */
+.wake-action{display:inline-flex;align-items:center;gap:7px;border:1px solid #8dbed5;background:#e7f6ff;color:#1b6986;font-size:11px;font-weight:750;padding:9px 14px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:background .18s,border-color .18s}
+.wake-action:not(:disabled):hover{background:#d8f1ff;border-color:#59a8c9}
+.wake-action:disabled{opacity:.55;cursor:default}
+.wake-action span{font-size:16px;line-height:1}
+.wake-setup{background:transparent;color:#59738c;border-color:#d7e4ee}
+.wake-panel{margin:26px 0 0;padding:23px;border:1px solid #c7ddeb;border-radius:14px;background:linear-gradient(145deg,#f7fcff,#f0f7fd)}
+.wake-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.wake-panel-head strong{display:block;font-size:17px;margin-top:7px;color:#214768}
+.wake-panel-head p{max-width:550px;color:#69849a;font-size:12px;line-height:1.65;margin:7px 0 0}
+.wake-config-state{border-radius:999px;white-space:nowrap;background:#e3eff9;border:1px solid #c8dbe8;padding:6px 11px;font-size:10px;color:#4d718c;font-weight:750}
+.wake-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:20px}
+.wake-fields label{display:flex;flex-direction:column;gap:7px;color:#4f6c86;font-size:11px;font-weight:700}
+.wake-fields input,.wake-fields select{min-width:0;width:100%;border:1px solid #cedfeb;border-radius:9px;padding:11px 12px;background:#fff;color:#294a63;font-size:12px;outline:none}
+.wake-fields input:focus,.wake-fields select:focus{border-color:#629bbb;box-shadow:0 0 0 3px #83b9d42e}
+.wake-panel-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:18px}
+.wake-panel-actions .subtle-action{padding:8px 10px}
+.wake-error{color:#a63b45;font-size:12px;margin:10px 0 0}
+.wake-feedback{color:#217a57;font-size:12px;margin:10px 0 0}
+.wake-footnote{color:#8093a4;font-size:11px;line-height:1.6;margin:14px 0 0}
+html[data-theme="dark"] .wake-action{background:#153746;border-color:#2e708c;color:#9bdcf1}
+html[data-theme="dark"] .wake-setup{background:transparent;border-color:#41536b;color:#c0d4e5}
+html[data-theme="dark"] .wake-panel{background:linear-gradient(145deg,#162639,#1d2b3b);border-color:#34516a}
+html[data-theme="dark"] .wake-panel-head strong,html[data-theme="dark"] .wake-fields label{color:#d4e4f2}
+html[data-theme="dark"] .wake-panel-head p,html[data-theme="dark"] .wake-footnote{color:#98adc1}
+html[data-theme="dark"] .wake-config-state{background:#253e50;border-color:#415a6d;color:#b5d0e4}
+html[data-theme="dark"] .wake-fields input,html[data-theme="dark"] .wake-fields select{background:#162535;border-color:#41556a;color:#e1eef8}
+@media(max-width:900px){.wake-fields{grid-template-columns:1fr 1fr}.wake-fields label:last-child{grid-column:1/-1}}
+@media(max-width:520px){.wake-panel{padding:16px}.wake-panel-head{flex-direction:column}.wake-fields{grid-template-columns:1fr}.wake-fields label:last-child{grid-column:auto}.wake-action{padding:8px 11px;font-size:10px}}

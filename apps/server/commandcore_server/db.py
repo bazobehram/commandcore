@@ -443,6 +443,78 @@ class Database:
             self.conn.commit()
             return cur.rowcount == 1
 
+    def is_device_manager(self, subject: str, device_id: str) -> bool:
+        with self.lock:
+            return self.conn.execute(
+                "SELECT 1 FROM device_managers WHERE subject=? AND device_id=?",
+                (subject, device_id),
+            ).fetchone() is not None
+
+    def get_wake_config(self, owner_id: str, device_id: str) -> dict[str, Any] | None:
+        """Return wake settings only when the target belongs to this owner."""
+        with self.lock:
+            row = self.conn.execute(
+                """SELECT w.mac_address, w.broadcast_address, w.relay_device_id,
+                          w.updated_at
+                   FROM device_wake_configs w JOIN devices d ON d.id=w.device_id
+                   WHERE d.id=? AND d.owner_id=? AND d.revoked_at IS NULL""",
+                (device_id, owner_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_wake_config(
+        self,
+        owner_id: str,
+        device_id: str,
+        *,
+        relay_device_id: str,
+        mac_address: str,
+        broadcast_address: str,
+    ) -> dict[str, Any]:
+        """Both devices must be owned by the same account and not revoked."""
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id FROM devices WHERE owner_id=? AND revoked_at IS NULL AND id IN (?, ?)",
+                (owner_id, device_id, relay_device_id),
+            ).fetchall()
+            if (
+                device_id == relay_device_id
+                or len(rows) != 2
+            ):
+                raise ValueError("invalid_wake_relay")
+            now = now_iso()
+            self.conn.execute(
+                """INSERT INTO device_wake_configs
+                   (device_id, relay_device_id, mac_address, broadcast_address, updated_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(device_id) DO UPDATE SET
+                     relay_device_id=excluded.relay_device_id,
+                     mac_address=excluded.mac_address,
+                     broadcast_address=excluded.broadcast_address,
+                     updated_at=excluded.updated_at""",
+                (device_id, relay_device_id, mac_address, broadcast_address, now),
+            )
+            self.conn.commit()
+        return {
+            "relay_device_id": relay_device_id,
+            "mac_address": mac_address,
+            "broadcast_address": broadcast_address,
+            "updated_at": now,
+        }
+
+    def delete_wake_config(self, owner_id: str, device_id: str) -> bool:
+        with self.lock:
+            cur = self.conn.execute(
+                """DELETE FROM device_wake_configs
+                   WHERE device_id=? AND EXISTS (
+                     SELECT 1 FROM devices
+                     WHERE id=? AND owner_id=? AND revoked_at IS NULL
+                   )""",
+                (device_id, device_id, owner_id),
+            )
+            self.conn.commit()
+        return cur.rowcount > 0
+
     def approve_device(self, owner_id: str, device_id: str) -> bool:
         with self.lock:
             cur = self.conn.execute(
