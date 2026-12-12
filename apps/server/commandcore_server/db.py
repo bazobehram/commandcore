@@ -836,6 +836,8 @@ class Database:
                 )
         return {
             "transition_state": transition,
+            "recovery_deadline_at": row["recovery_deadline_at"] if row else None,
+            "last_wake_outcome": row["last_wake_outcome"] if row else None,
             "auto_suspend_enabled": bool(row["auto_suspend_enabled"]) if row else False,
             "idle_minutes": int(row["idle_minutes"]) if row else 30,
             "wake_verified_at": float(row["wake_verified_at"])
@@ -880,16 +882,30 @@ class Database:
             self.conn.commit()
         return self.power_policy(owner_id, device_id)
 
-    def note_sleep_requested(self, device_id: str, actor_subject: str) -> None:
+    def note_sleep_requested(
+        self,
+        device_id: str,
+        actor_subject: str,
+        *,
+        recovery_deadline_at: float | None = None,
+    ) -> None:
+        now = time.time()
         with self.lock:
             self.conn.execute(
-                """INSERT INTO device_power_policies(device_id,actor_subject,sleep_requested_at,updated_at)
-                   VALUES(?,?,?,?)
+                """INSERT INTO device_power_policies
+                   (device_id,actor_subject,sleep_requested_at,recovery_deadline_at,updated_at)
+                   VALUES(?,?,?,?,?)
                    ON CONFLICT(device_id) DO UPDATE SET
                      sleep_requested_at=excluded.sleep_requested_at,
+                     recovery_deadline_at=excluded.recovery_deadline_at,
                      wake_requested_at=NULL,
+                     last_wake_outcome=NULL,
+                     auto_suspend_enabled=CASE WHEN excluded.recovery_deadline_at IS NOT NULL
+                         THEN 0 ELSE auto_suspend_enabled END,
+                     wake_verified_at=CASE WHEN excluded.recovery_deadline_at IS NOT NULL
+                         THEN NULL ELSE wake_verified_at END,
                      updated_at=excluded.updated_at""",
-                (device_id, actor_subject, time.time(), time.time()),
+                (device_id, actor_subject, now, recovery_deadline_at, now),
             )
             self.conn.commit()
 
@@ -1054,20 +1070,42 @@ class Database:
         return (current, new_profile) if current != new_profile else (None, None)
 
     def _record_power_reconnect(self, device_id: str, previous: str) -> None:
-        """Consume each wake attempt once; never reuse proof from an earlier cycle."""
+        """Consume one cycle; late/fallback recovery never qualifies as network wake."""
         if previous not in {"suspended", "offline"}:
             return
+        row = self.conn.execute(
+            """SELECT sleep_requested_at,wake_requested_at,recovery_deadline_at
+               FROM device_power_policies WHERE device_id=?""",
+            (device_id,),
+        ).fetchone()
+        if not row:
+            return
         now = time.time()
+        sleep_at, wake_at, deadline = row
+        # Leave a margin for clock skew and scheduling uncertainty at the timer edge.
+        before_fallback = deadline is None or now < deadline - 15
+        verified = bool(
+            previous == "suspended"
+            and sleep_at is not None
+            and wake_at is not None
+            and wake_at >= sleep_at
+            and 0 <= now - wake_at <= 240
+            and before_fallback
+        )
+        outcome = (
+            "network_reconnect_observed"
+            if verified
+            else "fallback_or_late_reconnect"
+            if deadline is not None and not before_fallback
+            else "reconnected_without_wake_proof"
+        )
         self.conn.execute(
             """UPDATE device_power_policies SET
-               wake_verified_at=CASE WHEN ?='suspended'
-                 AND sleep_requested_at IS NOT NULL
-                 AND wake_requested_at >= sleep_requested_at
-                 AND ?-wake_requested_at BETWEEN 0 AND 240
-                 THEN ? ELSE wake_verified_at END,
-               sleep_requested_at=NULL, wake_requested_at=NULL
+               wake_verified_at=CASE WHEN ? THEN ? ELSE wake_verified_at END,
+               last_wake_outcome=?, sleep_requested_at=NULL, wake_requested_at=NULL,
+               recovery_deadline_at=NULL, updated_at=?
                WHERE device_id=?""",
-            (previous, now, now, device_id),
+            (int(verified), now, outcome, now, device_id),
         )
 
     def heartbeat(self, device_id: str) -> None:

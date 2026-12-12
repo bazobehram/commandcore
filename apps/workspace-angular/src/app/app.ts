@@ -12,7 +12,7 @@ type Device = {
  id:string; display_name:string; hostname?:string; platform?:string; architecture?:string;
  wake_config?:{mac_address:string;relay_device_id:string;broadcast_address:string;updated_at?:string}|null;
  wake_discovery?:{status:string;source:string;last_attempt_at:number}|null;
- power_policy?:{auto_suspend_enabled:boolean;idle_minutes:number;wake_verified_at?:number|null;updated_at?:number|null;transition_state?:"suspending"|"waking"|"wake_unconfirmed"|null};
+ power_policy?:{auto_suspend_enabled:boolean;idle_minutes:number;wake_verified_at?:number|null;updated_at?:number|null;transition_state?:"suspending"|"waking"|"wake_unconfirmed"|null;recovery_deadline_at?:number|null;last_wake_outcome?:string|null};
  status?:string; connected?:boolean; revoked_at?:string|null; is_owner?:boolean; approved_at?:string; agent_protocol_version?:string; key_generation?:number|string; recommended_agent_version?:string; agent_update_available?:boolean; agent_update?:{state?:string;installed_version?:string|null;recommended_version?:string|null;available?:boolean;can_start?:boolean;blockers?:string[]};
  permission_profile?:string; access_max_permission_profile?:string; agent_version?:string; active_jobs?:any[];
  last_seen?:number|string; managed_by_me?:boolean; capabilities?:Record<string,any>; grants?:any[];
@@ -155,14 +155,15 @@ export class App implements OnInit, OnDestroy {
   finally{this.wakeBusy.set(false);}
  }
 
- async suspendDevice(){
+ async suspendDevice(guarded=false){
   const d=this.selectedDevice();
   if(!d||( !d.is_owner&&!d.managed_by_me)||this.sleepBusy()||!this.deviceOnline(d)||!d.wake_config||d.power_policy?.transition_state==="suspending")return;
-  if(!window.confirm('Suspend '+d.display_name+'? Active applications and hosted services may become unavailable. The configured wake relay must remain online.'))return;
+  if(!window.confirm('Suspend '+d.display_name+'? Active applications and hosted services may become unavailable. The configured wake relay must remain online.'+(guarded?' A one-shot four-minute recovery timer will be requested; recovery is not guaranteed. Automatic sleep will be disabled until the test is verified.':'')))return;
   this.sleepBusy.set(true);this.wakeError.set('');
   try{
-   await request('/api/devices/'+encodeURIComponent(d.id)+'/suspend','POST',{confirm:true,dry_run:false});
-   this.wakeNotice.set('Suspend scheduled. The status will change after the Agent disconnects.');
+   await request('/api/devices/'+encodeURIComponent(d.id)+'/suspend','POST',{confirm:true,dry_run:false,...(guarded?{recovery_seconds:240}:{})});
+   this.wakeNotice.set(guarded?'Guarded suspend scheduled. Wake the device before the recovery timer expires.':'Suspend scheduled. The status will change after the Agent disconnects.');
+   if(guarded)this.autoSuspendEnabled=false;
    this.message('Suspend scheduled for '+d.display_name+'.');
    void this.refreshDeviceStates();
   }catch(e){this.wakeError.set('Suspend failed: '+this.err(e));}

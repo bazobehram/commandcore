@@ -32,6 +32,25 @@ private home networks. Users configure an online relay in the target's LAN
 or a network able to reach the target. No relay or no authorization means
 no wake. This is not tied to the developer's personal computers or Netti.
 
+## Guarded manual wake validation
+
+Manual suspend accepts an optional `recovery_seconds` value (120–600).
+Linux uses an unused, enabled RTC alarm; Windows requests an absolute
+wake-capable waitable timer and requires the child to acknowledge readiness
+before committing suspend. Neither adapter alters persistent OS power policy.
+If preparation fails, the guarded request must not intentionally suspend.
+The alarm is a best-effort fallback, not a hardware recovery guarantee.
+Unsupported platforms or timer policy failures must reject the test.
+A reconnect at or near the fallback deadline is recorded as
+`fallback_or_late_reconnect`, not new network wake evidence. Starting a guarded
+test clears earlier wake evidence and disables automatic sleep until verified
+and explicitly enabled again. A successful Agent reconnect before the
+deadline after a recorded network wake is evidence of availability, not
+hardware-level proof of the wake source.
+
+These command-generation and state-machine paths are covered by software
+tests; real Linux and Windows firmware/driver acceptance remains required.
+
 ## Optional automatic inactivity sleep
 
 Default OFF. Manual suspend supports Linux and Windows. Automatic sleep currently
@@ -57,7 +76,7 @@ subsequent authenticated Agent reconnect verifies online availability.
 ## API
 
 POST /api/devices/{id}/wake
-POST /api/devices/{id}/suspend — confirm, optional dry_run
+POST /api/devices/{id}/suspend — confirm, optional dry_run and recovery_seconds
 GET /api/devices/{id}/power-policy
 PUT /api/devices/{id}/power-policy — enabled, idle_minutes, confirm
 

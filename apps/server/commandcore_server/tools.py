@@ -105,6 +105,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 **_device_ref_schema(),
                 "confirm": {"type": "boolean"},
                 "dry_run": {"type": "boolean"},
+                "recovery_seconds": {
+                    "type": "integer",
+                    "minimum": 120,
+                    "maximum": 600,
+                    "description": "Optional one-shot local recovery timer for a manual wake test. Fails closed if unavailable.",
+                },
             },
             ["confirm"],
         ),
@@ -1397,6 +1403,7 @@ class ToolService:
         confirm: bool,
         dry_run: bool = False,
         automatic: bool = False,
+        recovery_seconds: int | None = None,
     ) -> dict[str, Any]:
         device = self._managed_power_target(principal, device_id)
         if confirm is not True:
@@ -1424,15 +1431,18 @@ class ToolService:
         ):
             raise ToolError("device_suspending")
         try:
-            command = suspend_command(str(device["platform"]))
+            if automatic and recovery_seconds is not None:
+                raise ValueError("recovery_manual_test_only")
+            command = suspend_command(str(device["platform"]), recovery_seconds)
         except ValueError as exc:
-            raise ToolError("suspend_unsupported_platform") from exc
+            raise ToolError(str(exc)) from exc
         if dry_run:
             return {"state": "dry_run", "device_id": device_id, "eligible": True}
         if self.db.device_has_running_jobs(device_id):
             raise ToolError("device_has_active_jobs")
         if not automatic and self.db.recent_device_jobs(device_id, time.time() - 10):
             raise ToolError("device_has_recent_jobs")
+        started = time.time()
         try:
             result = await self.agents.dispatch(
                 owner_id=principal.subject,
@@ -1448,12 +1458,18 @@ class ToolService:
             or result.exit_code != 0
             or "SUSPEND_SCHEDULED" not in result.stdout
         ):
+            if recovery_seconds is not None and result.exit_code == 73:
+                raise ToolError("recovery_timer_unavailable")
             raise ToolError("suspend_not_scheduled")
-        self.db.note_sleep_requested(device_id, principal.subject)
+        deadline = started + recovery_seconds if recovery_seconds is not None else None
+        self.db.note_sleep_requested(
+            device_id, principal.subject, recovery_deadline_at=deadline
+        )
         return {
             "state": "suspend_scheduled",
             "device_id": device_id,
             "status_pending": True,
+            "recovery_deadline_at": deadline,
             "wake_relay_device_id": relay["id"],
         }
 
@@ -1999,6 +2015,7 @@ class ToolService:
                     str(device["id"]),
                     confirm=args.get("confirm") is True,
                     dry_run=args.get("dry_run") is True,
+                    recovery_seconds=args.get("recovery_seconds"),
                 )
             if name == "devices.power_policy":
                 device = self._resolve_device(principal, args)

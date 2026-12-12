@@ -271,6 +271,8 @@ jobs:
             }
           }
           Write-Output 'PASS: Windows installer and rollback PowerShell syntax'
+      - name: Validate Windows guarded wake adapter without sleeping the runner
+        run: python scripts/validate_windows_power_adapter.py
       - name: Disposable standard-user account and HTTPS transport preflight
         run: python scripts/windows_account_preflight.py
       - name: Timeout cleanup refuses unrelated Windows accounts

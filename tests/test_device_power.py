@@ -343,3 +343,76 @@ def test_scheduled_sleep_rejects_early_wake_and_work(monkeypatch, tmp_path):
             )
         assert error.value.code == "device_suspending"
     dispatch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+def test_guarded_suspend_prepares_recovery_in_same_dispatch(
+    monkeypatch, tmp_path, platform
+):
+    main = _server(monkeypatch, tmp_path)
+    target, relay = _registered_pair(main)
+    main.db.conn.execute("UPDATE devices SET platform=? WHERE id=?", (platform, target))
+    main.db.conn.commit()
+    monkeypatch.setattr(
+        main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
+    )
+    dispatch = AsyncMock(
+        return_value=SimpleNamespace(
+            status="ok", exit_code=0, stdout="SUSPEND_SCHEDULED"
+        )
+    )
+    monkeypatch.setattr(main.agents, "dispatch", dispatch)
+    result = asyncio.run(
+        main.tools.call(
+            Principal("owner-one"),
+            "devices.suspend",
+            {
+                "device_id": target,
+                "confirm": True,
+                "recovery_seconds": 180,
+            },
+        )
+    )
+    assert result["state"] == "suspend_scheduled"
+    assert result["recovery_deadline_at"] > 0
+    assert dispatch.await_count == 1
+    assert (
+        main.db.power_policy("owner-one", target)["recovery_deadline_at"]
+        == result["recovery_deadline_at"]
+    )
+
+
+def test_recovery_timer_unavailable_does_not_record_sleep(monkeypatch, tmp_path):
+    from commandcore_server.tools import ToolError
+
+    main = _server(monkeypatch, tmp_path)
+    target, relay = _registered_pair(main)
+    monkeypatch.setattr(
+        main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
+    )
+    monkeypatch.setattr(
+        main.agents,
+        "dispatch",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                status="ok",
+                exit_code=73,
+                stdout="RECOVERY_UNAVAILABLE",
+            )
+        ),
+    )
+    with pytest.raises(ToolError) as exc:
+        asyncio.run(
+            main.tools.call(
+                Principal("owner-one"),
+                "devices.suspend",
+                {
+                    "device_id": target,
+                    "confirm": True,
+                    "recovery_seconds": 180,
+                },
+            )
+        )
+    assert exc.value.code == "recovery_timer_unavailable"
+    assert main.db.power_policy("owner-one", target)["recovery_deadline_at"] is None
+    assert main.db.power_policy("owner-one", target)["transition_state"] is None

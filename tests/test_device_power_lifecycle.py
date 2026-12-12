@@ -189,3 +189,65 @@ def test_heartbeat_consumes_current_wake_attempt(monkeypatch, tmp_path, platform
     server.db.mark_offline(device)
     server.db.heartbeat(device)
     assert server.db.power_policy("owner-one", device)["wake_verified_at"] == verified
+
+
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_guarded_recovery_does_not_accept_late_wake(
+    monkeypatch, tmp_path, platform, fallback
+):
+    import time
+
+    server = _server(monkeypatch, tmp_path)
+    device = _device(server, platform=platform)
+    server.db.mark_online(
+        device,
+        ip=None,
+        agent_version="1",
+        capabilities={},
+        agent_protocol_version="1",
+    )
+    deadline = time.time() + (5 if fallback else 180)
+    server.db.note_sleep_requested(device, "owner-one", recovery_deadline_at=deadline)
+    server.db.mark_offline(device)
+    server.db.note_wake_packet(device)
+    assert (
+        server.db.power_policy("owner-one", device)["recovery_deadline_at"] == deadline
+    )
+    server.db.heartbeat(device)
+    policy = server.db.power_policy("owner-one", device)
+    assert policy["recovery_deadline_at"] is None
+    assert (policy["wake_verified_at"] is not None) is (not fallback)
+    assert policy["last_wake_outcome"] == (
+        "fallback_or_late_reconnect" if fallback else "network_reconnect_observed"
+    )
+    assert not policy["auto_suspend_enabled"]
+
+
+def test_guarded_suspend_generators_are_bounded_and_platform_specific():
+    import gzip
+    import subprocess
+
+    linux = suspend_command("Linux", 180)
+    assert "rtcwake -d /dev/rtc0 -m no -s 180" in linux
+    assert "wakealarm" in linux and "systemctl suspend" in linux
+    assert linux.index("rtcwake -d") < linux.index("systemctl suspend")
+    subprocess.run(["sh", "-n", "-c", linux], check=True)
+    windows = suspend_command("Windows", 180)
+    assert len(windows) < 8191
+    bootstrap = base64.b64decode(windows.split()[-1]).decode("utf-16le")
+    payload = re.search(r"FromBase64String\('([^']+)'\)", bootstrap)
+    assert payload
+    script = gzip.decompress(base64.b64decode(payload.group(1))).decode()
+    assert "SetWaitableTimer" in script
+    assert "AddSeconds(180).ToFileTimeUtc()" in script
+    assert "EnableSuspendPrivilege" in script
+    assert "WaitOne(5000)" in script and "RECOVERY_UNAVAILABLE" in script
+    assert "CancelWaitableTimer" in script
+    assert "SetSuspendState($false,$false,$false)" in script
+    for bad in (0, 119, 601, True, "180"):
+        with pytest.raises(ValueError, match="invalid_recovery_seconds"):
+            suspend_command("Linux", bad)
+    for platform in ("macOS", "Darwin"):
+        with pytest.raises(ValueError, match="unsupported"):
+            suspend_command(platform, 180)

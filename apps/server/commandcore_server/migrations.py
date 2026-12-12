@@ -269,6 +269,12 @@ def migration_009_wake_discovery(conn: sqlite3.Connection) -> None:
     """)
 
 
+def migration_010_guarded_power_recovery(conn: sqlite3.Connection) -> None:
+    """Separate network wake evidence from guarded timer recovery."""
+    _add_column(conn, "device_power_policies", "recovery_deadline_at REAL")
+    _add_column(conn, "device_power_policies", "last_wake_outcome TEXT")
+
+
 MIGRATIONS = (
     Migration(1, "baseline_v0_4_schema", migration_001_baseline),
     Migration(2, "device_key_lifecycle", migration_002_device_key_lifecycle),
@@ -283,6 +289,7 @@ MIGRATIONS = (
         8, "device_expected_sleep_and_idle_policy", migration_008_device_power_policy
     ),
     Migration(9, "wake_network_discovery", migration_009_wake_discovery),
+    Migration(10, "guarded_power_recovery", migration_010_guarded_power_recovery),
 )
 
 

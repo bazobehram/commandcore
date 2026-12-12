@@ -146,6 +146,7 @@ class PowerPolicyRequest(BaseModel):
 class SuspendRequest(BaseModel):
     confirm: bool
     dry_run: bool = False
+    recovery_seconds: int | None = Field(default=None, ge=120, le=600, strict=True)
 
 
 class WakeConfigRequest(BaseModel):
@@ -1074,6 +1075,7 @@ async def suspend_device(
             device_id,
             confirm=req.confirm,
             dry_run=req.dry_run,
+            recovery_seconds=req.recovery_seconds,
         )
     except ToolError as exc:
         raise HTTPException(403 if "required" in exc.code else 409, exc.code) from exc
