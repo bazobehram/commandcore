@@ -337,6 +337,36 @@
     },
     "title": "List devices"
   },
+  "devices.power_policy": {
+    "description": "FULL_CONTROL required. Read the opt-in sleep policy, or explicitly set enabled and idle_minutes (15-240). Enabling requires confirm=true, a previously observed wake and a configured relay. Automatic sleep is conservative, blocks active local services and workloads, and currently supports Linux only.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "device_id": {
+          "description": "Explicit immutable CommandCore device ID. Overrides selection_id.",
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "idle_minutes": {
+          "maximum": 240,
+          "minimum": 15,
+          "type": "integer"
+        },
+        "selection_id": {
+          "description": "Selection handle returned by devices.select.",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "title": "Read or configure automatic device sleep"
+  },
   "devices.select": {
     "description": "Resolve an exact device ID/name/hostname and mint a logical selection handle. MCP 2026 is stateless, so pass returned selection_id to later tools. Explicit device_id always overrides selection_id.",
     "inputSchema": {
@@ -353,6 +383,52 @@
       "type": "object"
     },
     "title": "Select device"
+  },
+  "devices.suspend": {
+    "description": "FULL_CONTROL. With confirm=true, schedule system sleep on an online device with an available configured Wake-on-LAN relay. Does not guarantee that the platform will wake; dry_run validates without sleeping.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "device_id": {
+          "description": "Explicit immutable CommandCore device ID. Overrides selection_id.",
+          "type": "string"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "selection_id": {
+          "description": "Selection handle returned by devices.select.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "type": "object"
+    },
+    "title": "Suspend a device"
+  },
+  "devices.wake": {
+    "description": "Send a Wake-on-LAN magic packet through this user's configured, online, authorized relay Agent. Works when the target Agent is offline. Packet sent does not prove the device is awake; call devices.info until it reconnects.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "description": "Explicit immutable CommandCore device ID. Overrides selection_id.",
+          "type": "string"
+        },
+        "selection_id": {
+          "description": "Selection handle returned by devices.select.",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "title": "Wake a suspended or offline device"
   },
   "docker.ps": {
     "description": "List Docker containers. Docker daemon access is treated as FULL_CONTROL because it is root-equivalent on typical Linux hosts.",

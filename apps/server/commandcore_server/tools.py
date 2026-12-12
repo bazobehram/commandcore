@@ -1337,6 +1337,21 @@ class ToolService:
                 await self.request_suspend(
                     principal, device_id, confirm=True, automatic=True
                 )
+                self.db.add_audit(
+                    user_id=actor,
+                    client_id="commandcore-auto-sleep",
+                    device_id=device_id,
+                    tool="devices.suspend",
+                    args_summary=json.dumps(
+                        {"automatic": True, "idle_minutes": idle_min},
+                        separators=(",", ":"),
+                    ),
+                    execution_id=None,
+                    status="scheduled",
+                    duration_ms=0,
+                    exit_code=0,
+                    risk_class="critical",
+                )
             except (RuntimeError, ToolError, ValueError, KeyError):
                 # Lost permissions, absent helpers, busy hosts and disconnects
                 # are all reasons to leave a device awake.
