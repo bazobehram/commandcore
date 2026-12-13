@@ -282,6 +282,16 @@ def migration_011_retire_automatic_sleep(conn: sqlite3.Connection) -> None:
     )
 
 
+def migration_012_retire_remote_power(conn: sqlite3.Connection) -> None:
+    """Retire power transitions without dropping legacy tables during rollback window."""
+    conn.execute("UPDATE devices SET status='offline' WHERE status='suspended'")
+    conn.execute(
+        """UPDATE device_power_policies SET auto_suspend_enabled=0,
+           auto_attempt_at=NULL, sleep_requested_at=NULL,
+           wake_requested_at=NULL, recovery_deadline_at=NULL"""
+    )
+
+
 MIGRATIONS = (
     Migration(1, "baseline_v0_4_schema", migration_001_baseline),
     Migration(2, "device_key_lifecycle", migration_002_device_key_lifecycle),
@@ -298,6 +308,7 @@ MIGRATIONS = (
     Migration(9, "wake_network_discovery", migration_009_wake_discovery),
     Migration(10, "guarded_power_recovery", migration_010_guarded_power_recovery),
     Migration(11, "retire_automatic_sleep", migration_011_retire_automatic_sleep),
+    Migration(12, "retire_remote_power", migration_012_retire_remote_power),
 )
 
 

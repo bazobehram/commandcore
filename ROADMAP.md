@@ -6,6 +6,8 @@ This file is the canonical roadmap and shared source of truth for all CommandCor
 
 CommandCore is a general-purpose, cross-platform device management and AI execution infrastructure that allows users to connect their own computers, servers, and eventually mobile devices to AI agents through MCP.
 
+> **Power management scope:** Native operating-system power settings remain the user's responsibility. The experimental dedicated Suspend/Wake-on-LAN feature is retired; preserve Agent reconnection and temporary active-task sleep protection without managing hardware wake or inactivity schedules.
+
 It is not merely a remote terminal or coding assistant.
 
 AI agents should be able to operate authorized devices, execute commands, manage files, develop software, control desktop applications and browsers installed on connected devices, manage containers and services, and perform complex autonomous workflows according to user-defined permissions.

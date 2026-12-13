@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -42,7 +41,6 @@ from .security import (
 )
 from .tools import CORE_TOOL_DEFINITIONS, TOOL_DEFINITIONS, ToolError, ToolService
 from .update_policy import manual_update_info
-from .wake import normalize_broadcast, normalize_mac
 from .web_assets import web_asset, web_page
 
 settings = Settings()
@@ -60,8 +58,6 @@ tools = ToolService(
 visible_tools = TOOL_DEFINITIONS
 visible_core_tools = CORE_TOOL_DEFINITIONS
 fleet = FleetRolloutService(db, agents)
-power_logger = logging.getLogger("commandcore.power")
-
 branding_icons = [
     {
         "src": settings.public_base_url.rstrip("/")
@@ -135,24 +131,6 @@ class PanelLoginRequest(BaseModel):
 class DeviceUpdateRequest(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=120)
     tags: list[str] | None = None
-
-
-class PowerPolicyRequest(BaseModel):
-    enabled: bool
-    idle_minutes: int = Field(default=30, ge=15, le=240)
-    confirm: bool = False
-
-
-class SuspendRequest(BaseModel):
-    confirm: bool
-    dry_run: bool = False
-    recovery_seconds: int | None = Field(default=None, ge=120, le=600, strict=True)
-
-
-class WakeConfigRequest(BaseModel):
-    mac_address: str = Field(min_length=11, max_length=20)
-    relay_device_id: str = Field(min_length=1, max_length=80)
-    broadcast_address: str = Field(default="255.255.255.255", max_length=15)
 
 
 class DeviceGrantRequest(BaseModel):
@@ -367,17 +345,6 @@ def _audit_admin(
     )
 
 
-async def automatic_wake_discovery_monitor() -> None:
-    # Short startup delay, then bounded batches without overlapping ticks.
-    await asyncio.sleep(10)
-    while True:
-        try:
-            await tools.auto_discover_wake_tick()
-        except Exception:
-            power_logger.exception("Wake discovery monitor failed")
-        await asyncio.sleep(45)
-
-
 async def heartbeat_monitor() -> None:
     while True:
         await asyncio.sleep(max(5, settings.heartbeat_timeout_seconds // 3))
@@ -386,10 +353,7 @@ async def heartbeat_monitor() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    tasks = [
-        asyncio.create_task(heartbeat_monitor()),
-        asyncio.create_task(automatic_wake_discovery_monitor()),
-    ]
+    tasks = [asyncio.create_task(heartbeat_monitor())]
     try:
         yield
     finally:
@@ -698,18 +662,6 @@ def _decorate_agent_update(
     )
     device["agent_update"] = info
     device["agent_update_available"] = info["available"]
-    # Wake settings are visible to owners and designated device managers,
-    # never to ordinary device grantees.
-    if device.get("is_owner") or db.is_device_manager(
-        principal.subject, str(device["id"])
-    ):
-        device["wake_config"] = db.get_wake_config(
-            device["owner_id"], str(device["id"])
-        )
-        device["wake_discovery"] = db.wake_discovery(
-            device["owner_id"], str(device["id"])
-        )
-        device["power_policy"] = db.power_policy(device["owner_id"], str(device["id"]))
     # Don't leak release manifest URLs to untrusted panel inputs. All update
     # dispatches use the configured server URL, never a client-submitted URL.
 
@@ -892,188 +844,6 @@ async def update_device(
         risk="low",
     )
     return {"ok": True, "device": db.get_device(device_id)}
-
-
-def _wake_managed_device(principal: Principal, device_id: str) -> dict[str, Any]:
-    """Authorize first-party device managers or registry owners, never grantees."""
-    device = db.get_device(device_id)
-    if not device:
-        raise HTTPException(404, "device not found")
-    if device["revoked_at"]:
-        raise HTTPException(409, "device revoked")
-    if device["owner_id"] == principal.subject:
-        if principal.auth_kind not in {
-            "bootstrap-bearer",
-            "panel-cookie",
-            "oauth2-panel",
-        } and not scope_allows(principal.scopes, ADMIN_SCOPE):
-            raise HTTPException(403, "admin scope required")
-        return device
-    if principal.auth_kind in {"oauth2-panel", "panel-cookie"} and db.is_device_manager(
-        principal.subject, device_id
-    ):
-        return device
-    raise HTTPException(404, "device not found")
-
-
-@app.post("/api/devices/{device_id}/wake-discover")
-async def discover_device_wake(
-    device_id: str, principal: Principal = Depends(require_principal)
-) -> dict[str, Any]:
-    _wake_managed_device(principal, device_id)
-    try:
-        result = await tools.discover_wake(principal, device_id)
-    except ToolError as exc:
-        raise HTTPException(403 if "permission" in exc.code else 409, exc.code) from exc
-    return {"ok": True, **result}
-
-
-@app.get("/api/devices/{device_id}/wake-config")
-async def get_device_wake_config(
-    device_id: str, principal: Principal = Depends(require_principal)
-) -> dict[str, Any]:
-    device = _wake_managed_device(principal, device_id)
-    return {"wake_config": db.get_wake_config(device["owner_id"], device_id)}
-
-
-@app.put("/api/devices/{device_id}/wake-config")
-async def set_device_wake_config(
-    device_id: str,
-    req: WakeConfigRequest,
-    principal: Principal = Depends(require_principal),
-) -> dict[str, Any]:
-    device = _wake_managed_device(principal, device_id)
-    relay = _wake_managed_device(principal, req.relay_device_id)
-    if relay["owner_id"] != device["owner_id"]:
-        raise HTTPException(400, "wake_relay_owner_mismatch")
-    if req.relay_device_id == device_id:
-        raise HTTPException(400, "wake_relay_must_be_another_device")
-    if not any(p in str(relay["platform"]).lower() for p in ("linux", "win")):
-        raise HTTPException(400, "unsupported_wake_relay_platform")
-    try:
-        mac = normalize_mac(req.mac_address)
-        broadcast = normalize_broadcast(req.broadcast_address)
-        config = db.upsert_wake_config(
-            device["owner_id"],
-            device_id,
-            relay_device_id=req.relay_device_id,
-            mac_address=mac,
-            broadcast_address=broadcast,
-        )
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    _audit_admin(
-        principal,
-        tool="admin.device.wake_config",
-        device_id=device_id,
-        arguments={"relay_device_id": req.relay_device_id, "method": "wol"},
-        risk="medium",
-    )
-    return {"ok": True, "wake_config": config}
-
-
-@app.delete("/api/devices/{device_id}/wake-config")
-async def delete_device_wake_config(
-    device_id: str, principal: Principal = Depends(require_principal)
-) -> dict[str, Any]:
-    device = _wake_managed_device(principal, device_id)
-    db.delete_wake_config(device["owner_id"], device_id)
-    _audit_admin(
-        principal,
-        tool="admin.device.wake_config_deleted",
-        device_id=device_id,
-        arguments={},
-        risk="medium",
-    )
-    return {"ok": True}
-
-
-@app.post("/api/devices/{device_id}/wake")
-async def wake_device(
-    device_id: str, principal: Principal = Depends(require_principal)
-) -> dict[str, Any]:
-    _wake_managed_device(principal, device_id)
-    try:
-        response = await tools.send_wake(principal, device_id)
-    except ToolError as exc:
-        code = (
-            502
-            if exc.code == "wake_packet_delivery_failed"
-            else 403
-            if exc.code.endswith("denied") or exc.code.endswith("required")
-            else 409
-        )
-        raise HTTPException(code, exc.code) from exc
-    _audit_admin(
-        principal,
-        tool="admin.device.wake",
-        device_id=device_id,
-        arguments={"relay_device_id": response["relay_device_id"], "method": "wol"},
-        risk="medium",
-    )
-    return {"ok": True, **response}
-
-
-@app.get("/api/devices/{device_id}/power-policy")
-async def get_device_power_policy(
-    device_id: str, principal: Principal = Depends(require_principal)
-) -> dict[str, Any]:
-    device = _wake_managed_device(principal, device_id)
-    return {"power_policy": db.power_policy(device["owner_id"], device_id)}
-
-
-@app.put("/api/devices/{device_id}/power-policy")
-async def set_device_power_policy(
-    device_id: str,
-    req: PowerPolicyRequest,
-    principal: Principal = Depends(require_principal),
-) -> dict[str, Any]:
-    _wake_managed_device(principal, device_id)
-    try:
-        policy = tools.configure_power_policy(
-            principal,
-            device_id,
-            enabled=req.enabled,
-            idle_minutes=req.idle_minutes,
-            confirm=req.confirm,
-        )
-    except ToolError as exc:
-        raise HTTPException(403 if "required" in exc.code else 409, exc.code) from exc
-    _audit_admin(
-        principal,
-        tool="admin.device.power_policy",
-        device_id=device_id,
-        arguments={"enabled": req.enabled, "idle_minutes": req.idle_minutes},
-        risk="high",
-    )
-    return {"ok": True, "power_policy": policy}
-
-
-@app.post("/api/devices/{device_id}/suspend")
-async def suspend_device(
-    device_id: str,
-    req: SuspendRequest,
-    principal: Principal = Depends(require_principal),
-) -> dict[str, Any]:
-    _wake_managed_device(principal, device_id)
-    try:
-        result = await tools.request_suspend(
-            principal,
-            device_id,
-            confirm=req.confirm,
-            dry_run=req.dry_run,
-            recovery_seconds=req.recovery_seconds,
-        )
-    except ToolError as exc:
-        raise HTTPException(403 if "required" in exc.code else 409, exc.code) from exc
-    _audit_admin(
-        principal,
-        tool="admin.device.suspend",
-        device_id=device_id,
-        arguments={"dry_run": req.dry_run, "method": "scheduled_power_action"},
-        risk="critical",
-    )
-    return {"ok": True, **result}
 
 
 @app.get("/api/devices/{device_id}/grants")

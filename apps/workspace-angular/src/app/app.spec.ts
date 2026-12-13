@@ -45,21 +45,6 @@ describe('Workspace component: authenticated session lifecycle', () => {
     vi.restoreAllMocks();
   });
 
-  it('presents expected sleep and wake transitions without treating a stale socket as awake', async () => {
-    stubApi(loggedInApi);
-    const fixture = await mountWorkspace();
-    const component = fixture.componentInstance;
-    const base = {id:'fixture',display_name:'Fixture',status:'online',connected:true};
-    const policy = {auto_suspend_enabled:false,idle_minutes:30};
-    expect(component.deviceStateLabel({...base,power_policy:{...policy,transition_state:'suspending'}})).toBe('Suspending');
-    const asleep = {...base,status:'suspended'};
-    expect(component.deviceOnline(asleep)).toBe(false);
-    expect(component.deviceStateLabel(asleep)).toBe('Suspended');
-    expect(component.deviceStateLabel({...asleep,power_policy:{...policy,transition_state:'waking'}})).toBe('Waking');
-    expect(component.deviceStateLabel({...asleep,power_policy:{...policy,transition_state:'wake_unconfirmed'}})).toBe('Wake unconfirmed');
-    fixture.destroy();
-  });
-
   it('renders the sign-in view when the initial session is unauthorized', async () => {
     const { requests } = stubApi({
       'GET /api/session': { status: 401, body: { detail: 'Unauthorized' } },
