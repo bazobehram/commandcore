@@ -815,12 +815,31 @@ class Database:
     def power_policy(self, owner_id: str, device_id: str) -> dict[str, Any]:
         with self.lock:
             row = self.conn.execute(
-                """SELECT p.* FROM device_power_policies p JOIN devices d ON d.id=p.device_id
+                """SELECT p.*,d.status AS device_status FROM device_power_policies p JOIN devices d ON d.id=p.device_id
                    WHERE d.id=? AND d.owner_id=? AND d.revoked_at IS NULL""",
                 (device_id, owner_id),
             ).fetchone()
+        transition = None
+        now = time.time()
+        if row:
+            sleep_at = row["sleep_requested_at"]
+            wake_at = row["wake_requested_at"]
+            if (
+                row["device_status"] == "online"
+                and sleep_at
+                and 0 <= now - sleep_at <= 90
+            ):
+                transition = "suspending"
+            elif row["device_status"] in {"suspended", "offline"} and wake_at:
+                transition = (
+                    "waking" if 0 <= now - wake_at <= 240 else "wake_unconfirmed"
+                )
         return {
-            "auto_suspend_enabled": bool(row["auto_suspend_enabled"]) if row else False,
+            "transition_state": transition,
+            "recovery_deadline_at": row["recovery_deadline_at"] if row else None,
+            "last_wake_outcome": row["last_wake_outcome"] if row else None,
+            "auto_suspend_enabled": False,
+            "sleep_managed_by": "operating_system",
             "idle_minutes": int(row["idle_minutes"]) if row else 30,
             "wake_verified_at": float(row["wake_verified_at"])
             if row and row["wake_verified_at"]
@@ -843,6 +862,8 @@ class Database:
             or not 15 <= idle_minutes <= 240
         ):
             raise ValueError("invalid_power_policy")
+        if enabled:
+            raise ValueError("automatic_sleep_managed_by_os")
         with self.lock:
             row = self.conn.execute(
                 "SELECT 1 FROM devices WHERE id=? AND owner_id=? AND revoked_at IS NULL",
@@ -864,15 +885,29 @@ class Database:
             self.conn.commit()
         return self.power_policy(owner_id, device_id)
 
-    def note_sleep_requested(self, device_id: str, actor_subject: str) -> None:
+    def note_sleep_requested(
+        self,
+        device_id: str,
+        actor_subject: str,
+        *,
+        recovery_deadline_at: float | None = None,
+    ) -> None:
+        now = time.time()
         with self.lock:
             self.conn.execute(
-                """INSERT INTO device_power_policies(device_id,actor_subject,sleep_requested_at,updated_at)
-                   VALUES(?,?,?,?)
+                """INSERT INTO device_power_policies
+                   (device_id,actor_subject,sleep_requested_at,recovery_deadline_at,updated_at)
+                   VALUES(?,?,?,?,?)
                    ON CONFLICT(device_id) DO UPDATE SET
                      sleep_requested_at=excluded.sleep_requested_at,
+                     recovery_deadline_at=excluded.recovery_deadline_at,
+                     wake_requested_at=NULL,
+                     last_wake_outcome=NULL,
+                     auto_suspend_enabled=0,
+                     wake_verified_at=CASE WHEN excluded.recovery_deadline_at IS NOT NULL
+                         THEN NULL ELSE wake_verified_at END,
                      updated_at=excluded.updated_at""",
-                (device_id, actor_subject, time.time(), time.time()),
+                (device_id, actor_subject, now, recovery_deadline_at, now),
             )
             self.conn.commit()
 
@@ -903,29 +938,6 @@ class Database:
                 ).fetchone()
                 is not None
             )
-
-    def enabled_power_policies(self) -> list[dict[str, Any]]:
-        with self.lock:
-            rows = self.conn.execute(
-                """SELECT p.device_id,p.actor_subject,p.idle_minutes,p.auto_attempt_at,
-                          p.updated_at,d.owner_id,d.status,d.platform
-                   FROM device_power_policies p JOIN devices d ON d.id=p.device_id
-                   WHERE p.auto_suspend_enabled=1 AND d.revoked_at IS NULL
-                     AND d.status='online'""",
-            ).fetchall()
-        return [dict(row) for row in rows]
-
-    def claim_auto_suspend(self, device_id: str, idle_minutes: int) -> bool:
-        now = time.time()
-        with self.lock:
-            cur = self.conn.execute(
-                """UPDATE device_power_policies SET auto_attempt_at=?,updated_at=?
-                   WHERE device_id=? AND auto_suspend_enabled=1
-                     AND (auto_attempt_at IS NULL OR auto_attempt_at<?)""",
-                (now, now, device_id, now - max(600, idle_minutes * 60)),
-            )
-            self.conn.commit()
-        return cur.rowcount == 1
 
     def device_has_running_jobs(self, device_id: str) -> bool:
         with self.lock:
@@ -963,19 +975,8 @@ class Database:
             old_state = self.conn.execute(
                 "SELECT status FROM devices WHERE id=?", (device_id,)
             ).fetchone()
-            if old_state and old_state["status"] == "suspended":
-                # Safe unattended sleep needs proof of a previously planned
-                # suspend, successful wake packet and authenticated reconnect.
-                # Merely reconnecting after an unexplained outage is not enough.
-                now = time.time()
-                self.conn.execute(
-                    """UPDATE device_power_policies SET
-                       wake_verified_at=CASE
-                         WHEN wake_requested_at IS NOT NULL AND ?-wake_requested_at BETWEEN 0 AND 240
-                         THEN ? ELSE wake_verified_at END,
-                       sleep_requested_at=NULL WHERE device_id=?""",
-                    (now, now, device_id),
-                )
+            if old_state:
+                self._record_power_reconnect(device_id, old_state["status"])
             self.conn.execute(
                 """UPDATE devices SET status='online',last_seen=?,last_ip=?,agent_version=?,
                 capabilities_json=?,agent_protocol_version=? WHERE id=? AND revoked_at IS NULL""",
@@ -1047,8 +1048,53 @@ class Database:
             self.conn.commit()
         return (current, new_profile) if current != new_profile else (None, None)
 
+    def _record_power_reconnect(self, device_id: str, previous: str) -> None:
+        """Consume one cycle; late/fallback recovery never qualifies as network wake."""
+        if previous not in {"suspended", "offline"}:
+            return
+        row = self.conn.execute(
+            """SELECT sleep_requested_at,wake_requested_at,recovery_deadline_at
+               FROM device_power_policies WHERE device_id=?""",
+            (device_id,),
+        ).fetchone()
+        if not row:
+            return
+        now = time.time()
+        sleep_at, wake_at, deadline = row
+        # Leave a margin for clock skew and scheduling uncertainty at the timer edge.
+        before_fallback = deadline is None or now < deadline - 15
+        verified = bool(
+            previous == "suspended"
+            and sleep_at is not None
+            and wake_at is not None
+            and wake_at >= sleep_at
+            and 0 <= now - wake_at <= 240
+            and before_fallback
+        )
+        outcome = (
+            "network_reconnect_observed"
+            if verified
+            else "fallback_or_late_reconnect"
+            if deadline is not None and not before_fallback
+            else "reconnected_without_wake_proof"
+        )
+        self.conn.execute(
+            """UPDATE device_power_policies SET
+               wake_verified_at=CASE WHEN ? THEN ? ELSE wake_verified_at END,
+               last_wake_outcome=?, sleep_requested_at=NULL, wake_requested_at=NULL,
+               recovery_deadline_at=NULL, updated_at=?
+               WHERE device_id=?""",
+            (int(verified), now, outcome, now, device_id),
+        )
+
     def heartbeat(self, device_id: str) -> None:
         with self.lock:
+            row = self.conn.execute(
+                "SELECT status FROM devices WHERE id=? AND approved_at IS NOT NULL AND revoked_at IS NULL",
+                (device_id,),
+            ).fetchone()
+            if row:
+                self._record_power_reconnect(device_id, row["status"])
             self.conn.execute(
                 "UPDATE devices SET status='online',last_seen=? WHERE id=? AND approved_at IS NOT NULL AND revoked_at IS NULL",
                 (time.time(), device_id),

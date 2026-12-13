@@ -65,10 +65,9 @@ state, not a physical hardware measurement.
   confirmation, effective `FULL_CONTROL`, an online source of wake packets,
   and no active work. A dry run tests readiness without sleeping the machine.
   Supported manual targets currently include Linux and Windows.
-- `devices.power_policy` and `GET/PUT /api/devices/{id}/power-policy`:
-  read or change automatic inactivity-based suspend. Defaults to **off** for
-  every new or existing device. The supported interval is **15–240 minutes**;
-  the suggested interval is 30 minutes.
+- `devices.power_policy` and `GET /api/devices/{id}/power-policy`:
+  read wake and transition status. The legacy write endpoint accepts disable
+  only. Automatic sleep is configured in the operating system.
 
 When an MCP operation targets a configured but disconnected device, CommandCore
 may initiate a wake request. It **does not execute the original operation**
@@ -76,17 +75,11 @@ until an Agent reconnects. MCP callers should poll `devices.info` and retry
 the original operation once the target is online. This avoids an operation being
 run after the client has timed out.
 
-### Safety limits for automatic suspend
+### Power management boundaries
 
-Automatic inactivity-based suspend currently supports **Linux targets only**.
-It requires an explicit owner/manager opt-in, a recorded reconnect shortly
-after a prior wake request, a configured authorized relay, and effective
-`FULL_CONTROL`. Before sleeping, the server checks for recent CommandCore jobs
-and queries the target for common active services, containers, sessions,
-inhibitors, CPU load, and long-running workloads. Unknown or failing checks
-block sleep. This is conservative screening, not a universal guarantee that
-all background work has finished. Hosts running production services should
-leave the policy disabled unless they have verified their own readiness.
+CommandCore does not schedule automatic sleep. Users configure native sleep
+settings in their operating system. Manual suspend remains an explicit,
+authorized action blocked by active and recent CommandCore work.
 
 The central CommandCore server coordinates authorization and state, but cannot
 send layer-2 Wake-on-LAN packets into an unrelated private network. The wake
@@ -108,9 +101,8 @@ user with a current STANDARD+ command grant. Background probes are throttled.
 - Zero or several paths leave settings unset, with an Advanced manual fallback.
 - Cross-account comparisons are prohibited even for identical private subnets.
 - A matching subnet is not proof of a shared Layer-2 LAN or working hardware wake.
-- Discovery sends no wake packets, changes no power states, and never enables
-  automatic suspend. Real suspend/wake/Agent reconnection must be verified
-  before unattended sleep is enabled.
+- Discovery sends no wake packets and changes no power states. Real suspend/wake
+  and Agent reconnection should be verified before relying on remote wake.
 
 Panel API: POST /api/devices/{id}/wake-discover.
 MCP tool: devices.discover_wake.

@@ -252,6 +252,9 @@ jobs:
             'scripts/windows_candidate_service_smoke.ps1',
             'scripts/windows_signed_installer_driver.ps1',
             'scripts/windows_signed_installer_worker.ps1',
+            'scripts/windows_https_preflight_worker.ps1',
+            'scripts/windows_logon_registration_worker.ps1',
+            'scripts/windows_task_preflight_worker.ps1',
             'scripts/windows_upgrade_rollback_probe.ps1',
             'scripts/windows_upgrade_task_ownership_probe.ps1',
             'scripts/windows_uninstall_acceptance_probe.ps1',
@@ -271,6 +274,8 @@ jobs:
             }
           }
           Write-Output 'PASS: Windows installer and rollback PowerShell syntax'
+      - name: Validate Windows guarded wake adapter without sleeping the runner
+        run: python scripts/validate_windows_power_adapter.py
       - name: Disposable standard-user account and HTTPS transport preflight
         run: python scripts/windows_account_preflight.py
       - name: Timeout cleanup refuses unrelated Windows accounts

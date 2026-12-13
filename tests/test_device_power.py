@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from commandcore_server.models import Principal
-from commandcore_server.power import idle_probe_command, suspend_command
+from commandcore_server.power import suspend_command
 from fastapi.testclient import TestClient
 from test_device_wake import AUTH, _device, _server
 
@@ -168,33 +168,15 @@ def test_manual_suspend_command_scheduled_not_executed_by_tests(monkeypatch, tmp
     assert main.db.get_device(target)["status"] == "suspended"
 
 
-def test_automatic_sleep_fail_closed_until_observed_wake(monkeypatch, tmp_path):
+def test_retired_sleep_policy_cannot_be_enabled_even_after_wake(monkeypatch, tmp_path):
     main = _server(monkeypatch, tmp_path)
     target, _relay = _registered_pair(main)
-    with TestClient(main.app) as client:
-        enable = client.put(
-            f"/api/devices/{target}/power-policy",
-            headers=AUTH,
-            json={"enabled": True, "idle_minutes": 30, "confirm": True},
-        )
-        assert enable.status_code == 409, enable.text
-        assert (
-            main.db.power_policy("owner-one", target)["auto_suspend_enabled"] is False
-        )
-        disabled = client.put(
-            f"/api/devices/{target}/power-policy",
-            headers=AUTH,
-            json={"enabled": False, "idle_minutes": 60},
-        )
-        assert disabled.status_code == 200, disabled.text
-        assert disabled.json()["power_policy"]["idle_minutes"] == 60
-
     main.db.note_sleep_requested(target, "owner-one")
     main.db.mark_offline(target)
     main.db.note_wake_packet(target)
     main.db.mark_online(
         target,
-        ip="10.0.0.10",
+        ip=None,
         agent_version="1",
         capabilities={
             "local_max_permission_profile": "FULL_CONTROL",
@@ -202,30 +184,32 @@ def test_automatic_sleep_fail_closed_until_observed_wake(monkeypatch, tmp_path):
         },
         agent_protocol_version="1",
     )
+    assert main.db.power_policy("owner-one", target)["wake_verified_at"] is not None
     with TestClient(main.app) as client:
         enable = client.put(
             f"/api/devices/{target}/power-policy",
             headers=AUTH,
             json={"enabled": True, "idle_minutes": 30, "confirm": True},
         )
-        assert enable.status_code == 200, enable.text
-        assert enable.json()["power_policy"]["auto_suspend_enabled"] is True
+        assert enable.status_code == 409
+        assert enable.json()["detail"] == "automatic_sleep_managed_by_os"
+        disabled = client.put(
+            f"/api/devices/{target}/power-policy",
+            headers=AUTH,
+            json={"enabled": False, "idle_minutes": 60},
+        )
+        assert disabled.status_code == 200
+        policy = disabled.json()["power_policy"]
+        assert policy["auto_suspend_enabled"] is False
+        assert policy["sleep_managed_by"] == "operating_system"
 
 
-def test_platform_and_readiness_guards():
+def test_platform_guards():
     assert "SUSPEND_SCHEDULED" in suspend_command("linux")
-    assert "SetSuspendState" not in suspend_command(
-        "windows"
-    )  # encoded, not injectable
+    assert "SetSuspendState" not in suspend_command("windows")
     assert "EncodedCommand" in suspend_command("windows")
     with pytest.raises(ValueError):
         suspend_command("macos")
-    with pytest.raises(ValueError):
-        idle_probe_command("windows")
-    # Readiness is only a probe, NEVER a suspend action.
-    command = idle_probe_command("linux")
-    assert "CC_IDLE_SAFE" in command
-    assert "systemctl suspend" not in command
 
 
 def test_mcp_command_requests_wake_but_does_not_execute_offline(monkeypatch, tmp_path):
@@ -256,18 +240,13 @@ def test_mcp_command_requests_wake_but_does_not_execute_offline(monkeypatch, tmp
     assert dispatch.await_args.kwargs["tool"] == "shell.exec"
 
 
-def test_automatic_sleep_disabled_by_default(monkeypatch, tmp_path):
+def test_automatic_sleep_scheduler_is_retired(monkeypatch, tmp_path):
     main = _server(monkeypatch, tmp_path)
-    target, relay = _registered_pair(main)
+    target, _relay = _registered_pair(main)
     assert main.db.power_policy("owner-one", target)["auto_suspend_enabled"] is False
-    assert main.db.enabled_power_policies() == []
-    dispatch = AsyncMock()
-    monkeypatch.setattr(main.agents, "dispatch", dispatch)
-    monkeypatch.setattr(
-        main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
-    )
-    asyncio.run(main.tools.auto_sleep_tick())
-    dispatch.assert_not_awaited()
+    assert not hasattr(main.tools, "auto_sleep_tick")
+    assert not hasattr(main, "automatic_suspend_monitor")
+    assert not hasattr(main.db, "claim_auto_suspend")
 
 
 def test_work_on_suspended_device_sends_wake_without_running_original_command(
@@ -301,19 +280,113 @@ def test_work_on_suspended_device_sends_wake_without_running_original_command(
     assert "WOL_SENT" in dispatch.await_args.kwargs["arguments"]["command"]
 
 
-def test_opt_in_policy_never_sleeps_before_full_idle_interval(monkeypatch, tmp_path):
+def test_mcp_legacy_enable_is_rejected(monkeypatch, tmp_path):
+    from commandcore_server.tools import ToolError
+
+    main = _server(monkeypatch, tmp_path)
+    target, _relay = _registered_pair(main)
+    with pytest.raises(ToolError) as error:
+        asyncio.run(
+            main.tools.call(
+                Principal("owner-one"),
+                "devices.power_policy",
+                {
+                    "device_id": target,
+                    "enabled": True,
+                    "idle_minutes": 30,
+                    "confirm": True,
+                },
+            )
+        )
+    assert error.value.code == "automatic_sleep_managed_by_os"
+    assert main.db.power_policy("owner-one", target)["auto_suspend_enabled"] is False
+
+
+def test_scheduled_sleep_rejects_early_wake_and_work(monkeypatch, tmp_path):
+    from commandcore_server.tools import ToolError
+
     main = _server(monkeypatch, tmp_path)
     target, relay = _registered_pair(main)
-    main.db.set_power_policy(
-        "owner-one", target, "owner-one", enabled=True, idle_minutes=30
-    )
-    policies = main.db.enabled_power_policies()
-    assert any(p["device_id"] == target and p["updated_at"] for p in policies)
+    main.db.note_sleep_requested(target, "owner-one")
     monkeypatch.setattr(
         main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
     )
     dispatch = AsyncMock()
     monkeypatch.setattr(main.agents, "dispatch", dispatch)
-    asyncio.run(main.tools.auto_sleep_tick())
+    for name, args in [
+        ("devices.wake", {}),
+        ("devices.suspend", {"confirm": True}),
+        ("system.info", {}),
+    ]:
+        with pytest.raises(ToolError) as error:
+            asyncio.run(
+                main.tools.call(
+                    Principal("owner-one"), name, {"device_id": target, **args}
+                )
+            )
+        assert error.value.code == "device_suspending"
     dispatch.assert_not_awaited()
-    assert main.db.get_device(target)["status"] == "online"
+
+
+@pytest.mark.parametrize("platform", ["linux", "windows"])
+def test_guarded_suspend_prepares_recovery_in_same_dispatch(
+    monkeypatch, tmp_path, platform
+):
+    main = _server(monkeypatch, tmp_path)
+    target, relay = _registered_pair(main)
+    main.db.conn.execute("UPDATE devices SET platform=? WHERE id=?", (platform, target))
+    main.db.conn.commit()
+    monkeypatch.setattr(
+        main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
+    )
+    dispatch = AsyncMock(
+        return_value=SimpleNamespace(
+            status="ok", exit_code=0, stdout="SUSPEND_SCHEDULED"
+        )
+    )
+    monkeypatch.setattr(main.agents, "dispatch", dispatch)
+    with TestClient(main.app) as client:
+        response = client.post(
+            f"/api/devices/{target}/suspend",
+            headers=AUTH,
+            json={"confirm": True, "recovery_seconds": 180},
+        )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["state"] == "suspend_scheduled"
+    assert result["recovery_deadline_at"] > 0
+    assert dispatch.await_count == 1
+    assert (
+        main.db.power_policy("owner-one", target)["recovery_deadline_at"]
+        == result["recovery_deadline_at"]
+    )
+
+
+def test_recovery_timer_unavailable_does_not_record_sleep(monkeypatch, tmp_path):
+
+    main = _server(monkeypatch, tmp_path)
+    target, relay = _registered_pair(main)
+    monkeypatch.setattr(
+        main.agents, "online_device_ids", AsyncMock(return_value=[target, relay])
+    )
+    monkeypatch.setattr(
+        main.agents,
+        "dispatch",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                status="ok",
+                exit_code=73,
+                stdout="RECOVERY_UNAVAILABLE",
+            )
+        ),
+    )
+    with TestClient(main.app) as client:
+        response = client.post(
+            f"/api/devices/{target}/suspend",
+            headers=AUTH,
+            json={"confirm": True, "recovery_seconds": 180},
+        )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "recovery_timer_unavailable"
+    assert main.db.power_policy("owner-one", target)["recovery_deadline_at"] is None
+    assert main.db.power_policy("owner-one", target)["transition_state"] is None

@@ -60,7 +60,7 @@ def test_v04_database_is_adopted_by_numbered_migrations(tmp_path):
             "SELECT version FROM schema_migrations ORDER BY version"
         )
     ]
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     device = db.get_device("d1")
     assert device is not None
     assert device["key_generation"] == 1
@@ -70,7 +70,7 @@ def test_v04_database_is_adopted_by_numbered_migrations(tmp_path):
 def test_fresh_database_reports_current_migration_version(tmp_path):
     db = Database(str(tmp_path / "fresh.sqlite3"))
     row = db.conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
-    assert row["v"] == 9
+    assert row["v"] == 11
 
 
 def test_legacy_enrollment_records_are_standard_on_migration(tmp_path):
@@ -89,3 +89,25 @@ def test_legacy_enrollment_records_are_standard_on_migration(tmp_path):
         "SELECT desired_initial_profile FROM pending_enrollments WHERE id='old'"
     ).fetchone()
     assert row[0] == "STANDARD"
+
+
+def test_retired_sleep_migration_disables_existing_policy(monkeypatch, tmp_path):
+    from test_device_wake import _device, _server
+
+    server = _server(monkeypatch, tmp_path)
+    db = server.db
+    device = _device(server)
+    db.conn.execute(
+        "INSERT INTO device_power_policies (device_id,actor_subject,auto_suspend_enabled,idle_minutes,updated_at,wake_verified_at,auto_attempt_at) VALUES (?,?,1,30,1,2,3)",
+        (device, "owner-one"),
+    )
+    db.conn.execute("DELETE FROM schema_migrations WHERE version=11")
+    db.conn.commit()
+    from commandcore_server.migrations import migrate
+
+    assert migrate(db.conn) == [11]
+    row = db.conn.execute(
+        "SELECT auto_suspend_enabled,wake_verified_at,auto_attempt_at FROM device_power_policies WHERE device_id=?",
+        (device,),
+    ).fetchone()
+    assert tuple(row) == (0, 2, None)

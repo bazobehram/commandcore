@@ -357,7 +357,7 @@
     "title": "List devices"
   },
   "devices.power_policy": {
-    "description": "FULL_CONTROL required. Read the opt-in sleep policy, or explicitly set enabled and idle_minutes (15-240). Enabling requires confirm=true, a previously observed wake and a configured relay. Automatic sleep is conservative, blocks active local services and workloads, and currently supports Linux only.",
+    "description": "Read wake verification and transition status. Automatic sleep is managed by the operating system, not CommandCore. Legacy writes may only disable the retired scheduler; enabling is rejected.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -384,7 +384,7 @@
       "required": [],
       "type": "object"
     },
-    "title": "Read or configure automatic device sleep"
+    "title": "Read device wake and power status"
   },
   "devices.select": {
     "description": "Resolve an exact device ID/name/hostname and mint a logical selection handle. MCP 2026 is stateless, so pass returned selection_id to later tools. Explicit device_id always overrides selection_id.",

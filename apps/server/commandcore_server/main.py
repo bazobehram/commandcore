@@ -146,6 +146,7 @@ class PowerPolicyRequest(BaseModel):
 class SuspendRequest(BaseModel):
     confirm: bool
     dry_run: bool = False
+    recovery_seconds: int | None = Field(default=None, ge=120, le=600, strict=True)
 
 
 class WakeConfigRequest(BaseModel):
@@ -377,18 +378,6 @@ async def automatic_wake_discovery_monitor() -> None:
         await asyncio.sleep(45)
 
 
-async def automatic_suspend_monitor() -> None:
-    """Opt-in only; all platform/job/readiness checks fail closed."""
-    while True:
-        await asyncio.sleep(60)
-        try:
-            await tools.auto_sleep_tick()
-        except Exception:
-            power_logger.exception(
-                "Automatic sleep evaluation failed; leaving devices online"
-            )
-
-
 async def heartbeat_monitor() -> None:
     while True:
         await asyncio.sleep(max(5, settings.heartbeat_timeout_seconds // 3))
@@ -399,7 +388,6 @@ async def heartbeat_monitor() -> None:
 async def lifespan(app: FastAPI):
     tasks = [
         asyncio.create_task(heartbeat_monitor()),
-        asyncio.create_task(automatic_suspend_monitor()),
         asyncio.create_task(automatic_wake_discovery_monitor()),
     ]
     try:
@@ -1074,6 +1062,7 @@ async def suspend_device(
             device_id,
             confirm=req.confirm,
             dry_run=req.dry_run,
+            recovery_seconds=req.recovery_seconds,
         )
     except ToolError as exc:
         raise HTTPException(403 if "required" in exc.code else 409, exc.code) from exc

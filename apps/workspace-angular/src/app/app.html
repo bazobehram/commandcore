@@ -92,7 +92,7 @@
                   <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><rect x="5" y="7" width="30" height="23" rx="2.5"/><path d="M20 30v5m-8 0h16"/></svg>
                 }
               </span>
-              <span class="device-status" [class.is-offline]="!deviceOnline(d)" [class.is-suspended]="deviceSuspended(d)"><i [class.offline]="!deviceOnline(d)"></i>{{deviceWorking(d)?'Working':deviceOnline(d)?'Connected':deviceSuspended(d)?'Suspended':'Offline'}}</span>
+              <span class="device-status" [class.is-offline]="!deviceOnline(d)" [class.is-suspended]="deviceSuspended(d)"><i [class.offline]="!deviceOnline(d)"></i>{{d.power_policy?.transition_state?deviceStateLabel(d):deviceWorking(d)?'Working':deviceOnline(d)?'Connected':deviceStateLabel(d)}}</span>
             </div>
             <div class="tile-bottom"><div class="tile-category">{{deviceType(d)}}</div><strong>{{d.display_name}}</strong><small><span class="device-os-symbol">{{osSymbol(d)}}</span> {{deviceOS(d)}} <span>·</span> {{d.architecture||'Unknown architecture'}}</small><span class="tile-permission">Access · {{devicePermission(d)}}</span></div>
             <div class="tile-corner">↗</div>
@@ -102,17 +102,17 @@
       @if(selectedDevice();as d){
       <section class="workspace-frame">
         <div class="frame-top">
-          <div class="frame-breadcrumb"><span class="frame-device-icon frame-hardware-glyph" [attr.data-role]="deviceRole(d)" aria-hidden="true">{{deviceRole(d)==='server'?'▥':deviceRole(d)==='laptop'?'▰':deviceRole(d)==='workstation'?'▣':'▤'}}</span><div><div class="frame-device-name">{{d.display_name}} <span class="pill-online" [class.is-offline]="!deviceOnline(d)" [class.is-suspended]="deviceSuspended(d)">{{deviceOnline(d)?'● connected':deviceSuspended(d)?'☾ suspended':'○ offline'}}</span></div><span class="frame-subtitle">{{d.hostname||'Device'}} <span>·</span> {{d.agent_version||'Agent version unknown'}}</span></div></div>
+          <div class="frame-breadcrumb"><span class="frame-device-icon frame-hardware-glyph" [attr.data-role]="deviceRole(d)" aria-hidden="true">{{deviceRole(d)==='server'?'▥':deviceRole(d)==='laptop'?'▰':deviceRole(d)==='workstation'?'▣':'▤'}}</span><div><div class="frame-device-name">{{d.display_name}} <span class="pill-online" [class.is-offline]="!deviceOnline(d)" [class.is-suspended]="deviceSuspended(d)">{{d.power_policy?.transition_state?deviceStateLabel(d):deviceOnline(d)?'● connected':deviceSuspended(d)?'☾ suspended':'○ offline'}}</span></div><span class="frame-subtitle">{{d.hostname||'Device'}} <span>·</span> {{d.agent_version||'Agent version unknown'}}</span></div></div>
           <div class="frame-controls">
             @if(d.is_owner||d.managed_by_me){
               @if(d.wake_config){
-                <button type="button" class="wake-action" data-testid="device-wake" [disabled]="deviceOnline(d)||wakeBusy()" (click)="wakeDevice()" [title]="deviceOnline(d)?'Device is already online':'Send Wake-on-LAN from the configured relay'"><span aria-hidden="true">⏻</span> {{wakeBusy()?'Sending…':deviceOnline(d)?'Awake':'Wake device'}}</button>
+                <button type="button" class="wake-action" data-testid="device-wake" [disabled]="deviceOnline(d)||wakeBusy()" (click)="wakeDevice()" [title]="deviceOnline(d)?'Device is already online':'Send Wake-on-LAN from the configured relay'"><span aria-hidden="true">⏻</span> {{wakeBusy()?'Sending…':d.power_policy?.transition_state==='suspending'?'Suspending…':deviceOnline(d)?'Awake':d.power_policy?.transition_state==='waking'?'Retry wake':'Wake device'}}</button>
               } @else {
                 <button type="button" class="wake-action wake-setup" (click)="show('hardware')" title="Configure Wake-on-LAN">⏻ Wake setup</button>
               }
             }
             @if((d.is_owner||d.managed_by_me)&&d.wake_config&&deviceOnline(d)){
-              <button type="button" class="wake-action wake-sleep" data-testid="device-suspend" [disabled]="sleepBusy()" (click)="suspendDevice()" title="Schedule system suspend; requires FULL_CONTROL"><span aria-hidden="true">☾</span> {{sleepBusy()?'Scheduling…':'Suspend'}}</button>
+              <button type="button" class="wake-action wake-sleep" data-testid="device-suspend" [disabled]="sleepBusy()||d.power_policy?.transition_state==='suspending'" (click)="suspendDevice()" title="Schedule system suspend; requires FULL_CONTROL"><span aria-hidden="true">☾</span> {{sleepBusy()?'Scheduling…':'Suspend'}}</button>
             }
             @if(updateAvailable()){<button type="button" class="update-pill" (click)="show('hardware')" title="Signed Agent update available">↑ Update {{d.recommended_agent_version}} ↗</button>}<button type="button" class="permission-tag permission-shortcut" (click)="show('access')" title="Manage device permissions">Access: {{levelName(effectivePermission())}} ↗</button></div>
         </div>
@@ -206,16 +206,13 @@
                   <p class="wake-footnote">The relay must stay online and allow commands. Sending a packet does not guarantee the target hardware will wake; Wake-on-LAN must be enabled on that computer.</p>
                   @if(d.wake_config){
                     <div class="power-idle-divider"></div>
-                    <div class="wake-panel-head">
-                      <div><span class="section-eyebrow">ENERGY SAVING / OPT-IN</span><strong>Automatic sleep</strong><p>Only suspend after a verified successful wake, inactivity, and conservative checks that block on active workloads, connected users, Docker containers and server listeners. Linux only for automatic mode.</p></div>
-                      <span class="wake-config-state">{{d.power_policy?.wake_verified_at?'Wake observed':'Wake not verified'}}</span>
+                    <div class="wake-auto-discovery">
+                      <div><strong>Guarded wake test</strong><p>Request a one-shot recovery timer before suspend. Wake over the network before it expires; timer recovery does not verify network wake. Supported timer hardware and policy are required.</p></div>
+                      <button type="button" class="primary-small" data-testid="guarded-wake-test" [disabled]="sleepBusy()||!deviceOnline(d)||d.power_policy?.transition_state==='suspending'" (click)="suspendDevice(true)">Start guarded test</button>
                     </div>
-                    <div class="power-policy-controls">
-                      <label class="power-policy-toggle"><input type="checkbox" [ngModel]="autoSuspendEnabled" (ngModelChange)="autoSuspendEnabled=$event" [disabled]="!d.power_policy?.wake_verified_at||!d.platform?.toLowerCase()?.includes('linux')"/>Enable automatic sleep</label>
-                      <label class="power-policy-time">Inactivity minutes<input type="number" min="15" max="240" step="5" [ngModel]="idleMinutes" (ngModelChange)="idleMinutes=+$event" aria-label="Auto sleep idle minutes"/></label>
-                      <button type="button" class="primary-small" [disabled]="powerPolicyBusy()||idleMinutes<15||idleMinutes>240" (click)="savePowerPolicy()">{{powerPolicyBusy()?'Saving…':'Save sleep policy'}}</button>
-                    </div>
-                    @if(!d.power_policy?.wake_verified_at){<p class="wake-footnote">First, suspend the device manually and successfully wake it using this panel or the AI agent. Automatic sleep stays disabled until that test is observed.</p>}
+                    @if(d.power_policy?.last_wake_outcome==='fallback_or_late_reconnect'){<p class="wake-footnote" role="status">Recovery observed near or after the fallback deadline. Network wake was not verified.</p>}
+                    <p class="wake-footnote">Sleep and inactivity settings are managed by your operating system. CommandCore provides manual suspend and remote wake.</p>
+                    <p class="wake-footnote">{{d.power_policy?.wake_verified_at?'Network recovery observed.':'Network wake not yet verified. Use the guarded test before relying on remote wake.'}}</p>
                   }
                 </section>
               }
