@@ -105,12 +105,6 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 **_device_ref_schema(),
                 "confirm": {"type": "boolean"},
                 "dry_run": {"type": "boolean"},
-                "recovery_seconds": {
-                    "type": "integer",
-                    "minimum": 120,
-                    "maximum": 600,
-                    "description": "Optional one-shot local recovery timer for a manual wake test. Fails closed if unavailable.",
-                },
             },
             ["confirm"],
         ),
@@ -2015,7 +2009,6 @@ class ToolService:
                     str(device["id"]),
                     confirm=args.get("confirm") is True,
                     dry_run=args.get("dry_run") is True,
-                    recovery_seconds=args.get("recovery_seconds"),
                 )
             if name == "devices.power_policy":
                 device = self._resolve_device(principal, args)

@@ -362,17 +362,14 @@ def test_guarded_suspend_prepares_recovery_in_same_dispatch(
         )
     )
     monkeypatch.setattr(main.agents, "dispatch", dispatch)
-    result = asyncio.run(
-        main.tools.call(
-            Principal("owner-one"),
-            "devices.suspend",
-            {
-                "device_id": target,
-                "confirm": True,
-                "recovery_seconds": 180,
-            },
+    with TestClient(main.app) as client:
+        response = client.post(
+            f"/api/devices/{target}/suspend",
+            headers=AUTH,
+            json={"confirm": True, "recovery_seconds": 180},
         )
-    )
+    assert response.status_code == 200, response.text
+    result = response.json()
     assert result["state"] == "suspend_scheduled"
     assert result["recovery_deadline_at"] > 0
     assert dispatch.await_count == 1
@@ -383,7 +380,6 @@ def test_guarded_suspend_prepares_recovery_in_same_dispatch(
 
 
 def test_recovery_timer_unavailable_does_not_record_sleep(monkeypatch, tmp_path):
-    from commandcore_server.tools import ToolError
 
     main = _server(monkeypatch, tmp_path)
     target, relay = _registered_pair(main)
@@ -401,18 +397,13 @@ def test_recovery_timer_unavailable_does_not_record_sleep(monkeypatch, tmp_path)
             )
         ),
     )
-    with pytest.raises(ToolError) as exc:
-        asyncio.run(
-            main.tools.call(
-                Principal("owner-one"),
-                "devices.suspend",
-                {
-                    "device_id": target,
-                    "confirm": True,
-                    "recovery_seconds": 180,
-                },
-            )
+    with TestClient(main.app) as client:
+        response = client.post(
+            f"/api/devices/{target}/suspend",
+            headers=AUTH,
+            json={"confirm": True, "recovery_seconds": 180},
         )
-    assert exc.value.code == "recovery_timer_unavailable"
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "recovery_timer_unavailable"
     assert main.db.power_policy("owner-one", target)["recovery_deadline_at"] is None
     assert main.db.power_policy("owner-one", target)["transition_state"] is None

@@ -34,7 +34,10 @@ no wake. This is not tied to the developer's personal computers or Netti.
 
 ## Guarded manual wake validation
 
-Manual suspend accepts an optional `recovery_seconds` value (120–600).
+The Workspace guarded test uses the HTTP suspend endpoint with an optional
+`recovery_seconds` value (120–600). The registered MCP suspend contract
+remains unchanged; the guarded test is available through Workspace until
+a coordinated MCP interface refresh is approved.
 Linux uses an unused, enabled RTC alarm; Windows requests an absolute
 wake-capable waitable timer and requires the child to acknowledge readiness
 before committing suspend. Neither adapter alters persistent OS power policy.
