@@ -196,3 +196,35 @@ actual device, account, helper version and lifecycle evidence. Windows remains
 Preview until a disposable interactive Windows 11 x64 VM passes the independent
 logon/reboot/rollback/uninstall acceptance gate and a signed Windows release
 feed is intentionally published.
+
+### Existing signed Linux privileged helper: maintenance upgrade
+
+The separately reviewed local upgrade utility is
+`scripts/prepare_linux_helper_upgrade.py`. It is not part of a normal Agent
+update and must not be invoked by the remote Agent. It accepts a complete
+independently signed helper bundle and offline wheelhouse, the independently
+pinned helper release public key, exact newer version, architecture and existing
+Agent username. Run a reviewed root-owned copy of the utility and its sibling
+verification scripts with an isolated, trusted system Python (`python3 -I`),
+from the local administrator terminal. The operator must drain existing work
+and prevent new requests during the maintenance window; older helpers do not
+provide an authoritative job-drain API. The command explicitly asks for local
+upgrade consent.
+
+The utility stages verified wheels in a private root-owned directory, builds
+a versioned venv at its final path, and uses a dedicated systemd service drop-in
+to select the new helper. It never overwrites the legacy venv or a previously
+installed version. It verifies the candidate's authenticated FULL_CONTROL IPC
+probe and exact version, and restores the previous service selection on a
+caught activation failure. Agent enrollment, local policy, helper key and
+server grants are not rewritten. A root-owned rollback record records the
+previous service selection before activation. If the machine loses power or
+the installer is forcibly killed, automatic rollback is not guaranteed:
+the local administrator must restore the previous override from that record
+(or remove the managed override for the original legacy runtime), reload
+systemd, restart the helper and independently verify authenticated readiness.
+Do not delete either runtime before acceptance. An unverified rollback requires
+local recovery.
+
+This is a locally authorized upgrade candidate, not a claim that the published
+helper feed or automatic distribution supports the new release yet.
