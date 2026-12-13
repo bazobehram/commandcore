@@ -20,6 +20,7 @@ pub mod network;
 pub mod output;
 pub mod owner_job;
 pub mod policy;
+mod power_guard;
 pub mod protocol;
 pub mod release;
 pub mod state;

@@ -179,6 +179,7 @@ impl Executor {
             }
             return json!({"status":"error","error":format!("permission_denied: {tool} under {}", profile.as_str())});
         }
+        let _sleep_guard = crate::power_guard::SleepGuard::for_tool(tool).await;
         if profile == PermissionProfile::FullControl && !crate::desktop::is_session_tool(tool) {
             let probe = self.inner.helper.probe().await;
             if probe.get("available").and_then(Value::as_bool) != Some(true)
@@ -224,6 +225,7 @@ impl Executor {
         args: &Value,
         output: OutputSink,
     ) -> Value {
+        let _sleep_guard = crate::power_guard::SleepGuard::for_tool(tool).await;
         let result = self.execute_local(execution_id, tool, args, output).await;
         match result {
             Ok(v) => {
@@ -775,6 +777,7 @@ impl Executor {
         {
             cmd.process_group(0);
         }
+        let sleep_guard = crate::power_guard::SleepGuard::acquire().await;
         let mut child = cmd.spawn()?;
         let pid = child.id().unwrap_or(0);
         let process_id = Uuid::new_v4().to_string();
@@ -821,6 +824,7 @@ impl Executor {
         }
         let monitor = managed.clone();
         tokio::spawn(async move {
+            let _sleep_guard = sleep_guard;
             let status = tokio::select! {
                 status = child.wait() => status.ok(),
                 _ = monitor.cancel.cancelled() => { terminate_child(&mut child, pid, monitor.force_stop.load(Ordering::Acquire)).await; child.wait().await.ok() }

@@ -723,6 +723,7 @@ pub async fn worker(root: PathBuf, device: String, id: String) -> Result<()> {
         .stderr(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
+    let _sleep_guard = crate::power_guard::SleepGuard::acquire().await;
     let mut child = command.spawn()?;
     meta.pid = child.id().context("missing job pid")?;
     meta.pid_start = identity(meta.pid)?;

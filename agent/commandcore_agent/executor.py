@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable
 import psutil
 
 from .permissions import is_allowed
+from .power_guard import acquire_sleep_guard, protect_sleep
 from . import desktop_backend
 from .helper_client import HelperClient
 from .local_policy import PROFILE_RANK, load_local_policy, normalize_profile
@@ -169,44 +170,47 @@ class Executor:
             or tool in session_tools
         ):
             return {"status": "error", "error": "owner_job_requires_privileged_helper"}
-        if (
-            profile == "FULL_CONTROL"
-            and self.delegate_full_control
-            and tool not in session_tools
-        ):
-            probe = await self.helper_client.probe()
+        async with protect_sleep(tool):
             if (
-                not probe.get("available")
-                or probe.get("max_permission_profile") != "FULL_CONTROL"
+                profile == "FULL_CONTROL"
+                and self.delegate_full_control
+                and tool not in session_tools
             ):
-                return {
-                    "status": "error",
-                    "error": "privileged_helper_unavailable_or_not_authorized",
-                }
-            if owner_job is not None:
+                probe = await self.helper_client.probe()
+                if (
+                    not probe.get("available")
+                    or probe.get("max_permission_profile") != "FULL_CONTROL"
+                ):
+                    return {
+                        "status": "error",
+                        "error": "privileged_helper_unavailable_or_not_authorized",
+                    }
+                if owner_job is not None:
+                    return await self.helper_client.execute(
+                        execution_id, tool, args, output, owner_job=owner_job
+                    )
                 return await self.helper_client.execute(
-                    execution_id, tool, args, output, owner_job=owner_job
+                    execution_id, tool, args, output
                 )
-            return await self.helper_client.execute(execution_id, tool, args, output)
-        handler = getattr(self, "_" + tool.replace(".", "_"), None)
-        if handler is None:
-            return {"status": "error", "error": f"unsupported_tool: {tool}"}
-        try:
-            result = await handler(execution_id, args, output)
-            if (
-                isinstance(result, dict)
-                and "status" in result
-                and result["status"] in {"error", "timeout"}
-            ):
-                return result
-            return {
-                "status": "ok",
-                "result": result if isinstance(result, dict) else {"value": result},
-            }
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+            handler = getattr(self, "_" + tool.replace(".", "_"), None)
+            if handler is None:
+                return {"status": "error", "error": f"unsupported_tool: {tool}"}
+            try:
+                result = await handler(execution_id, args, output)
+                if (
+                    isinstance(result, dict)
+                    and "status" in result
+                    and result["status"] in {"error", "timeout"}
+                ):
+                    return result
+                return {
+                    "status": "ok",
+                    "result": result if isinstance(result, dict) else {"value": result},
+                }
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
     async def _run_argv(
         self,
@@ -479,14 +483,20 @@ class Executor:
         env = os.environ.copy()
         if isinstance(args.get("env"), dict):
             env.update({str(k): str(v) for k, v in args["env"].items()})
-        proc = await asyncio.create_subprocess_shell(
-            command,
-            cwd=cwd,
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=(os.name != "nt"),
-        )
+        sleep_guard = await acquire_sleep_guard()
+        try:
+            proc = await asyncio.create_subprocess_shell(
+                command,
+                cwd=cwd,
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=(os.name != "nt"),
+            )
+        except BaseException:
+            if sleep_guard is not None:
+                sleep_guard.close()
+            raise
         process_id = str(uuid.uuid4())
         managed = ManagedProcess(process_id, proc, command, time.time(), cwd)
         self.managed[process_id] = managed
@@ -500,6 +510,14 @@ class Executor:
                     break
                 managed.append(name, chunk)
 
+        async def release_after_exit() -> None:
+            try:
+                await proc.wait()
+            finally:
+                if sleep_guard is not None:
+                    sleep_guard.close()
+
+        asyncio.create_task(release_after_exit())
         asyncio.create_task(pump(proc.stdout, "stdout"))
         asyncio.create_task(pump(proc.stderr, "stderr"))
         return {

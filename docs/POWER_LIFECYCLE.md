@@ -62,7 +62,15 @@ using native OS settings. Manual suspend and guarded wake validation remain
 explicit actions. OS-initiated sleep may appear as offline until the Agent
 reconnects; authorized Wake-on-demand also works for configured offline targets.
 An authenticated reconnect is availability evidence, not proof of hardware wake
-source. Native task-scoped sleep inhibition remains a separate acceptance item.
+source. The Agent requests temporary native sleep protection during active work.
+Linux uses a logind sleep inhibitor; Windows uses a dedicated native thread
+with a system-required execution state. Foreground work and managed process
+lifetimes own separate guards, released on completion or cancellation. Routine
+status polling and explicit reboot/shutdown do not acquire guards. If the OS
+does not provide or authorize a native request, the Agent logs the limitation
+and continues under OS policy rather than changing power settings. Explicit
+user sleep, firmware and critical battery events can override protection;
+hardware acceptance is still required.
 The existing MCP tool name and input schema are retained for compatibility;
 its title and description are updated in the approved contract snapshot to
 reflect the retired scheduler. Refresh the plugin metadata after deployment
