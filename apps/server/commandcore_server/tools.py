@@ -21,7 +21,7 @@ from .live_activity import LiveActivity
 from .models import Principal
 from .owner_job_relay import parse_routing
 from .permissions import allowed, risk_class
-from .power import idle_probe_command, suspend_command
+from .power import suspend_command
 from .tool_scope_policy import required_oauth_scope
 from .wake import wake_command
 from .wake_discovery import matching_paths, network_probe_command, parse_interfaces
@@ -111,8 +111,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "devices.power_policy",
-        "title": "Read or configure automatic device sleep",
-        "description": "FULL_CONTROL required. Read the opt-in sleep policy, or explicitly set enabled and idle_minutes (15-240). Enabling requires confirm=true, a previously observed wake and a configured relay. Automatic sleep is conservative, blocks active local services and workloads, and currently supports Linux only.",
+        "title": "Read device wake and power status",
+        "description": "Read wake verification and transition status. Automatic sleep is managed by the operating system, not CommandCore. Legacy writes may only disable the retired scheduler; enabling is rejected.",
         "inputSchema": _obj(
             {
                 **_device_ref_schema(),
@@ -1396,7 +1396,6 @@ class ToolService:
         *,
         confirm: bool,
         dry_run: bool = False,
-        automatic: bool = False,
         recovery_seconds: int | None = None,
     ) -> dict[str, Any]:
         device = self._managed_power_target(principal, device_id)
@@ -1425,8 +1424,6 @@ class ToolService:
         ):
             raise ToolError("device_suspending")
         try:
-            if automatic and recovery_seconds is not None:
-                raise ValueError("recovery_manual_test_only")
             command = suspend_command(str(device["platform"]), recovery_seconds)
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
@@ -1434,7 +1431,7 @@ class ToolService:
             return {"state": "dry_run", "device_id": device_id, "eligible": True}
         if self.db.device_has_running_jobs(device_id):
             raise ToolError("device_has_active_jobs")
-        if not automatic and self.db.recent_device_jobs(device_id, time.time() - 10):
+        if self.db.recent_device_jobs(device_id, time.time() - 10):
             raise ToolError("device_has_recent_jobs")
         started = time.time()
         try:
@@ -1486,16 +1483,7 @@ class ToolService:
         ):
             raise ToolError("invalid_power_policy")
         if enabled:
-            if confirm is not True:
-                raise ToolError("confirm_required")
-            if "linux" not in str(device["platform"]).lower():
-                raise ToolError("automatic_suspend_platform_unsupported")
-            if not self.db.get_wake_config(device["owner_id"], device_id):
-                raise ToolError("wake_not_configured")
-            if not self.db.power_policy(device["owner_id"], device_id)[
-                "wake_verified_at"
-            ]:
-                raise ToolError("wake_not_verified")
+            raise ToolError("automatic_sleep_managed_by_os")
         return self.db.set_power_policy(
             device["owner_id"],
             device_id,
@@ -1503,89 +1491,6 @@ class ToolService:
             enabled=enabled,
             idle_minutes=idle_minutes,
         )
-
-    async def auto_sleep_tick(self) -> None:
-        """Fail-closed policy evaluator. No policy is enabled on enrollment."""
-        online = set(await self.agents.online_device_ids())
-        for policy in self.db.enabled_power_policies():
-            try:
-                device_id = str(policy["device_id"])
-                actor = str(policy["actor_subject"])
-                if (
-                    device_id not in online
-                    or "linux" not in str(policy["platform"]).lower()
-                ):
-                    continue
-                principal = Principal(subject=actor, auth_kind="panel-cookie")
-                device = self._managed_power_target(principal, device_id)
-                if self._power_effective_profile(principal, device) != "FULL_CONTROL":
-                    continue
-                if not self.db.power_policy(device["owner_id"], device_id)[
-                    "wake_verified_at"
-                ]:
-                    continue
-                cfg = self.db.get_wake_config(device["owner_id"], device_id)
-                if not cfg or str(cfg["relay_device_id"]) not in online:
-                    continue
-                relay = self._managed_power_target(
-                    principal, str(cfg["relay_device_id"])
-                )
-                if not allowed(
-                    self._power_effective_profile(principal, relay), "shell.exec"
-                ):
-                    continue
-                idle_min = int(policy["idle_minutes"])
-                # Enabling the policy must never cause immediate sleep on a
-                # machine without recorded CommandCore work. The policy's last
-                # transition (opt-in, wake, or suspend attempt) starts the clock.
-                if time.time() - float(policy["updated_at"]) < idle_min * 60:
-                    continue
-                if self.db.recent_device_jobs(device_id, time.time() - idle_min * 60):
-                    continue
-                if not self.db.claim_auto_suspend(device_id, idle_min):
-                    continue
-                result = await self.agents.dispatch(
-                    owner_id=actor,
-                    device={**device, "permission_profile": "FULL_CONTROL"},
-                    tool="shell.exec",
-                    arguments={
-                        "command": idle_probe_command(str(device["platform"])),
-                        "timeout_ms": 8000,
-                    },
-                    timeout_ms=8000,
-                )
-                if (
-                    result.status != "ok"
-                    or result.exit_code != 0
-                    or "CC_IDLE_SAFE" not in result.stdout
-                ):
-                    continue
-                # Probe itself is a recent Agent job; schedule after an
-                # explicit new check for pending/other work, not blind sleep.
-                if self.db.device_has_running_jobs(device_id):
-                    continue
-                await self.request_suspend(
-                    principal, device_id, confirm=True, automatic=True
-                )
-                self.db.add_audit(
-                    user_id=actor,
-                    client_id="commandcore-auto-sleep",
-                    device_id=device_id,
-                    tool="devices.suspend",
-                    args_summary=json.dumps(
-                        {"automatic": True, "idle_minutes": idle_min},
-                        separators=(",", ":"),
-                    ),
-                    execution_id=None,
-                    status="scheduled",
-                    duration_ms=0,
-                    exit_code=0,
-                    risk_class="critical",
-                )
-            except (RuntimeError, ToolError, ValueError, KeyError):
-                # Lost permissions, absent helpers, busy hosts and disconnects
-                # are all reasons to leave a device awake.
-                continue
 
     def _approval_ledger(self) -> ApprovalLedger:
         if self._collaboration_ledger is None:

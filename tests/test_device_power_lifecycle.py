@@ -6,7 +6,7 @@ import base64
 import re
 
 import pytest
-from commandcore_server.power import idle_probe_command, suspend_command
+from commandcore_server.power import suspend_command
 from test_device_wake import _device, _server
 
 
@@ -61,7 +61,7 @@ def test_power_policy_is_off_by_default_and_validates_bounds(monkeypatch, tmp_pa
     assert policy["idle_minutes"] == 30
 
 
-def test_suspend_commands_and_conservative_linux_idle_probe():
+def test_manual_suspend_commands():
     linux = suspend_command("Linux")
     assert "SUSPEND_SCHEDULED" in linux
     assert "systemctl suspend" in linux
@@ -74,15 +74,8 @@ def test_suspend_commands_and_conservative_linux_idle_probe():
     assert "powrprof.dll" in script
     assert "SUSPEND_SCHEDULED" in windows
 
-    probe = idle_probe_command("Ubuntu Linux")
-    assert "CC_IDLE_SAFE" in probe
-    assert "systemd-inhibit" in probe
-    assert "docker" in probe
-    with pytest.raises(ValueError, match="unsupported"):
-        idle_probe_command("Windows")
 
-
-def test_changing_wake_settings_disables_unattended_sleep(monkeypatch, tmp_path):
+def test_changing_wake_settings_invalidates_wake_evidence(monkeypatch, tmp_path):
     server = _server(monkeypatch, tmp_path)
     target = _device(server)
     relay = _device(server, platform="windows")
@@ -110,16 +103,9 @@ def test_changing_wake_settings_disables_unattended_sleep(monkeypatch, tmp_path)
         agent_protocol_version="1",
     )
     assert server.db.power_policy("owner-one", target)["wake_verified_at"] is not None
-    server.db.set_power_policy(
-        "owner-one",
-        target,
-        "owner-one",
-        enabled=True,
-        idle_minutes=30,
-    )
-    # Re-saving the same configuration does not invalidate the verified path.
+    # Re-saving an identical path preserves wake evidence, not automatic sleep.
     server.db.upsert_wake_config("owner-one", target, **config)
-    assert server.db.power_policy("owner-one", target)["auto_suspend_enabled"]
+    assert server.db.power_policy("owner-one", target)["wake_verified_at"] is not None
 
     server.db.upsert_wake_config(
         "owner-one", target, **{**config, "mac_address": "02:11:22:33:44:56"}
@@ -128,13 +114,6 @@ def test_changing_wake_settings_disables_unattended_sleep(monkeypatch, tmp_path)
     assert not policy["auto_suspend_enabled"]
     assert policy["wake_verified_at"] is None
 
-    server.db.set_power_policy(
-        "owner-one",
-        target,
-        "owner-one",
-        enabled=True,
-        idle_minutes=30,
-    )
     assert server.db.delete_wake_config("owner-one", target)
     assert not server.db.power_policy("owner-one", target)["auto_suspend_enabled"]
 

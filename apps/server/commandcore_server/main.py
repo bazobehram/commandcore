@@ -378,18 +378,6 @@ async def automatic_wake_discovery_monitor() -> None:
         await asyncio.sleep(45)
 
 
-async def automatic_suspend_monitor() -> None:
-    """Opt-in only; all platform/job/readiness checks fail closed."""
-    while True:
-        await asyncio.sleep(60)
-        try:
-            await tools.auto_sleep_tick()
-        except Exception:
-            power_logger.exception(
-                "Automatic sleep evaluation failed; leaving devices online"
-            )
-
-
 async def heartbeat_monitor() -> None:
     while True:
         await asyncio.sleep(max(5, settings.heartbeat_timeout_seconds // 3))
@@ -400,7 +388,6 @@ async def heartbeat_monitor() -> None:
 async def lifespan(app: FastAPI):
     tasks = [
         asyncio.create_task(heartbeat_monitor()),
-        asyncio.create_task(automatic_suspend_monitor()),
         asyncio.create_task(automatic_wake_discovery_monitor()),
     ]
     try:

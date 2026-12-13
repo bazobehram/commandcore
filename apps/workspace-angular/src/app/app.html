@@ -211,17 +211,8 @@
                       <button type="button" class="primary-small" data-testid="guarded-wake-test" [disabled]="sleepBusy()||!deviceOnline(d)||d.power_policy?.transition_state==='suspending'" (click)="suspendDevice(true)">Start guarded test</button>
                     </div>
                     @if(d.power_policy?.last_wake_outcome==='fallback_or_late_reconnect'){<p class="wake-footnote" role="status">Recovery observed near or after the fallback deadline. Network wake was not verified.</p>}
-                    <div class="power-idle-divider"></div>
-                    <div class="wake-panel-head">
-                      <div><span class="section-eyebrow">ENERGY SAVING / OPT-IN</span><strong>Automatic sleep</strong><p>Only suspend after a verified successful wake, inactivity, and conservative checks that block on active workloads, connected users, Docker containers and server listeners. Linux only for automatic mode.</p></div>
-                      <span class="wake-config-state">{{d.power_policy?.wake_verified_at?'Wake observed':'Wake not verified'}}</span>
-                    </div>
-                    <div class="power-policy-controls">
-                      <label class="power-policy-toggle"><input type="checkbox" [ngModel]="autoSuspendEnabled" (ngModelChange)="autoSuspendEnabled=$event" [disabled]="!d.power_policy?.wake_verified_at||!d.platform?.toLowerCase()?.includes('linux')"/>Enable automatic sleep</label>
-                      <label class="power-policy-time">Inactivity minutes<input type="number" min="15" max="240" step="5" [ngModel]="idleMinutes" (ngModelChange)="idleMinutes=+$event" aria-label="Auto sleep idle minutes"/></label>
-                      <button type="button" class="primary-small" [disabled]="powerPolicyBusy()||idleMinutes<15||idleMinutes>240" (click)="savePowerPolicy()">{{powerPolicyBusy()?'Saving…':'Save sleep policy'}}</button>
-                    </div>
-                    @if(!d.power_policy?.wake_verified_at){<p class="wake-footnote">First, suspend the device manually and successfully wake it using this panel or the AI agent. Automatic sleep stays disabled until that test is observed.</p>}
+                    <p class="wake-footnote">Sleep and inactivity settings are managed by your operating system. CommandCore provides manual suspend and remote wake.</p>
+                    <p class="wake-footnote">{{d.power_policy?.wake_verified_at?'Network recovery observed.':'Network wake not yet verified. Use the guarded test before relying on remote wake.'}}</p>
                   }
                 </section>
               }

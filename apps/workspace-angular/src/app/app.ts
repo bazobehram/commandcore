@@ -41,8 +41,7 @@ export class App implements OnInit, OnDestroy {
  wakeDiscoverBusy=signal(false); wakeDiscoverState=signal(''); wakeDiscoverCandidates=signal<WakeCandidate[]>([]);
  private wakeDiscoverySeen=new Set<string>();
  wakeMac=''; wakeBroadcast='255.255.255.255'; wakeRelay='';
- sleepBusy=signal(false); powerPolicyBusy=signal(false);
- autoSuspendEnabled=false; idleMinutes=30;
+ sleepBusy=signal(false);
 
  cancellingJobId=signal('');
  theme=signal<'light'|'dark'>('light');
@@ -78,7 +77,7 @@ export class App implements OnInit, OnDestroy {
    this.wakeDiscoverCandidates.set(candidates);
    if(result.status==='configured_unverified'){
      await this.refresh(true);this.loadWakeDraft();
-     this.wakeNotice.set('Wake settings discovered automatically. Verify a real suspend/wake cycle before automatic sleep.');
+     this.wakeNotice.set('Wake settings discovered automatically. Verify a real suspend/wake cycle before relying on remote wake.');
    }else if(candidates.length===1){
      this.wakeMac=candidates[0].mac_address;
      this.wakeBroadcast=candidates[0].broadcast_address;
@@ -114,8 +113,6 @@ export class App implements OnInit, OnDestroy {
   this.wakeMac=c?.mac_address||'';
   this.wakeBroadcast=c?.broadcast_address||'255.255.255.255';
   this.wakeRelay=c?.relay_device_id||'';
-  this.autoSuspendEnabled=this.selectedDevice()?.power_policy?.auto_suspend_enabled||false;
-  this.idleMinutes=this.selectedDevice()?.power_policy?.idle_minutes||30;
   this.wakeError.set('');this.wakeNotice.set('');
   this.wakeDiscoverCandidates.set([]);this.wakeDiscoverState.set('');
  }
@@ -158,32 +155,15 @@ export class App implements OnInit, OnDestroy {
  async suspendDevice(guarded=false){
   const d=this.selectedDevice();
   if(!d||( !d.is_owner&&!d.managed_by_me)||this.sleepBusy()||!this.deviceOnline(d)||!d.wake_config||d.power_policy?.transition_state==="suspending")return;
-  if(!window.confirm('Suspend '+d.display_name+'? Active applications and hosted services may become unavailable. The configured wake relay must remain online.'+(guarded?' A one-shot four-minute recovery timer will be requested; recovery is not guaranteed. Automatic sleep will be disabled until the test is verified.':'')))return;
+  if(!window.confirm('Suspend '+d.display_name+'? Active applications and hosted services may become unavailable. The configured wake relay must remain online.'+(guarded?' A one-shot four-minute recovery timer will be requested; recovery is not guaranteed.':'')))return;
   this.sleepBusy.set(true);this.wakeError.set('');
   try{
    await request('/api/devices/'+encodeURIComponent(d.id)+'/suspend','POST',{confirm:true,dry_run:false,...(guarded?{recovery_seconds:240}:{})});
    this.wakeNotice.set(guarded?'Guarded suspend scheduled. Wake the device before the recovery timer expires.':'Suspend scheduled. The status will change after the Agent disconnects.');
-   if(guarded)this.autoSuspendEnabled=false;
    this.message('Suspend scheduled for '+d.display_name+'.');
    void this.refreshDeviceStates();
   }catch(e){this.wakeError.set('Suspend failed: '+this.err(e));}
   finally{this.sleepBusy.set(false);}
- }
- async savePowerPolicy(){
-  const d=this.selectedDevice();if(!d||(!d.is_owner&&!d.managed_by_me)||this.powerPolicyBusy())return;
-  if(this.autoSuspendEnabled&&!d.power_policy?.wake_verified_at){
-   this.wakeError.set('Verify a successful wake from suspend before enabling automatic sleep.');return;
-  }
-  if(this.autoSuspendEnabled&&!window.confirm('Enable automatic sleep after '+this.idleMinutes+' minutes of verified inactivity? It will be blocked by active work, services or missing wake relay.'))return;
-  this.powerPolicyBusy.set(true);this.wakeError.set('');
-  try{
-   await request('/api/devices/'+encodeURIComponent(d.id)+'/power-policy','PUT',{
-    enabled:this.autoSuspendEnabled,idle_minutes:this.idleMinutes,confirm:this.autoSuspendEnabled
-   });
-   await this.refresh(true);this.loadWakeDraft();
-   this.wakeNotice.set('Automatic sleep policy saved.');
-  }catch(e){this.wakeError.set('Could not update sleep policy: '+this.err(e));}
-  finally{this.powerPolicyBusy.set(false);}
  }
  deviceSuspended(d:Device){return !this.deviceOnline(d)&&d.status==='suspended';}
  deviceStateLabel(d:Device){

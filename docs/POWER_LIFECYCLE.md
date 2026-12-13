@@ -18,7 +18,7 @@ observed through authenticated heartbeats.
 
 Workspace and MCP share the backend for devices.wake (send WoL via authorized
 online relay), devices.suspend (explicitly schedule sleep), and
-devices.power_policy (read/configure opt-in inactivity sleep).
+devices.power_policy (read wake status; legacy disable-only compatibility).
 
 When an MCP command arrives for a known suspended device, CommandCore sends
 Wake-on-LAN and responds with device_waking. The AI client should poll
@@ -46,42 +46,34 @@ The alarm is a best-effort fallback, not a hardware recovery guarantee.
 Unsupported platforms or timer policy failures must reject the test.
 A reconnect at or near the fallback deadline is recorded as
 `fallback_or_late_reconnect`, not new network wake evidence. Starting a guarded
-test clears earlier wake evidence and disables automatic sleep until verified
-and explicitly enabled again. A successful Agent reconnect before the
-deadline after a recorded network wake is evidence of availability, not
+test clears earlier wake evidence until a new verified reconnect. A successful
+Agent reconnect before the deadline after a recorded network wake is evidence of availability, not
 hardware-level proof of the wake source.
 
 These command-generation and state-machine paths are covered by software
 tests; real Linux and Windows firmware/driver acceptance remains required.
 
-## Optional automatic inactivity sleep
+## Operating-system-managed sleep
 
-Default OFF. Manual suspend supports Linux and Windows. Automatic sleep currently
-supports Linux only and requires:
-
-1. A configured and currently reachable Wake-on-LAN relay.
-2. A previously observed successful physical recovery (Agent reconnect after
-   the authorized wake).
-3. Explicit owner or manager authorization and FULL_CONTROL on the target.
-4. An opt-in inactivity interval of 15 to 240 minutes (suggested 30).
-5. No recent or active CommandCore jobs or attached user sessions.
-6. The local read-only safety probe passing CPU-load, network listener,
-   running Docker containers, systemd inhibitor and workload-process checks.
-
-Any unknown, failed, or busy condition blocks automatic sleep. The policy
-does not guarantee a server with active applications will ever qualify.
-Machines with unreliable firmware sleep/wake should keep it disabled.
-
-The Wake-on-LAN packet is not the same thing as an ordinary ping. Sending
-a packet does not establish that the hardware actually woke; only the
-subsequent authenticated Agent reconnect verifies online availability.
+CommandCore does not schedule inactivity sleep or configure operating-system
+power plans. Existing scheduler opt-ins are cleared on upgrade, and requests
+to enable the retired scheduler are rejected. Users configure automatic sleep
+using native OS settings. Manual suspend and guarded wake validation remain
+explicit actions. OS-initiated sleep may appear as offline until the Agent
+reconnects; authorized Wake-on-demand also works for configured offline targets.
+An authenticated reconnect is availability evidence, not proof of hardware wake
+source. Native task-scoped sleep inhibition remains a separate acceptance item.
+The existing MCP tool name and input schema are retained for compatibility;
+its title and description are updated in the approved contract snapshot to
+reflect the retired scheduler. Refresh the plugin metadata after deployment
+and verify the live tool registry as described in MCP_RELEASE_POLICY.md.
 
 ## API
 
 POST /api/devices/{id}/wake
 POST /api/devices/{id}/suspend — confirm, optional dry_run and recovery_seconds
 GET /api/devices/{id}/power-policy
-PUT /api/devices/{id}/power-policy — enabled, idle_minutes, confirm
+PUT /api/devices/{id}/power-policy — legacy disable-only compatibility
 
 No device is automatically suspended by feature deployment alone. All
 authorization and audit boundaries apply equally to panel and MCP requests.

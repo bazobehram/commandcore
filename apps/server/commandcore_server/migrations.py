@@ -275,6 +275,13 @@ def migration_010_guarded_power_recovery(conn: sqlite3.Connection) -> None:
     _add_column(conn, "device_power_policies", "last_wake_outcome TEXT")
 
 
+def migration_011_retire_automatic_sleep(conn: sqlite3.Connection) -> None:
+    """Disable old scheduler settings, including after a compatible rollback."""
+    conn.execute(
+        "UPDATE device_power_policies SET auto_suspend_enabled=0, auto_attempt_at=NULL"
+    )
+
+
 MIGRATIONS = (
     Migration(1, "baseline_v0_4_schema", migration_001_baseline),
     Migration(2, "device_key_lifecycle", migration_002_device_key_lifecycle),
@@ -290,6 +297,7 @@ MIGRATIONS = (
     ),
     Migration(9, "wake_network_discovery", migration_009_wake_discovery),
     Migration(10, "guarded_power_recovery", migration_010_guarded_power_recovery),
+    Migration(11, "retire_automatic_sleep", migration_011_retire_automatic_sleep),
 )
 
 
