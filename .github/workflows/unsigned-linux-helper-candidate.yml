@@ -1,0 +1,118 @@
+name: Unsigned Linux privileged helper review candidates
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'agent/commandcore_agent/**'
+      - 'agent/pyproject.toml'
+      - 'agent/requirements-helper*.lock'
+      - 'scripts/*helper*.py'
+      - '.github/workflows/unsigned-linux-helper-candidate.yml'
+      - 'VERSION'
+  push:
+    branches: [main]
+    paths:
+      - 'agent/commandcore_agent/**'
+      - 'agent/pyproject.toml'
+      - 'agent/requirements-helper*.lock'
+      - 'scripts/*helper*.py'
+      - '.github/workflows/unsigned-linux-helper-candidate.yml'
+      - 'VERSION'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  helper-candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+        target:
+          - {arch: x86_64, machine: x86_64, runner: ubuntu-22.04}
+          - {arch: arm64, machine: aarch64, runner: ubuntu-22.04-arm}
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    env:
+      ARCH: ${{ matrix.target.arch }}
+      MACHINE: ${{ matrix.target.machine }}
+      PYTHON_MINOR: ${{ matrix.python }}
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PIP_CONFIG_FILE: /dev/null
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build wheel and complete hash-locked offline dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$MACHINE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python - <<'PY'
+          import pathlib, tomllib, sys, os
+          assert ".".join(map(str, sys.version_info[:2])) == os.environ["PYTHON_MINOR"]
+          assert pathlib.Path("VERSION").read_text().strip() == tomllib.loads(pathlib.Path("agent/pyproject.toml").read_text())["project"]["version"]
+          PY
+          OUT="$RUNNER_TEMP/helper-candidate"
+          mkdir -p "$OUT/wheels"
+          python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --no-deps -r agent/requirements-helper-build.lock
+          python -m pip --isolated download --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --no-deps -r agent/requirements-helper.lock -d "$OUT/wheels"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" python -m pip --isolated wheel --no-index --no-build-isolation --no-deps ./agent -w "$OUT/wheels"
+          shopt -s nullglob
+          candidates=("$OUT"/wheels/commandcore_agent-*.whl)
+          test "${#candidates[@]}" = 1
+          python scripts/build_helper_bundle.py --wheel "${candidates[0]}" --output "$OUT/commandcore-helper-linux-$ARCH.tar.gz" --version "$(cat VERSION)"
+          # Install only the exact offline assets into an unprivileged throwaway environment.
+          python -m venv "$RUNNER_TEMP/helper-validation"
+          V="$RUNNER_TEMP/helper-validation/bin/python"
+          "$V" -m pip --isolated install --no-index --only-binary=:all: --find-links "$OUT/wheels" "commandcore-agent==$(cat VERSION)"
+          "$V" -m pip check
+          "$V" -I -c 'from commandcore_agent import __version__; from commandcore_agent.privileged_helper import HelperServer; import pathlib; assert __version__ == pathlib.Path("VERSION").read_text().strip()'
+          # Existing verifier imports packaging and cryptography; use the tested
+          # runtime wheels, with packaging from hash-locked build tooling.
+          python -m pip --isolated install --no-index --only-binary=:all: --find-links "$OUT/wheels" "commandcore-agent==$(cat VERSION)"
+          OUT="$OUT" python - <<'PY'
+          import json, os, pathlib
+          from scripts.sign_helper_release_offline import prepare_manifest
+          root = pathlib.Path(os.environ["OUT"])
+          arch = os.environ["ARCH"]
+          manifest = prepare_manifest(root / f"commandcore-helper-linux-{arch}.tar.gz", root / "wheels", pathlib.Path("VERSION").read_text().strip(), arch, os.environ["PYTHON_MINOR"], os.environ["GITHUB_SHA"])
+          (root / "UNSIGNED_MANIFEST.json").write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
+          PY
+      - name: Attest exact unsigned bundle, manifest and every dependency
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            ${{ runner.temp }}/helper-candidate/UNSIGNED_MANIFEST.json
+            ${{ runner.temp }}/helper-candidate/commandcore-helper-linux-*.tar.gz
+            ${{ runner.temp }}/helper-candidate/wheels/*.whl
+          create-storage-record: false
+      - name: Verify source-bound artifact provenance
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/helper-candidate"
+          for asset in "$OUT/UNSIGNED_MANIFEST.json" "$OUT"/commandcore-helper-linux-*.tar.gz "$OUT"/wheels/*.whl; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/unsigned-linux-helper-candidate.yml" --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: unsigned-linux-helper-${{ matrix.target.arch }}-py${{ matrix.python }}
+          path: ${{ runner.temp }}/helper-candidate/
+          if-no-files-found: error
+          retention-days: 14
