@@ -6,6 +6,20 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $report = Join-Path $FixtureRoot 'result\worker.result.json'
+# The driver polls the final filename. Publish only complete JSON, using
+# a same-directory rename after the staging file has been closed.
+function Publish-WorkerReport {
+    param([Parameter(Mandatory, ValueFromPipeline)][string]$Json)
+    process {
+        $temporary = $report + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+        try {
+            [IO.File]::WriteAllText($temporary, $Json, [Text.UTF8Encoding]::new($false))
+            [IO.File]::Move($temporary, $report)
+        } finally {
+            if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+        }
+    }
+}
 $exitCode = 0
 $backend = 'unknown'
 $sourceKind = 'other'
@@ -68,9 +82,9 @@ try {
         throw 'Unexpected HTTPS test response.'
     }
     @{status='PASS'; non_admin=$true; task_probe=$true; curl_backend=$backend; curl_source=$sourceKind; tls_hint=$tlsHint; tls_hresult=$tlsHresult; no_revocation_exit=$noRevocationExit} |
-        ConvertTo-Json -Compress | Set-Content -LiteralPath $report -Encoding UTF8
+        ConvertTo-Json -Compress | Publish-WorkerReport
 } catch {
     @{status='FAIL'; non_admin=$false; task_probe=$false; stage='https_transport'; curl_exit=$exitCode; curl_backend=$backend; curl_source=$sourceKind; tls_hint=$tlsHint; tls_hresult=$tlsHresult; no_revocation_exit=$noRevocationExit} |
-        ConvertTo-Json -Compress | Set-Content -LiteralPath $report -Encoding UTF8
+        ConvertTo-Json -Compress | Publish-WorkerReport
     exit 1
 }

@@ -6,6 +6,20 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $report = Join-Path $FixtureRoot 'result\worker.result.json'
+# The driver polls the final filename. Publish only complete JSON, using
+# a same-directory rename after the staging file has been closed.
+function Publish-WorkerReport {
+    param([Parameter(Mandatory, ValueFromPipeline)][string]$Json)
+    process {
+        $temporary = $report + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+        try {
+            [IO.File]::WriteAllText($temporary, $Json, [Text.UTF8Encoding]::new($false))
+            [IO.File]::Move($temporary, $report)
+        } finally {
+            if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+        }
+    }
+}
 $stage = 'identity'
 $rollbackPhase = 'none'
 $rollbackCategory = 'none'
@@ -291,7 +305,7 @@ try {
     }
     @{status='PASS'; non_admin=$true; signed_install=$true; tampered_manifest_denied=$true; pinned_verifier_denied=$true; clean_after_tamper_denial=$true; foreign_enrollment_denied=$true; repeat_denied=$true; upgrade_without_identity_denied=$true; unchanged_after_denial=$true; simulated_upgrade_rollback=$true; task_ownership_denial_matrix=$true; simulated_signed_upgrade_success=$true; uninstall_ownership_denial_matrix=$true; signed_install_uninstall_cleanup=$true; real_scheduler_uninstall=$true} |
         ConvertTo-Json -Compress |
-        Set-Content -LiteralPath $report -Encoding UTF8
+        Publish-WorkerReport
 } catch {
     # Never serialize the exception, command arguments, token, URL, or path.
     # Only allowlisted categories are returned to the privileged CI driver.
@@ -357,6 +371,6 @@ try {
     elseif ($stack -match '(?i)Set-Acl') { $failureCommand = 'SetAcl' }
     @{status='FAIL'; non_admin=$false; signed_install=$false; stage=$stage; hint=$hint; rollback_phase=$rollbackPhase; rollback_category=$rollbackCategory; rollback_error_id=$rollbackErrorId; rollback_source=$rollbackSource; rollback_source_line=$rollbackSourceLine; rollback_flags=$rollbackFlags; real_task_phase=$realTaskPhase; installer_line=$installerLine; curl_exit=$curlCode; failure_type=$failureType; failure_id=$failureId; failure_command=$failureCommand; missing_command=$missingCommand} |
         ConvertTo-Json -Compress |
-        Set-Content -LiteralPath $report -Encoding UTF8
+        Publish-WorkerReport
     exit 1
 }
