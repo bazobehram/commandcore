@@ -105,7 +105,20 @@ async def test_core_surface_lists_only_daily_tools_and_rejects_admin():
         "commandcore.finish",
         "commandcore.workspace",
     }
-    assert len(CORE_TOOL_NAMES) == 54
+    assert len(CORE_TOOL_NAMES) == 50
+    retired = {
+        "devices.suspend",
+        "devices.wake",
+        "devices.discover_wake",
+        "devices.power_policy",
+    }
+    assert retired.isdisjoint(CORE_TOOL_NAMES)
+    for tool in retired:
+        response = await handler.handle(
+            await request_for("tools/call", {"name": tool, "arguments": {}}),
+            Principal("owner"),
+        )
+        assert json.loads(response.body)["result"]["isError"] is True
     response = await handler.handle(
         await request_for("tools/call", {"name": "system.reboot", "arguments": {}}),
         Principal("owner"),

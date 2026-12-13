@@ -4,6 +4,7 @@ import sqlite3
 
 from commandcore_server.db import Database
 
+
 LEGACY_V04 = """
 CREATE TABLE devices (
   id TEXT PRIMARY KEY, display_name TEXT NOT NULL, hostname TEXT NOT NULL,
@@ -60,7 +61,7 @@ def test_v04_database_is_adopted_by_numbered_migrations(tmp_path):
             "SELECT version FROM schema_migrations ORDER BY version"
         )
     ]
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    assert versions == list(range(1, 13))
     device = db.get_device("d1")
     assert device is not None
     assert device["key_generation"] == 1
@@ -70,7 +71,7 @@ def test_v04_database_is_adopted_by_numbered_migrations(tmp_path):
 def test_fresh_database_reports_current_migration_version(tmp_path):
     db = Database(str(tmp_path / "fresh.sqlite3"))
     row = db.conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
-    assert row["v"] == 11
+    assert row["v"] == 12
 
 
 def test_legacy_enrollment_records_are_standard_on_migration(tmp_path):
@@ -91,23 +92,40 @@ def test_legacy_enrollment_records_are_standard_on_migration(tmp_path):
     assert row[0] == "STANDARD"
 
 
-def test_retired_sleep_migration_disables_existing_policy(monkeypatch, tmp_path):
-    from test_device_wake import _device, _server
-
-    server = _server(monkeypatch, tmp_path)
-    db = server.db
-    device = _device(server)
-    db.conn.execute(
-        "INSERT INTO device_power_policies (device_id,actor_subject,auto_suspend_enabled,idle_minutes,updated_at,wake_verified_at,auto_attempt_at) VALUES (?,?,1,30,1,2,3)",
-        (device, "owner-one"),
-    )
-    db.conn.execute("DELETE FROM schema_migrations WHERE version=11")
-    db.conn.commit()
+def test_retire_remote_power_preserves_identity_and_normalizes_suspended(tmp_path):
     from commandcore_server.migrations import migrate
 
-    assert migrate(db.conn) == [11]
-    row = db.conn.execute(
-        "SELECT auto_suspend_enabled,wake_verified_at,auto_attempt_at FROM device_power_policies WHERE device_id=?",
-        (device,),
-    ).fetchone()
-    assert tuple(row) == (0, 2, None)
+    db = Database(str(tmp_path / "upgrade.sqlite3"))
+    db.conn.execute(
+        """INSERT INTO devices
+           (id,display_name,hostname,platform,architecture,agent_version,
+            agent_protocol_version,public_key_b64,device_token_hash,owner_id,
+            status,created_at,approved_at)
+           VALUES ('fixture','Fixture','fixture','Linux','x86_64','0.9.6',
+                   '1','test-key','test-hash','owner','suspended','now','now')"""
+    )
+    db.conn.execute(
+        """INSERT INTO device_power_policies
+           (device_id,actor_subject,auto_suspend_enabled,idle_minutes,
+            sleep_requested_at,wake_requested_at,recovery_deadline_at,
+            auto_attempt_at,updated_at)
+           VALUES ('fixture','owner',1,30,1,2,3,4,5)"""
+    )
+    db.conn.execute("DELETE FROM schema_migrations WHERE version=12")
+    db.conn.commit()
+    assert migrate(db.conn) == [12]
+    device = db.get_device("fixture")
+    assert device["status"] == "offline"
+    assert device["owner_id"] == "owner"
+    assert device["public_key_b64"] == "test-key"
+    assert tuple(
+        db.conn.execute(
+            """SELECT auto_suspend_enabled,sleep_requested_at,wake_requested_at,
+           recovery_deadline_at,auto_attempt_at FROM device_power_policies"""
+        ).fetchone()
+    ) == (0, None, None, None, None)
+    db.heartbeat("fixture")
+    assert db.get_device("fixture")["status"] == "online"
+    db.mark_offline("fixture")
+    assert db.get_device("fixture")["status"] == "offline"
+    assert migrate(db.conn) == []
