@@ -88,6 +88,68 @@ def mcp(base: str, token: str, method: str, params: dict, request_id: int):
     return data["result"]
 
 
+def verify_legacy_roundtrips(base: str, token: str, device_id: str, probe: Path):
+    """Exercise each initialize-era wire format against a real enrolled Agent."""
+    protocols = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+    verified = []
+    for protocol in protocols:
+        with httpx.Client(
+            base_url=base,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json, text/event-stream",
+                "MCP-Protocol-Version": protocol,
+            },
+            timeout=20,
+        ) as client:
+            request_id = 0
+
+            def rpc(method, params=None):
+                nonlocal request_id
+                body = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+                if method.startswith("notifications/"):
+                    response = client.post("/mcp", json=body)
+                    assert response.status_code == 202
+                    return None
+                request_id += 1
+                body["id"] = request_id
+                response = client.post("/mcp", json=body)
+                response.raise_for_status()
+                envelope = response.json()
+                assert envelope["jsonrpc"] == "2.0" and envelope["id"] == request_id
+                return envelope["result"]
+
+            def call(name, arguments):
+                result = rpc("tools/call", {"name": name, "arguments": arguments})
+                assert result["isError"] is False, (protocol, name, result)
+                assert result["content"][0]["type"] == "text"
+                plain = json.loads(result["content"][0]["text"])
+                assert plain == result["structuredContent"]
+                return plain
+
+            initialized = rpc(
+                "initialize",
+                {
+                    "protocolVersion": protocol,
+                    "capabilities": {},
+                    "clientInfo": {"name": "generic-smoke", "version": "1"},
+                },
+            )
+            assert initialized["protocolVersion"] == protocol
+            rpc("notifications/initialized")
+            assert {"devices.list", "devices.select", "system.info", "fs.read"} <= {
+                tool["name"] for tool in rpc("tools/list")["tools"]
+            }
+            assert device_id in {d["id"] for d in call("devices.list", {})["devices"]}
+            sid = call("devices.select", {"device": device_id})["selection_id"]
+            info = call("system.info", {"selection_id": sid})
+            assert info["result"]["hostname"] == socket.gethostname()
+            read = call("fs.read", {"selection_id": sid, "path": str(probe)})
+            assert read["result"]["data"] == "generic MCP fixture"
+        verified.append(protocol)
+    return verified
+
+
 def stop_process(p: subprocess.Popen):
     if p.poll() is not None:
         return
@@ -281,6 +343,9 @@ def main() -> int:
             )
             selection_id = selected["structuredContent"]["selection_id"]
             verify_streaming(base, token, selection_id)
+            probe = td / "generic-mcp-probe.txt"
+            probe.write_text("generic MCP fixture", encoding="utf-8")
+            legacy_protocols = verify_legacy_roundtrips(base, token, device_id, probe)
 
             executed = mcp(
                 base,
@@ -369,6 +434,7 @@ def main() -> int:
                     {
                         "status": "PASS",
                         "protocol": "2026-07-28",
+                        "legacy_protocol_roundtrips": legacy_protocols,
                         "device_id": device_id,
                         "device_status": device["status"],
                         "selection_id": selection_id,
