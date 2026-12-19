@@ -1162,9 +1162,15 @@ impl Executor {
             .collect();
         #[cfg(unix)]
         let disk = nix::sys::statvfs::statvfs(Path::new("/")).ok().map(|s| {
-            let total = s.blocks() * s.fragment_size();
-            let used = total.saturating_sub(s.blocks_free() * s.fragment_size());
-            let free = s.blocks_available() * s.fragment_size();
+            // macOS statvfs reports block counts as u32 while Linux uses u64.
+            #[allow(clippy::unnecessary_cast)]
+            let frag = s.fragment_size() as u64;
+            #[allow(clippy::unnecessary_cast)]
+            let total = (s.blocks() as u64) * frag;
+            #[allow(clippy::unnecessary_cast)]
+            let used = total.saturating_sub((s.blocks_free() as u64) * frag);
+            #[allow(clippy::unnecessary_cast)]
+            let free = (s.blocks_available() as u64) * frag;
             let percent = if used + free > 0 { 100.0 * used as f64 / (used + free) as f64 } else { 0.0 };
             json!({"path":"/","total":total,"used":used,"free":free,"available":free,"percent":percent})
         });

@@ -64,8 +64,14 @@ jobs:
           set -euo pipefail
           uname -a
           rustup show active-toolchain || true
-          cargo test --locked --manifest-path agent/rust/Cargo.toml
-          cargo build --locked --release --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml
+          if ! cargo test --locked --manifest-path agent/rust/Cargo.toml 2>&1 | tee /tmp/cargo-test.log; then
+            { echo "### macOS cargo test failed"; echo '```'; tail -n 120 /tmp/cargo-test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if ! cargo build --locked --release --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml 2>&1 | tee /tmp/cargo-build.log; then
+            { echo "### macOS cargo build failed"; echo '```'; tail -n 120 /tmp/cargo-build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
       - name: Exercise macOS capabilities, LaunchAgent installer, and uninstaller
         shell: bash
         run: |
