@@ -8,6 +8,37 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { runInNewContext } from 'node:vm';
+import { buildCimdPolicy, isPublicHttpsCimdUrl } from './cimd-policy.mjs';
+
+// Verify CIMD policy accepts Claude MCP metadata URLs and rejects SSRF targets.
+const allowlist = buildCimdPolicy({
+  allowlistRaw: 'https://chatgpt.com/connector_platform_oauth_redirect/metadata.json',
+});
+assert.equal(allowlist.enabled, true);
+assert.equal(allowlist.isAllowed('https://claude.ai/oauth/mcp-oauth-client-metadata'), true);
+assert.equal(allowlist.isAllowed('https://claude.ai/oauth/claude-code-client-metadata'), true);
+assert.equal(allowlist.isAllowed('https://unlisted.example/metadata.json'), false);
+
+const publicPolicy = buildCimdPolicy({ policy: 'public' });
+assert.equal(publicPolicy.enabled, true);
+assert.equal(publicPolicy.isAllowed('https://claude.ai/oauth/mcp-oauth-client-metadata'), true);
+assert.equal(publicPolicy.isAllowed('https://cursor.com/oauth/client-metadata.json'), true);
+for (const unsafe of [
+  'http://claude.ai/oauth/mcp-oauth-client-metadata',
+  'https://127.0.0.1/metadata.json',
+  'https://169.254.169.254/latest/meta-data',
+  'https://[::1]/metadata.json',
+  'https://localhost/metadata.json',
+  'https://service.local/metadata.json',
+  'https://service.internal/metadata.json',
+  'https://user:pass@claude.ai/oauth/mcp-oauth-client-metadata',
+  'https://claude.ai:8443/oauth/mcp-oauth-client-metadata',
+  'https://claude.ai/',
+  'https://claude.ai/oauth/meta?x=1',
+]) {
+  assert.equal(isPublicHttpsCimdUrl(unsafe), false, 'must reject unsafe URL: ' + unsafe);
+  assert.equal(publicPolicy.isAllowed(unsafe), false, 'public policy must reject: ' + unsafe);
+}
 
 const origin = 'https://identity.example';
 const probe = createServer().listen(0, '127.0.0.1');
