@@ -10,6 +10,7 @@ import { toNodeHandler } from 'better-auth/node';
 import { oauthProvider, oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider';
 import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
+import { buildCimdPolicy } from './cimd-policy.mjs';
 
 const mode = process.argv[2] ?? 'serve';
 if (!['serve', 'provision-user', 'register-panel'].includes(mode)) throw Error('invalid identity service mode');
@@ -30,11 +31,11 @@ const resource = origin + '/mcp';
 const port = Number(process.env.COMMANDCORE_IDENTITY_PORT ?? '43117');
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('invalid identity port');
 const scopes = ['openid', 'profile', 'email', 'offline_access', 'commandcore:read', 'commandcore:standard', 'commandcore:full'];
-const allowedClients = new Set((process.env.COMMANDCORE_IDENTITY_CIMD_CLIENTS ?? '').split(',').map(x => x.trim()).filter(Boolean));
-for (const client of allowedClients) {
-  const url = new URL(client);
-  if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.href !== client) throw Error('invalid CIMD client allowlist URL');
-}
+const cimdPolicy = buildCimdPolicy({
+  allowlistRaw: process.env.COMMANDCORE_IDENTITY_CIMD_CLIENTS ?? '',
+  policy: (process.env.COMMANDCORE_IDENTITY_CIMD_POLICY ?? 'allowlist').trim() || 'allowlist',
+});
+const allowPublicDcr = process.env.COMMANDCORE_IDENTITY_ALLOW_PUBLIC_DCR === 'true';
 const googleId = process.env.COMMANDCORE_IDENTITY_GOOGLE_CLIENT_ID ?? '';
 const googleFile = process.env.COMMANDCORE_IDENTITY_GOOGLE_CLIENT_SECRET_FILE ?? '';
 if (Boolean(googleId) !== Boolean(googleFile)) throw Error('Google configuration is incomplete');
@@ -75,15 +76,18 @@ const auth = betterAuth({
       loginPage: '/identity/login', consentPage: '/identity/consent', scopes,
       resources: [{ identifier: resource, allowedScopes: scopes }],
       clientRegistrationDefaultResources: [resource], clientRegistrationAllowedResources: [resource],
-      allowDynamicClientRegistration: mode === 'register-panel', allowUnauthenticatedClientRegistration: false,
-      validateInitialAccessToken: ({ initialAccessToken }) => mode === 'register-panel' && same(initialAccessToken, enrollment) ? {} : false,
+      allowDynamicClientRegistration: mode === 'register-panel' || allowPublicDcr,
+      allowUnauthenticatedClientRegistration: mode !== 'register-panel' && allowPublicDcr,
+      ...(mode === 'register-panel' ? {
+        validateInitialAccessToken: ({ initialAccessToken }) => same(initialAccessToken, enrollment) ? {} : false,
+      } : {}),
       clientRegistrationDefaultScopes: scopes, clientRegistrationAllowedScopes: scopes, clientRegistrationRequirePKCE: true,
       resourcePrivileges: async () => false, clientPrivileges: async () => false,
       grantTypes: ['authorization_code', 'refresh_token'], refreshTokenReuseInterval: 0,
     }),
-    ...(allowedClients.size ? [cimd({
+    ...(cimdPolicy.enabled ? [cimd({
       fetchClientMetadataResource, metadataProfile: 'mcp-2026-07-28',
-      isMetadataDocumentUrlAllowed: url => allowedClients.has(url),
+      isMetadataDocumentUrlAllowed: url => cimdPolicy.isAllowed(url),
     })] : []),
   ],
 });
@@ -177,7 +181,7 @@ if (mode === 'provision-user') {
       if (!u.pathname.startsWith(prefix + '/')) return send(res, 404, 'text/plain', 'not found');
       // Client provisioning is offline-only; avoid exposing management routes.
       const apiPath = u.pathname.slice(prefix.length);
-      if (apiPath === '/sign-up/email' || apiPath === '/oauth2/register' ||
+      if (apiPath === '/sign-up/email' || (!allowPublicDcr && apiPath === '/oauth2/register') ||
           apiPath.startsWith('/admin/') || /(?:create|update|delete|rotate)-client$/.test(apiPath)) return send(res, 404, 'text/plain', 'not found');
       return await handler(req, res);
     } catch {
