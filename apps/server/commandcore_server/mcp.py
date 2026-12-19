@@ -44,12 +44,13 @@ ACTIVITY_UI_MIME = "text/html;profile=mcp-app"
 COMMANDCORE_UI_URI = WORKSPACE_UI_URI
 COMMANDCORE_UI_MIME = "text/html;profile=mcp-app"
 OPERATION_UI_URI = "ui://commandcore/operation-0.12.0-b1.html"
-TASK_UI_URI = "ui://commandcore/task-0.12.0-b20.html"
+TASK_UI_URI = "ui://commandcore/task-0.12.0-b21.html"
 RECEIPT_V1_URI = "ui://commandcore/operation-receipt-v1-20261112.html"
 RECEIPT_V2_URI = "ui://commandcore/operation-receipt-v2-20261112.html"
 RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
 TIMELINE_UI_URI = "ui://commandcore/live-execution-v02-20261219.html"
 TASK_UI_URIS = {
+    "ui://commandcore/task-0.12.0-b20.html",
     "ui://commandcore/task-0.12.0-b19.html",
     "ui://commandcore/task-0.12.0-b18.html",
     "ui://commandcore/task-0.12.0-b17.html",
@@ -1310,7 +1311,7 @@ class MCPHandler:
         if name in {"commandcore.watch", "commandcore.workspace", "activity.watch"}:
             payload = dict(
                 payload,
-                ui_build="0.12.0+b20",
+                ui_build="0.12.0+b21",
                 ui_resource_uri=spec[0] if spec else None,
             )
         if name in RECEIPT_TOOLS:
