@@ -48,6 +48,13 @@ export class App implements OnInit, OnDestroy {
  private readonly sessionEpoch=new SessionEpoch();
 
  selectedDevice=computed(()=>this.devices()[this.selected()] ?? null);
+ releaseLabel=computed(()=>{
+  const s=this.session();
+  const v=typeof s?.version==='string'?s.version.trim():'';
+  if(!v)return '';
+  const b=typeof s?.build==='string'?s.build.trim():'';
+  return 'v'+v+(b?' · '+b:'');
+ });
  filteredActivity=computed(()=>{const filter=this.activityFilter().trim().toLowerCase();return filter?this.activity().filter(e=>(this.dataItem(e)+' '+this.dataDetail(e)+' '+String(e.status||'')).toLowerCase().includes(filter)):this.activity();});
  pageCount=computed(()=>Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize)));
  pagedActivity=computed(()=>this.filteredActivity().slice((this.activityPage()-1)*this.activityPageSize,this.activityPage()*this.activityPageSize));

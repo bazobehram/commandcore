@@ -625,7 +625,7 @@ def _task_html(html: str) -> str:
     html = html.replace(
         'appCapabilities:{availableDisplayModes:["inline","fullscreen"]}',
         'appCapabilities:{availableDisplayModes:["inline"]}',
-    ).replace("UI 0.12.0 · build 1", "UI 0.12.0 · build 20")
+    )
     html = html.replace(
         "bounds.left-area.left+(bounds.width-width)/2+cursor.x*scale",
         "bounds.left-area.left+stage.scrollLeft+(bounds.width-width)/2+cursor.x*scale",

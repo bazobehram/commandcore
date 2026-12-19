@@ -343,7 +343,7 @@
       <button type="button" [class.active]="view()==='activity'" [attr.aria-current]="view()==='activity'?'page':null" (click)="show('activity')" aria-label="Activity"><span>≋</span><small>Activity</small></button>
       <button type="button" [class.active]="view()==='access'" [attr.aria-current]="view()==='access'?'page':null" (click)="show('access')" aria-label="Access"><span>◇</span><small>Access</small></button>
     </nav>
-    <footer class="global-footer"><span>✳ <strong>CommandCore</strong> · Private infrastructure, open possibilities.</span><span>Built for people and their AI agents <span class="footer-mark">↗</span></span></footer>
+    <footer class="global-footer"><span>✳ <strong>CommandCore</strong> · Private infrastructure, open possibilities.</span><span>@if(releaseLabel()){<span class="release-version" aria-label="Application version">{{releaseLabel()}}</span> · }Built for people and their AI agents <span class="footer-mark">↗</span></span></footer>
   }
   @if(notice()){<div class="toast" role="status"><img src="/brand/octopus-completed.svg?v=20261029-v8" alt="" aria-hidden="true"/><span>{{notice()}}</span><button (click)="notice.set('')" aria-label="Dismiss">×</button></div>}
   @if(overlay()!=='none'){

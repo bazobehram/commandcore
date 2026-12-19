@@ -122,6 +122,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            COMMANDCORE_BUILD_SHA=${{ github.sha }}
           provenance: true
       - name: Record immutable image reference
         shell: bash
