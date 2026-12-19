@@ -11,6 +11,7 @@ import { oauthProvider, oauthProviderAuthServerMetadata, oauthProviderOpenIdConf
 import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { buildCimdPolicy } from './cimd-policy.mjs';
+import { normalizePublicDcrBody } from './dcr-policy.mjs';
 
 const mode = process.argv[2] ?? 'serve';
 if (!['serve', 'provision-user', 'register-panel'].includes(mode)) throw Error('invalid identity service mode');
@@ -84,6 +85,7 @@ const auth = betterAuth({
       clientRegistrationDefaultScopes: scopes, clientRegistrationAllowedScopes: scopes, clientRegistrationRequirePKCE: true,
       resourcePrivileges: async () => false, clientPrivileges: async () => false,
       grantTypes: ['authorization_code', 'refresh_token'], refreshTokenReuseInterval: 0,
+      rateLimit: { register: { window: 60, max: 20 } },
     }),
     ...(cimdPolicy.enabled ? [cimd({
       fetchClientMetadataResource, metadataProfile: 'mcp-2026-07-28',
@@ -183,6 +185,29 @@ if (mode === 'provision-user') {
       const apiPath = u.pathname.slice(prefix.length);
       if (apiPath === '/sign-up/email' || (!allowPublicDcr && apiPath === '/oauth2/register') ||
           apiPath.startsWith('/admin/') || /(?:create|update|delete|rotate)-client$/.test(apiPath)) return send(res, 404, 'text/plain', 'not found');
+      if (allowPublicDcr && req.method === 'POST' && apiPath === '/oauth2/register') {
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of req) {
+          total += chunk.length;
+          if (total > 65536) return send(res, 413, 'application/json', '{"error":"invalid_client_metadata"}');
+          chunks.push(chunk);
+        }
+        const rawText = Buffer.concat(chunks).toString('utf8');
+        const { text } = normalizePublicDcrBody(rawText);
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(req.headers)) {
+          if (v === undefined || k === 'content-length') continue;
+          if (Array.isArray(v)) v.forEach(item => headers.append(k, item));
+          else headers.set(k, v);
+        }
+        const response = await auth.handler(new Request(u.href, { method: 'POST', headers, body: text }));
+        const respHeaders = {};
+        response.headers.forEach((value, key) => { respHeaders[key] = value; });
+        res.writeHead(response.status, respHeaders);
+        res.end(Buffer.from(await response.arrayBuffer()));
+        return;
+      }
       return await handler(req, res);
     } catch {
       if (!res.headersSent) send(res, 500, 'text/plain', 'identity request failed'); else res.end();

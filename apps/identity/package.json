@@ -13,6 +13,6 @@
   "scripts": {
     "check": "node --check identity-service.mjs && node --check cimd-policy.mjs",
     "test:anonymous": "node anonymous-smoke.mjs",
-    "test:ui": "node ui-smoke.mjs && node continuation-smoke.mjs"
+    "test:ui": "node ui-smoke.mjs && node continuation-smoke.mjs && node dcr-policy-smoke.mjs"
   }
 }
