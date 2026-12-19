@@ -327,8 +327,8 @@ button.brand{border:0;background:transparent;text-align:left;padding:0;appearanc
 
 
 /* Explicit platform choice: never imply Windows Preview can be installed as a stable Agent. */
-.platform-picker{display:flex;gap:10px;margin:22px 0}
-.platform-picker button{flex:1;min-height:58px;display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;border:1px solid #dce5f1;background:#fff;border-radius:12px;padding:12px 15px;color:#526b8c;font-size:13px;font-weight:700}
+.platform-picker{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0}
+.platform-picker button{flex:1 1 130px;min-height:58px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;border:1px solid #dce5f1;background:#fff;border-radius:12px;padding:12px 14px;color:#526b8c;font-size:13px;font-weight:700}
 .platform-picker button small{font-size:10px;font-weight:600;color:#8196af}
 .platform-picker button.selected{border-color:#7296c8;background:#eef4fc;box-shadow:0 0 0 1px #7296c8}
 .platform-picker button:focus-visible{outline:3px solid #517fb9;outline-offset:3px}

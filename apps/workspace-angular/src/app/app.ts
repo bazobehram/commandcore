@@ -30,7 +30,7 @@ export class App implements OnInit, OnDestroy {
  activityFilter=signal(''); activityPage=signal(1); readonly activityPageSize=12;
  overlay=signal<'none'|'add'|'palette'|'confirm'|'pending'|'settings'|'permission-confirm'|'permission-reauthorize'|'grant-confirm'|'restore-confirm'|'audit'>('none');
  commandQuery=signal(''); typedCode=''; grantMyself=true; confirmName=''; confirmation: (()=>Promise<void>)|null=null;
- search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full'); lastRevokedDevice=signal<{name:string;isWindows:boolean}|null>(null);
+ search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'|'macos'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full'); lastRevokedDevice=signal<{name:string;isWindows:boolean}|null>(null);
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
  cancellingJobId=signal('');
  theme=signal<'light'|'dark'>('light');
@@ -377,7 +377,7 @@ export class App implements OnInit, OnDestroy {
   this.activityPage.set(Math.min(this.activityPage(),Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize))));
  }catch(e){if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleActivity){this.activityError.set(this.err(e));this.activityLoaded.set(true);}}finally{if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleActivity)this.activityLoading.set(false);}}
  async checkInstall(){this.installChecked.set(false);this.helperAvailable.set(false);this.standardAvailable.set(false);const available=async(path:string)=>{try{return (await fetch(path,{method:'HEAD',credentials:'same-origin',cache:'no-store'})).ok;}catch{return false;}};const [full,standard]=await Promise.all([available('/install/linux-ready'),available('/install/linux-standard-ready')]);this.helperAvailable.set(full);this.standardAvailable.set(standard);this.installChecked.set(true);}
- openAdd(platform?:'linux'|'windows'){const visitor=typeof navigator!=='undefined'&&/Windows/i.test(navigator.userAgent)?'windows':'linux';this.installPlatform.set(platform||visitor);this.migratePrivate.set(false);this.windowsStandardOnly.set(false);this.overlay.set('add');if(this.installPlatform()==='linux')void this.checkInstall();else void this.checkWindowsInstall();}
+ openAdd(platform?:'linux'|'windows'|'macos'){const ua=typeof navigator!=='undefined'?navigator.userAgent:'';const visitor=/Windows/i.test(ua)?'windows':/Mac/i.test(ua)&&!/iPhone|iPad|iPod/i.test(ua)?'macos':'linux';this.installPlatform.set(platform||visitor);this.migratePrivate.set(false);this.windowsStandardOnly.set(false);this.overlay.set('add');if(this.installPlatform()==='linux')void this.checkInstall();else if(this.installPlatform()==='windows')void this.checkWindowsInstall();}
  async checkWindowsInstall(){
   const serial=++this.windowsInstallSerial;
   this.windowsInstallChecked.set(false);this.windowsAvailable.set(false);
