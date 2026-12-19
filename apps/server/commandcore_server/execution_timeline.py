@@ -8,19 +8,24 @@ OS, infers paths, executes commands, or changes permissions.
 
 from __future__ import annotations
 
-from collections import deque
-from dataclasses import dataclass, field
 import re
 import time
 import uuid
+from collections import deque
+from dataclasses import dataclass, field
 from typing import Any
 
 from .activity_visibility import safe_operation_detail
 from .auth import STANDARD_SCOPE, scope_allows
 from .models import Principal
+from .shell_receipt import _cc_safe_shell_display, _cc_terminal_display
 
 _TERMINAL_TOOLS = {"shell.exec", "process.start", "process.output"}
 _FILE_TOOLS = {
+    "fs.read",
+    "fs.list",
+    "fs.stat",
+    "fs.search",
     "fs.write",
     "fs.patch",
     "fs.copy",
@@ -28,17 +33,6 @@ _FILE_TOOLS = {
     "fs.delete",
     "git.diff",
     "git.run",
-}
-# Default-deny for printing raw output. Explicitly structured, non-shell-interpreted
-# read-only commands only. This is display policy, not execution permission.
-_SAFE_OUTPUT_COMMANDS = {
-    "hostname",
-    "pwd",
-    "uname",
-    "uname -sr",
-    "uname -m",
-    "whoami",
-    "date",
 }
 _SECRET_PATTERN = re.compile(
     r"(?i)(?:bearer\s+\S+|(?:api[_-]?key|token|password|secret)\s*[:=]\s*\S+)"
@@ -54,50 +48,62 @@ _ALLOWED_STATUSES = {
 }
 _MAX_EVENTS = 512
 _MAX_AGE = 900
-_MAX_CHUNK = 1024
+_MAX_CHUNK = 4096
 _MAX_OUTPUT = 8192
 
 
 def _safe_display(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     metadata = safe_operation_detail(tool, args)
     if tool not in _TERMINAL_TOOLS:
-        return {
+        effect = "attempted_write" if metadata.get("effect") == "write" else "read"
+        summary: dict[str, Any] = {
             "path": metadata.get("path")
             or metadata.get("source")
             or metadata.get("destination"),
-            "effect": "attempted_write"
-            if metadata.get("effect") == "write"
-            else "read",
+            "effect": effect,
             "patch_count": metadata.get("patch_count"),
-            "diff": (
-                "Patch requested; file contents hidden."
-                if tool == "fs.patch"
-                else "Diff content requires a separate authorized read."
-            ),
         }
+        if tool == "fs.patch":
+            summary["diff"] = "Patch requested; file contents hidden."
+        elif tool in {"fs.write", "fs.copy", "fs.move", "fs.delete"}:
+            summary["diff"] = "File change requested; raw file contents hidden."
+        elif tool in {"git.diff", "git.run"}:
+            summary["diff"] = "Git diff requires a separate authorized read."
+        return summary
     command_name = metadata.get("command_name", "[hidden]")
-    raw = args.get("command")
-    # No raw args in event history by default; only full names for strictly
-    # allowlisted zero-argument, simple read-only commands.
-    is_safe = (
-        tool in {"shell.exec", "process.start"}
-        and isinstance(raw, str)
-        and raw.strip() in _SAFE_OUTPUT_COMMANDS
-    )
+    if tool in {"shell.exec", "process.start"}:
+        preview = _cc_safe_shell_display(args)
+        visibility = preview["visibility"]
+        if visibility == "visible":
+            return {
+                "command": preview["command"][:240],
+                "command_visibility": visibility,
+                "output_policy": "bounded_visible",
+            }
+        if visibility in {"redacted", "shortened"}:
+            return {
+                "command": preview["command"][:240],
+                "command_visibility": visibility,
+                "preview_reason": preview["reason"],
+                "output_policy": "hidden",
+            }
+        return {
+            "command": command_name,
+            "command_visibility": "withheld",
+            "preview_reason": preview["reason"],
+            "output_policy": "hidden",
+        }
     return {
-        "command": raw.strip() if is_safe else command_name,
-        "output_policy": "bounded_visible" if is_safe else "hidden",
+        "command": command_name,
+        "command_visibility": "withheld",
+        "output_policy": "hidden",
     }
 
 
 def _sanitized_chunk(value: Any) -> str:
     if not isinstance(value, str):
         return ""
-    text = "".join(
-        char
-        for char in value[:_MAX_CHUNK]
-        if char == "\n" or char == "\t" or ord(char) >= 32
-    )
+    text, _ = _cc_terminal_display(value, _MAX_CHUNK)
     return _SECRET_PATTERN.sub("[REDACTED]", text)
 
 
@@ -111,6 +117,7 @@ class _Row:
     tool: str
     started: float
     device_id: str | None = None
+    device_name: str | None = None
     status: str = "running"
     summary: dict[str, Any] = field(default_factory=dict)
     exit_code: int | None = None
@@ -183,6 +190,7 @@ class LiveExecutionTimeline:
             "operation_id": row.operation_id,
             "tool": row.tool,
             "device_id": row.device_id,
+            **({"device": row.device_name} if row.device_name else {}),
             "kind": kind,
             "status": row.status,
             "at": self._clock(),
@@ -221,10 +229,18 @@ class LiveExecutionTimeline:
         self._emit(row, "started", summary=row.summary)
         return True
 
-    def device(self, operation_id: str | None, device_id: str) -> None:
+    def device(
+        self,
+        operation_id: str | None,
+        device_id: str,
+        *,
+        device_name: str | None = None,
+    ) -> None:
         row = self._rows.get(operation_id or "")
         if row and isinstance(device_id, str) and device_id:
             row.device_id = device_id
+            if isinstance(device_name, str) and device_name:
+                row.device_name = device_name[:80]
             self._emit(row, "device")
 
     def attach_process(self, operation_id: str | None, process_id: str) -> None:
@@ -233,9 +249,33 @@ class LiveExecutionTimeline:
             row
             and row.tool == "process.start"
             and row.status in {"ok", "started", "completed"}
+            and isinstance(process_id, str)
+            and len(process_id) == 36
         ):
-            if isinstance(process_id, str) and len(process_id) == 36:
-                self._managed_processes[process_id] = row.operation_id
+            self._managed_processes[process_id] = row.operation_id
+            row.summary["managed_process_id"] = process_id
+            row.summary["process_stopped"] = False
+            self._emit(row, "process", summary=dict(row.summary))
+
+    def mark_process_stopped(
+        self,
+        principal: Principal,
+        host_session: str | None,
+        process_id: str | None,
+    ) -> None:
+        if not isinstance(process_id, str):
+            return
+        op = self._managed_processes.get(process_id)
+        row = self._rows.get(op or "")
+        if not row or self._identity(principal, host_session) != (
+            row.issuer,
+            row.subject,
+            row.client_id,
+            row.session_tag,
+        ):
+            return
+        row.summary["process_stopped"] = True
+        self._emit(row, "process", summary=dict(row.summary))
 
     def output(
         self,
@@ -312,6 +352,7 @@ class LiveExecutionTimeline:
         status: str,
         exit_code: int | None,
         duration_ms: int | None,
+        stats: dict[str, Any] | None = None,
     ) -> None:
         row = self._rows.get(operation_id or "")
         if row is None or row.finished is not None:
@@ -327,10 +368,37 @@ class LiveExecutionTimeline:
             if verified:
                 row.summary["effect"] = "verified_write"
                 if row.tool == "fs.patch":
-                    row.summary["diff"] = (
-                        f"{row.summary.get('patch_count') or 0} patch(es) applied; "
-                        "content hidden until separately authorized diff."
+                    replacements = (
+                        stats.get("replacements")
+                        if isinstance(stats, dict)
+                        and isinstance(stats.get("replacements"), int)
+                        else row.summary.get("patch_count") or 0
                     )
+                    row.summary["replacements"] = replacements
+                    row.summary["diff"] = (
+                        f"{replacements} replacement(s) applied; file contents hidden."
+                    )
+                elif row.tool == "fs.write":
+                    bytes_written = (
+                        stats.get("bytes_written")
+                        if isinstance(stats, dict)
+                        and isinstance(stats.get("bytes_written"), int)
+                        else None
+                    )
+                    if bytes_written is not None:
+                        row.summary["bytes_written"] = bytes_written
+                        row.summary["diff"] = (
+                            f"File written ({bytes_written} bytes); "
+                            "file contents hidden."
+                        )
+                    else:
+                        row.summary["diff"] = "File written; file contents hidden."
+                elif row.tool == "fs.delete":
+                    row.summary["diff"] = "Target deleted."
+                elif row.tool == "fs.move":
+                    row.summary["diff"] = "Target moved."
+                elif row.tool == "fs.copy":
+                    row.summary["diff"] = "Target copied."
             else:
                 row.summary["effect"] = "failed_or_unverified"
         self._emit(
@@ -338,9 +406,66 @@ class LiveExecutionTimeline:
             "finished",
             exit_code=row.exit_code,
             duration_ms=row.duration_ms,
-            summary=row.summary,
+            summary=dict(row.summary),
             truncated=row.output_truncated,
         )
+
+    def operation_snapshots(
+        self,
+        principal: Principal,
+        session_tag: str | None,
+        devices: list[dict[str, Any]],
+        operation_ids: set[str],
+    ) -> dict[str, dict[str, Any]]:
+        """Return bounded, redacted per-operation snapshots for verified callers."""
+        if not (
+            operation_ids
+            and session_tag
+            and isinstance(session_tag, str)
+            and len(session_tag) == 64
+            and principal.auth_kind == "oauth2"
+            and principal.issuer
+            and principal.subject
+            and principal.client_id not in ("", "unknown", "oauth-client")
+            and scope_allows(principal.scopes, STANDARD_SCOPE)
+        ):
+            return {}
+        self._expire()
+        identity = (
+            principal.issuer,
+            principal.subject,
+            principal.client_id,
+            session_tag,
+        )
+        ids = {
+            item["id"]
+            for item in devices
+            if not item.get("revoked_at") and "id" in item
+        }
+        snapshots: dict[str, dict[str, Any]] = {}
+        for op_id in operation_ids:
+            row = self._rows.get(op_id)
+            if (
+                row is None
+                or (row.issuer, row.subject, row.client_id, row.session_tag) != identity
+            ):
+                continue
+            if row.device_id and row.device_id not in ids:
+                continue
+            entry: dict[str, Any] = {
+                "summary": dict(row.summary),
+                "exit_code": row.exit_code,
+                "truncated": row.output_truncated,
+            }
+            if row.device_id:
+                entry["device_id"] = row.device_id
+            if row.summary.get("output_policy") == "bounded_visible":
+                if row.stdout:
+                    entry["stdout"] = row.stdout[-4096:]
+                if row.stderr:
+                    entry["stderr"] = row.stderr[-2048:]
+            snapshots[op_id] = entry
+        return snapshots
 
     def read(
         self,
@@ -439,5 +564,5 @@ class LiveExecutionTimeline:
             "next_after_seq": result[-1]["seq"] if result else after_seq,
             "truncated": bool(result and result[0]["seq"] > after_seq + 1),
             "retention_seconds": _MAX_AGE,
-            "output_policy": "Only simple allowlisted read-only commands display bounded, redacted output.",
+            "output_policy": "Redacted, bounded output is shown for non-sensitive commands; sensitive inputs and outputs remain withheld.",
         }

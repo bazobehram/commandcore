@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -43,12 +44,13 @@ ACTIVITY_UI_MIME = "text/html;profile=mcp-app"
 COMMANDCORE_UI_URI = WORKSPACE_UI_URI
 COMMANDCORE_UI_MIME = "text/html;profile=mcp-app"
 OPERATION_UI_URI = "ui://commandcore/operation-0.12.0-b1.html"
-TASK_UI_URI = "ui://commandcore/task-0.12.0-b19.html"
+TASK_UI_URI = "ui://commandcore/task-0.12.0-b20.html"
 RECEIPT_V1_URI = "ui://commandcore/operation-receipt-v1-20261112.html"
 RECEIPT_V2_URI = "ui://commandcore/operation-receipt-v2-20261112.html"
 RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
 TIMELINE_UI_URI = "ui://commandcore/live-execution-v02-20261219.html"
 TASK_UI_URIS = {
+    "ui://commandcore/task-0.12.0-b19.html",
     "ui://commandcore/task-0.12.0-b18.html",
     "ui://commandcore/task-0.12.0-b17.html",
     "ui://commandcore/task-0.12.0-b16.html",
@@ -343,16 +345,287 @@ def _operation_html(html: str) -> str:
     )
 
 
-TASK_STYLE = '<style id="cc-task-style">\nbody[data-cc-task-compact=true]{display:block!important;border:0!important;padding:0!important;height:auto!important;min-height:0!important;max-width:940px!important;background:var(--cc-card)!important;border-radius:12px!important}\nbody[data-cc-task-compact=true]>:not(#cc-task):not(script):not(style){display:none!important}\n#cc-task{display:none;border:1px solid var(--cc-line);border-radius:12px;background:var(--cc-card);color:var(--cc-text);font:12px/1.45 system-ui,sans-serif;overflow:hidden}\nbody[data-cc-task-compact=true] #cc-task{display:block}\n#cc-task-head{display:flex;align-items:center;gap:8px;padding:8px 12px 4px;min-width:0}\n#cc-task-dot{width:7px;height:7px;flex:none;border-radius:50%;background:var(--cc-muted)}\n#cc-task[data-state=running] #cc-task-dot{background:var(--cc-warn,#b58023)}\n#cc-task[data-state=ok] #cc-task-dot{background:var(--cc-ok)}\n#cc-task[data-state=error] #cc-task-dot{background:var(--cc-fail)}\n#cc-task-title{font-size:13px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}\n#cc-task-device{padding:3px 6px;border:1px solid var(--cc-line);border-radius:6px;max-width:30%;color:var(--cc-muted);font:10px/1.4 ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n#cc-task-device:empty{display:none}\n#cc-task-expand{min-height:40px;min-width:40px;padding:3px 8px;font-size:17px;flex:none}\n#cc-task-summary{padding:0 12px 8px;color:var(--cc-muted);font-size:12px;overflow-wrap:anywhere}\n#cc-task-steps{padding:0 12px 8px;font-size:12px}#cc-task-steps summary{color:var(--cc-muted);cursor:pointer;min-height:32px;align-content:center}#cc-task-steps[open] summary{color:var(--cc-text)}\n#cc-task-list{list-style:none;padding:0;margin:5px 0 0}#cc-task-list li{border-top:1px solid var(--cc-line);padding:5px 0;overflow-wrap:anywhere}\n#cc-task-list small{display:block;color:var(--cc-muted);font-size:10px}\n#cc-task-preview{width:100%;max-height:260px;object-fit:contain;background:#17181b;border-top:1px solid var(--cc-line)}\n#cc-task-caption{display:block;padding:5px 8px;color:var(--cc-muted);font-size:10px}\n#cc-task-retry{margin:0 8px 7px;min-height:40px;font-size:11px}\n#cc-task-back{min-height:40px;min-width:36px;padding:3px 7px}\n#cc-task :is(button,summary):focus-visible{outline:2px solid var(--cc-cyan);outline-offset:-2px}\n#cc-task [hidden]{display:none!important}\n</style>'
-TASK_BODY = '<section id="cc-task" aria-label="CommandCore live task" data-state="waiting">\n <div id="cc-task-head"><span id="cc-task-dot" aria-hidden="true"></span><strong id="cc-task-title">CommandCore</strong><span id="cc-task-device"></span><button id="cc-task-expand" type="button" aria-label="Expand task in CommandCore" title="Show task details">⤢</button></div>\n <div id="cc-task-summary" role="status">Loading this task…</div>\n <details id="cc-task-steps" hidden><summary>Details</summary><ol id="cc-task-list"></ol><button id="cc-task-retry" type="button" hidden>Retry live updates</button></details>\n <img id="cc-task-preview" alt="Browser preview for this conversation" hidden><small id="cc-task-caption" hidden></small>\n</section>'
-TASK_RUNTIME = "<script id=\"cc-task-runtime\">\n(()=>{\n 'use strict';\n const by=id=>document.getElementById(id),root=by('cc-task');\n let widgetId='',id='',viewer='',task=null,kind='activity',generation=0,busy=false,timer=null,failures=0,renewed=false,sequence=-1,frameMissing=false,browserActive=false,previewSession='';\n const clean=(x,n=160)=>typeof x==='string'?x.slice(0,n):'';\n const label=tool=>({'shell.exec':'Command','system.metrics':'Device resources','system.info':'Device information','fs.read':'Reading a file','fs.write':'File update','fs.list':'Files','process.start':'Starting a process','process.stop':'Stopping a process','git.status':'Git status','git.diff':'Reviewing changes','browser.search':'Web search','browser.open':'Browsing','browser.links':'Inspecting page links','browser.follow':'Opening a page link','browser.back':'Previous page','browser.forward':'Next page','browser.observe':'Page inspection','browser.close':'Browser closed'})[tool]||tool||'CommandCore';\n const normalized=raw=>{let v=raw||{};for(let i=0;i<4;i++){const next=v.call_tool_result||v.mcp_tool_result||(v.result?.structuredContent?v.result:null);if(!next)break;v=next;}return v;};\n const data=raw=>{const r=normalized(raw);return r.structuredContent||r;};\n const active=()=>!document.hidden&&!window.__ccWorkspaceSuspended&&document.body.dataset.ccTaskCompact==='true';\n function imageOff(){by('cc-task-preview').hidden=true;by('cc-task-preview').removeAttribute('src');by('cc-task-caption').hidden=true;}\n function schedule(delay=1500){clearTimeout(timer);if(active()&&id&&task?.ended==null&&failures<3)timer=setTimeout(poll,delay);}\n let lastSaved='',lastRows='',quietPolls=0;\n function summarySnapshot(events){\n  const total=Number.isSafeInteger(task?.total)&&task.total>=0?task.total:0;\n  return {version:1,task:{id,total,running:Number.isSafeInteger(task?.running)?Math.max(0,task.running):0,failed:Number.isSafeInteger(task?.failed)?Math.max(0,task.failed):0,ended:typeof task?.ended==='number'&&Number.isFinite(task.ended)?task.ended:null,last_tool:clean(task?.last_tool,80),device:clean(task?.device,80)},events:(Array.isArray(events)?events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n }\n function saveSummary(events){\n  if(typeof window.openai?.setWidgetState!=='function')return;\n  const saved=summarySnapshot(events),signature=JSON.stringify(saved);if(signature===lastSaved)return;\n  lastSaved=signature;\n  try{const existing=window.openai.widgetState;Promise.resolve(window.openai.setWidgetState({...((existing&&typeof existing==='object'&&!Array.isArray(existing))?existing:{}),ccTaskSummary:saved})).catch(()=>{});}catch(_){}\n }\n function restoredSummary(next){\n  const saved=window.openai?.widgetState?.ccTaskSummary,t=saved?.task;\n  if(saved?.version!==1||t?.id!==next||!Number.isSafeInteger(t.total)||t.total<0||!Number.isSafeInteger(t.running)||t.running<0||!Number.isSafeInteger(t.failed)||t.failed<0||t.failed>t.total)return null;\n  if(t.ended!==null&&!(typeof t.ended==='number'&&Number.isFinite(t.ended)&&t.ended>0&&t.running===0))return null;\n  return {task:{id:next,total:t.total,running:t.running,failed:t.failed,ended:t.ended,last_tool:clean(t.last_tool,80),device:clean(t.device,80)},events:(Array.isArray(saved.events)?saved.events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n }\n function archived(){\n  failures=3;clearTimeout(timer);imageOff();root.dataset.state=task?.failed?'error':'waiting';\n  const count=Number.isSafeInteger(task?.total)?task.total:0;\n  by('cc-task-summary').textContent='Saved task · '+count+' call'+(count===1?'':'s')+(task?.failed?' · '+task.failed+' need review':'');\n  by('cc-task-retry').hidden=true;by('cc-task-expand').hidden=true;\n }\n\n function accept(raw){\n  const r=normalized(raw),p=data(r),next=p.task_id||p.task?.id;\n  const incoming=clean(r._meta?.['openai/widgetSessionId']||raw?.['openai/widgetSessionId'],160);\n  if(typeof next!=='string'||!/^[a-f0-9-]{36}$/i.test(next))return;\n  if(widgetId&&incoming&&widgetId!==incoming)return;\n  if(id&&id!==next){\n   // A host may explicitly reuse this mounted widget. Rebind only when its\n   // per-instance host ID matches; unrelated result replays stay isolated.\n   if(!widgetId||incoming!==widgetId)return;\n   generation++;clearTimeout(timer);imageOff();viewer='';task=null;id='';sequence=-1;frameMissing=false;browserActive=false;previewSession='';\n  }\n  if(!widgetId&&incoming)widgetId=incoming;\n  const changed=!id;id=next;window.__ccTaskId=id;\n  if(p.session_available===true&&typeof p.session_ref==='string')viewer=p.session_ref;\n  if(changed){generation++;failures=0;renewed=false;quietPolls=0;}\n  if(p.task&&p.task.id===id&&!(task?.ended!=null&&p.task.ended==null)&&!(failures>=3&&p.task.ended==null)){\n   const saved=changed&&p.task.ended==null?restoredSummary(id):null;\n   if(p.task.ended!=null&&task?.ended==null){generation++;clearTimeout(timer);}\n   task=saved?.task||p.task;render(saved?.events||p.events||[]);\n  }\n  if(viewer&&window.__ccAcceptViewer)window.__ccAcceptViewer({session_available:true,session_ref:viewer});\n  if(changed)poll();\n }\n function render(events){\n  if(!task)return;\n  const total=Number.isInteger(task.total)?task.total:0,running=Number.isInteger(task.running)?task.running:0,failed=Number.isInteger(task.failed)?task.failed:0;\n  const last=clean(task.last_tool,80);\n  const browserStep=last.startsWith('browser.')?last:(Array.isArray(events)?events:[]).find(x=>typeof x?.tool==='string'&&x.tool.startsWith('browser.')&&x.tool!=='browser.frame')?.tool;\n  if(browserStep)browserActive=browserStep!=='browser.close';\n  kind=browserActive?'browser':'activity';\n  by('cc-task-expand').hidden=false;by('cc-task-expand').title=browserActive?'Open Browser controls':'Show task details';\n  root.dataset.state=running?'running':failed?'error':(task.ended!=null||total)?'ok':'waiting';\n  by('cc-task-title').textContent=label(last);by('cc-task-title').title=last;by('cc-task-device').textContent=clean(task.device,80);\n  let summary=running?'Running · '+running+' active':task.ended!=null?(failed?'Task ended':'Completed'):'Ready';\n  summary+=' · '+total+' call'+(total===1?'':'s');if(failed)summary+=' · '+failed+' need review';\n  by('cc-task-summary').textContent=summary;\n  const rows=Array.isArray(events)?events.filter(x=>x&&typeof x.tool==='string'&&!['devices.list','devices.select','process.output','process.status','process.list'].includes(x.tool)).slice(0,3):[];\n  const list=by('cc-task-list');\n  const signature=JSON.stringify(rows.map(r=>[r.tool,r.status,r.device,r.detail?.path,r.detail?.command_name]));\n  if(signature!==lastRows){\n  lastRows=signature;list.replaceChildren();\n  const status=s=>({ok:'Completed',completed:'Completed',started:'Running',running:'Running',timeout:'Timed out',agent_disconnected:'Disconnected',error:'Failed',canceled:'Canceled',stopped:'Stopped',interrupted:'Interrupted'})[s]||'Returned';\n  for(const row of rows){const li=document.createElement('li');li.textContent=label(clean(row.tool,80))+' · '+status(row.status);li.title=clean(row.tool,80);const hint=document.createElement('small');hint.textContent=clean(row.device,80)+(row.detail?.path||row.detail?.command_name?' · '+clean(row.detail.path||row.detail.command_name,180):'');li.append(hint);list.append(li);}\n  by('cc-task-steps').hidden=rows.length===0; }\n  if(kind!=='browser'||task.ended!=null){imageOff();sequence=-1;previewSession='';}\n  by('cc-task-retry').hidden=true;saveSummary(events);\n }\n function failure(message){failures++;root.dataset.state=task?.failed?'error':'waiting';by('cc-task-summary').textContent='Live updates paused';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n async function call(name,args){\n  await window.__ccBridgeReady;\n  let deadline;let result;try{result=await Promise.race([window.__ccCallTool(name,args),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('viewer_timeout')),12000);})]);}finally{clearTimeout(deadline);}\n  const payload=data(result);\n  if(result?.isError||payload?.error){\n   let code=clean(payload?.error,80);\n   if(!code){try{code=clean(JSON.parse((normalized(result).content||[]).find(x=>x.type==='text')?.text||'{}').error,80);}catch(_){}}\n   throw Error(code||'viewer_unavailable');\n  }\n  return result;\n }\n async function browserFrame(current){\n  if(kind!=='browser'||task?.ended!=null||(frameMissing&&Date.now()<frameMissing))return;\n  try{\n   const result=await call('browser.frame',{session_ref:viewer,after_sequence:sequence});if(current!==generation||!active())return;\n   const p=data(result);\n   if(['awaiting_human','awaiting_human_control'].includes(p.state)){\n    imageOff();sequence=-1;by('cc-task-caption').textContent='Private human control · screen hidden';by('cc-task-caption').hidden=false;return;\n   }\n   if(typeof p.session_id==='string'&&p.session_id!==previewSession){imageOff();sequence=-1;previewSession=p.session_id;}\n   const image=(normalized(result).content||[]).find(x=>x.type==='image'&&x.mimeType==='image/png'&&typeof x.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(x.data));\n   if(image){if(Number.isSafeInteger(p.sequence))sequence=p.sequence;by('cc-task-preview').src='data:image/png;base64,'+image.data;by('cc-task-preview').hidden=false;by('cc-task-caption').textContent='Live preview · expand for Browser controls';by('cc-task-caption').hidden=false;}\n   else if(by('cc-task-preview').hidden){by('cc-task-caption').textContent='Connecting to Browser preview…';by('cc-task-caption').hidden=false;}\n  }catch(_){if(current===generation){imageOff();sequence=-1;frameMissing=Date.now()+12000;by('cc-task-caption').textContent='Browser preview unavailable · expand to check the session';by('cc-task-caption').hidden=false;}}\n }\n async function poll(){\n  clearTimeout(timer);if(busy||!active()||!id||task?.ended!=null||failures>=3)return;\n  busy=true;const current=generation;\n  try{\n   let result;\n   try{result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:true,limit:12});}\n   catch(err){\n    if(/insufficient_scope|invalid_include_details/.test(err.message))result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:12});\n    else if(!renewed&&/invalid_session_view/.test(err.message)){\n     renewed=true;const fresh=data(await call('commandcore.viewer',{}));if(fresh.session_available!==true||typeof fresh.session_ref!=='string')throw err;\n     viewer=fresh.session_ref;if(window.__ccAcceptViewer)window.__ccAcceptViewer(fresh);\n     result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:12});\n    }else throw err;\n   }\n   if(current!==generation||!active())return;\n   const p=data(result);if(!p.task||p.task.id!==id)throw Error('invalid_task_view');\n   quietPolls=task&&task.total===p.task.total&&!p.task.running?quietPolls+1:0;\n   task=p.task;failures=0;renewed=false;render(p.events||[]);await browserFrame(current);\n  }catch(err){if(current===generation&&active()){\n   if(err.message==='invalid_task_view'){archived();}\n   else failure(err.message==='invalid_session_view'?'Task connection expired. Reconnect to verify this chat.':'Task connection unavailable. Reconnect to try again.');\n  }}\n  finally{busy=false;schedule(failures?Math.min(15000,2500*2**failures):quietPolls>20?12000:quietPolls>5?4000:1500);}\n }\n by('cc-task-expand').addEventListener('click',()=>{generation++;clearTimeout(timer);document.body.dataset.ccTaskCompact='false';document.body.dataset.ccOperationCompact='false';document.body.dataset.ccMinimized='false';by(kind==='browser'?'browser-tab':'activity-tab').click();queueSize();});\n const back=document.createElement('button');back.id='cc-task-back';back.type='button';back.textContent='↙';back.setAttribute('aria-label','Back to live task');document.querySelector('header').append(back);\n function collapse(){\n  if(document.body.dataset.ccTaskCompact!=='true'){generation++;clearTimeout(timer);}\n  document.body.dataset.ccTaskCompact='true';document.body.dataset.ccOperationCompact='true';document.body.dataset.ccMinimized='false';\n  by('cc-task-steps').open=false;imageOff();sequence=-1;\n  const minimize=by('cc-minimize');if(minimize){minimize.textContent='Minimize';minimize.setAttribute('aria-expanded','true');minimize.setAttribute('aria-label','Minimize CommandCore workspace');}\n  poll();queueSize();\n }\n back.addEventListener('click',collapse);\n // Task details stay inside the conversation. Full workspace is separate.\n by('cc-browser-enlarge')?.remove();\n by('cc-minimize')?.addEventListener('click',collapse);\n by('cc-task-retry').addEventListener('click',()=>{failures=0;renewed=false;frameMissing=false;poll();});\n window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/tool-result')accept(e.data.params);});\n window.addEventListener('openai:set_globals',e=>{const g=e.detail?.globals||{};if(g.toolResponseMetadata)accept(g.toolResponseMetadata);if(g.toolOutput)accept(g.toolOutput);});\n window.addEventListener('pagehide',()=>{generation++;clearTimeout(timer);imageOff();});\n window.addEventListener('pageshow',e=>{if(e.persisted)collapse();else if(active())poll();});\n document.addEventListener('visibilitychange',()=>{generation++;clearTimeout(timer);if(!document.hidden){poll();queueSize();}else imageOff();});\n // Report the actual body height, not the iframe viewport height. This\n // prevents a compact mobile card from retaining an empty full-screen block.\n let sizeReady=false,lastHeight=-1,sizeFrame=0;\n function reportSize(){\n  sizeFrame=0;if(!sizeReady||document.hidden||window.__ccWorkspaceSuspended)return;\n  const height=Math.max(1,Math.ceil(document.body.getBoundingClientRect().height));\n  if(height===lastHeight)return;lastHeight=height;\n  let reported=false;\n  try{if(typeof window.openai?.notifyIntrinsicHeight==='function'){window.openai.notifyIntrinsicHeight(height);reported=true;}}catch(_){/* Hosts without the OpenAI height channel use MCP below. */}\n  if(!reported)window.parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height}},'*');\n }\n function queueSize(){if(!sizeFrame)sizeFrame=requestAnimationFrame(reportSize);}\n new ResizeObserver(queueSize).observe(document.body);\n Promise.resolve(window.__ccBridgeReady).then(()=>{sizeReady=true;collapse();}).catch(()=>{});\n window.addEventListener('pageshow',()=>{lastHeight=-1;queueSize();});\n window.addEventListener('resize',()=>{lastHeight=-1;queueSize();});\n document.addEventListener('visibilitychange',()=>{lastHeight=-1;queueSize();});\n window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/host-context-changed'){lastHeight=-1;queueSize();}});\n accept(window.openai?.toolResponseMetadata||{});accept(window.openai?.toolOutput||{});\n setTimeout(()=>{if(!id){root.dataset.state='error';by('cc-task-summary').textContent='Task details unavailable in this view. No command was rerun.';}},5000);\n})();\n</script>"
+def _extract_host_session(request: Request, call_meta: dict[str, Any]) -> str | None:
+    """Resolve client-neutral conversation/session identifier without assuming ChatGPT."""
+    headers = getattr(request, "headers", None) or {}
+    for candidate in (
+        call_meta.get("openai/session"),
+        call_meta.get("io.modelcontextprotocol/sessionId"),
+        headers.get("mcp-session-id"),
+        headers.get("Mcp-Session-Id"),
+    ):
+        if isinstance(candidate, str) and candidate:
+            return candidate
+    return None
+
+
+def _valid_session_header(value: Any) -> str | None:
+    if (
+        isinstance(value, str)
+        and 1 <= len(value) <= 256
+        and not any(ord(c) < 32 or ord(c) == 127 for c in value)
+    ):
+        return value
+    return None
+
+
+TASK_STYLE = '<style id="cc-task-style">\nbody[data-cc-task-compact=true]{display:block!important;border:0!important;padding:0!important;height:auto!important;min-height:0!important;max-width:940px!important;background:var(--cc-card)!important;border-radius:12px!important}\nbody[data-cc-task-compact=true]>:not(#cc-task):not(script):not(style){display:none!important}\n#cc-task{display:none;border:1px solid var(--cc-line);border-radius:12px;background:var(--cc-card);color:var(--cc-text);font:12px/1.45 system-ui,sans-serif;overflow:hidden}\nbody[data-cc-task-compact=true] #cc-task{display:block}\n#cc-task-head{display:flex;align-items:center;gap:8px;padding:8px 12px 4px;min-width:0}\n#cc-task-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--cc-muted)}\n#cc-task[data-state=running] #cc-task-dot{background:var(--cc-ok);animation:cc-pulse 1.4s ease-in-out infinite}\n#cc-task[data-state=ok] #cc-task-dot{background:var(--cc-ok)}\n#cc-task[data-state=error] #cc-task-dot{background:var(--cc-fail)}\n@keyframes cc-pulse{0%,100%{opacity:1}50%{opacity:.35}}\n@media(prefers-reduced-motion:reduce){#cc-task[data-state=running] #cc-task-dot{animation:none}}\n#cc-task-title{font-size:13px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}\n#cc-task-elapsed{font:11px/1.4 ui-monospace,monospace;color:var(--cc-muted);white-space:nowrap;flex:none}\n#cc-task-elapsed:empty{display:none}\n#cc-task-device{padding:2px 6px;border:1px solid var(--cc-line);border-radius:6px;max-width:30%;color:var(--cc-muted);font:10px/1.4 ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n#cc-task-device:empty{display:none}\n#cc-task-expand{min-height:36px;min-width:36px;padding:2px 7px;font-size:16px;flex:none}\n#cc-task-summary{padding:0 12px 6px;color:var(--cc-muted);font-size:12px;overflow-wrap:anywhere}\n#cc-task-steps{padding:0 12px 8px;font-size:12px;border-top:1px solid var(--cc-line)}\n#cc-task-steps>summary{color:var(--cc-muted);cursor:pointer;min-height:32px;display:flex;align-items:center;gap:6px;list-style:none;user-select:none}\n#cc-task-steps>summary::-webkit-details-marker{display:none}\n#cc-task-steps>summary::before{content:"▸";font-size:11px;transition:transform .12s}\n#cc-task-steps[open]>summary::before{transform:rotate(90deg)}\n#cc-task-steps[open]>summary{color:var(--cc-text)}\n#cc-task-list{list-style:none;padding:0;margin:4px 0 0;max-height:360px;overflow-y:auto}\n#cc-task-list li{border-top:1px solid var(--cc-line);padding:4px 0;overflow-wrap:anywhere}\n.cc-op{display:block}\n.cc-op>summary{display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;padding:3px 2px;min-height:26px;border-radius:6px}\n.cc-op>summary::-webkit-details-marker{display:none}\n.cc-op-icon{width:15px;flex:none;text-align:center;font-size:11px}\n.cc-op[data-status=ok] .cc-op-icon{color:var(--cc-ok)}\n.cc-op[data-status=running] .cc-op-icon{color:var(--cc-cyan)}\n.cc-op[data-status=error] .cc-op-icon{color:var(--cc-fail)}\n.cc-op-name{font-weight:600;white-space:nowrap;flex:none}\n.cc-op-hint{color:var(--cc-muted);font:11px/1.35 ui-monospace,monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cc-op-dur{color:var(--cc-muted);font:10px/1.3 ui-monospace,monospace;white-space:nowrap;flex:none}\n.cc-op-body{margin:4px 0 4px 21px;padding:7px 9px;border:1px solid var(--cc-line);border-radius:8px;background:rgba(128,128,140,.08);display:grid;gap:6px}\n.cc-op-meta{display:flex;flex-wrap:wrap;gap:6px 10px;font-size:10px;color:var(--cc-muted)}\n.cc-op-term{background:#101216;color:#e6edf3;border-radius:7px;padding:7px 9px;overflow:auto;max-height:180px;font:11px/1.5 ui-monospace,Consolas,monospace}\n.cc-op-cmd{color:#9ad7b0;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc-op-out{margin:6px 0 0;padding-top:6px;border-top:1px solid #2b313c;white-space:pre-wrap;word-break:break-word;font:inherit}\n.cc-op-err{margin:4px 0 0;color:#f5a3a3;white-space:pre-wrap;word-break:break-word;font:inherit}\n.cc-op-diff{font:11px/1.45 ui-monospace,monospace;color:var(--cc-text);background:rgba(128,128,140,.12);padding:5px 7px;border-radius:6px;overflow-wrap:anywhere}\n.cc-op-note{font-size:10px;color:var(--cc-muted)}\n.cc-op-stop{justify-self:start;min-height:28px;padding:3px 10px;font-size:11px;border-color:var(--cc-fail)!important;color:var(--cc-fail)!important}\n#cc-task-preview{width:100%;max-height:260px;object-fit:contain;background:#17181b;border-top:1px solid var(--cc-line)}\n#cc-task-caption{display:block;padding:5px 8px;color:var(--cc-muted);font-size:10px}\n#cc-task-retry{margin:6px 0 2px;min-height:36px;font-size:11px}\n#cc-task-back{min-height:40px;min-width:36px;padding:3px 7px}\n#cc-task :is(button,summary):focus-visible{outline:2px solid var(--cc-cyan);outline-offset:-2px}\n#cc-task [hidden]{display:none!important}\n</style>'
+TASK_BODY = '<section id="cc-task" aria-label="CommandCore live task" data-state="waiting">\n <div id="cc-task-head"><span id="cc-task-dot" aria-hidden="true"></span><strong id="cc-task-title">CommandCore</strong><span id="cc-task-elapsed" aria-label="Elapsed time"></span><span id="cc-task-device"></span><button id="cc-task-expand" type="button" aria-label="Expand task in CommandCore" title="Show task details">⤢</button></div>\n <div id="cc-task-summary" role="status">Loading this task…</div>\n <details id="cc-task-steps" hidden><summary id="cc-task-steps-summary">Show details</summary><ol id="cc-task-list"></ol><button id="cc-task-retry" type="button" hidden>Retry live updates</button></details>\n <img id="cc-task-preview" alt="Browser preview for this conversation" hidden><small id="cc-task-caption" hidden></small>\n</section>'
+TASK_RUNTIME = (
+    '<script id="cc-task-runtime">\n'
+    "(()=>{\n"
+    " 'use strict';\n"
+    " const by=id=>document.getElementById(id),root=by('cc-task');\n"
+    " let widgetId='',id='',viewer='',task=null,kind='activity',generation=0,busy=false,timer=null,clockTimer=null,failures=0,renewed=false,sequence=-1,frameMissing=false,browserActive=false,previewSession='';\n"
+    " const openOps=new Set(),stoppingOps=new Set();\n"
+    " const clean=(x,n=160)=>typeof x==='string'?x.slice(0,n):'';\n"
+    " const label=tool=>({'shell.exec':'Command','system.metrics':'Device resources','system.info':'Device information','fs.read':'Read file','fs.write':'Write file','fs.patch':'Edit file','fs.list':'List files','fs.stat':'Inspect file','fs.search':'Search files','fs.copy':'Copy file','fs.move':'Move file','fs.delete':'Delete file','process.start':'Start process','process.stop':'Stop process','git.status':'Git status','git.diff':'Git diff','git.log':'Git log','git.run':'Git command','docker.ps':'Docker containers','browser.search':'Web search','browser.open':'Browsing','browser.links':'Inspecting page links','browser.follow':'Opening a page link','browser.back':'Previous page','browser.forward':'Next page','browser.observe':'Page inspection','browser.close':'Browser closed'})[tool]||tool||'CommandCore';\n"
+    " const normalized=raw=>{let v=raw||{};for(let i=0;i<4;i++){const next=v.call_tool_result||v.mcp_tool_result||(v.result?.structuredContent?v.result:null);if(!next)break;v=next;}return v;};\n"
+    " const data=raw=>{const r=normalized(raw);return r.structuredContent||r;};\n"
+    " const active=()=>!document.hidden&&!window.__ccWorkspaceSuspended&&document.body.dataset.ccTaskCompact==='true';\n"
+    " const fmtElapsed=secs=>{if(!Number.isFinite(secs)||secs<0)return '';const s=Math.floor(secs);if(s<60)return s+'s';const m=Math.floor(s/60);if(m<60)return m+'m '+(s%60)+'s';return Math.floor(m/60)+'h '+(m%60)+'m';};\n"
+    " const fmtDur=ms=>!Number.isFinite(ms)?'':ms>=1000?(ms/1000).toFixed(1)+'s':Math.round(ms)+'ms';\n"
+    " function syncClock(){\n"
+    "  clearInterval(clockTimer);clockTimer=null;\n"
+    "  const node=by('cc-task-elapsed');\n"
+    "  if(!task||!Number.isFinite(task.started)||task.started<=0){node.textContent='';return;}\n"
+    "  const paint=()=>{if(!task||!Number.isFinite(task.started))return;const end=typeof task.ended==='number'&&Number.isFinite(task.ended)?task.ended:Date.now()/1000;node.textContent=fmtElapsed(Math.max(0,end-task.started));};\n"
+    "  paint();\n"
+    "  if(active()&&task.ended==null&&task.running>0&&failures<3)clockTimer=setInterval(()=>{if(!active()||!task||task.ended!=null||task.running<=0){clearInterval(clockTimer);clockTimer=null;return;}paint();},1000);\n"
+    " }\n"
+    " function imageOff(){by('cc-task-preview').hidden=true;by('cc-task-preview').removeAttribute('src');by('cc-task-caption').hidden=true;}\n"
+    " function schedule(delay=1500){clearTimeout(timer);if(active()&&id&&task?.ended==null&&failures<3&&quietPolls<24)timer=setTimeout(poll,delay);}\n"
+    " let lastSaved='',lastRows='',quietPolls=0;\n"
+    " function summarySnapshot(events){\n"
+    "  const total=Number.isSafeInteger(task?.total)&&task.total>=0?task.total:0;\n"
+    "  return {version:1,task:{id,total,running:Number.isSafeInteger(task?.running)?Math.max(0,task.running):0,failed:Number.isSafeInteger(task?.failed)?Math.max(0,task.failed):0,ended:typeof task?.ended==='number'&&Number.isFinite(task.ended)?task.ended:null,last_tool:clean(task?.last_tool,80),device:clean(task?.device,80)},events:(Array.isArray(events)?events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n"
+    " }\n"
+    " function saveSummary(events){\n"
+    "  if(typeof window.openai?.setWidgetState!=='function')return;\n"
+    "  const saved=summarySnapshot(events),signature=JSON.stringify(saved);if(signature===lastSaved)return;\n"
+    "  lastSaved=signature;\n"
+    "  try{const existing=window.openai.widgetState;Promise.resolve(window.openai.setWidgetState({...((existing&&typeof existing==='object'&&!Array.isArray(existing))?existing:{}),ccTaskSummary:saved})).catch(()=>{});}catch(_){}\n"
+    " }\n"
+    " function restoredSummary(next){\n"
+    "  const saved=window.openai?.widgetState?.ccTaskSummary,t=saved?.task;\n"
+    "  if(saved?.version!==1||t?.id!==next||!Number.isSafeInteger(t.total)||t.total<0||!Number.isSafeInteger(t.running)||t.running<0||!Number.isSafeInteger(t.failed)||t.failed<0||t.failed>t.total)return null;\n"
+    "  if(t.ended!==null&&!(typeof t.ended==='number'&&Number.isFinite(t.ended)&&t.ended>0&&t.running===0))return null;\n"
+    "  return {task:{id:next,total:t.total,running:t.running,failed:t.failed,ended:t.ended,last_tool:clean(t.last_tool,80),device:clean(t.device,80)},events:(Array.isArray(saved.events)?saved.events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n"
+    " }\n"
+    " function archived(){\n"
+    "  failures=3;clearTimeout(timer);clearInterval(clockTimer);clockTimer=null;imageOff();root.dataset.state=task?.failed?'error':'waiting';\n"
+    "  const count=Number.isSafeInteger(task?.total)?task.total:0;\n"
+    "  by('cc-task-summary').textContent='Saved task · '+count+' call'+(count===1?'':'s')+(task?.failed?' · '+task.failed+' need review':'');\n"
+    "  by('cc-task-retry').hidden=true;by('cc-task-expand').hidden=true;\n"
+    " }\n"
+    " function opState(s){return ['ok','completed','returned'].includes(s)?'ok':['running','started'].includes(s)?'running':'error';}\n"
+    " function opIcon(s){const st=opState(s);return st==='ok'?'✓':st==='running'?'⏳':'✗';}\n"
+    " function statusWord(s){return ({ok:'Completed',completed:'Completed',started:'Running',running:'Running',timeout:'Timed out',agent_disconnected:'Disconnected',error:'Failed',failed:'Failed',canceled:'Canceled',stopped:'Stopped',interrupted:'Interrupted'})[s]||'Returned';}\n"
+    " function accept(raw){\n"
+    "  const r=normalized(raw),p=data(r),next=p.task_id||p.task?.id;\n"
+    "  const incoming=clean(r._meta?.['openai/widgetSessionId']||raw?.['openai/widgetSessionId'],160);\n"
+    "  if(typeof next!=='string'||!/^[a-f0-9-]{36}$/i.test(next))return;\n"
+    "  if(widgetId&&incoming&&widgetId!==incoming)return;\n"
+    "  if(id&&id!==next){\n"
+    "   if(!widgetId||incoming!==widgetId)return;\n"
+    "   generation++;clearTimeout(timer);clearInterval(clockTimer);clockTimer=null;imageOff();viewer='';task=null;id='';sequence=-1;frameMissing=false;browserActive=false;previewSession='';openOps.clear();stoppingOps.clear();lastRows='';\n"
+    "  }\n"
+    "  if(!widgetId&&incoming)widgetId=incoming;\n"
+    "  const changed=!id;id=next;window.__ccTaskId=id;\n"
+    "  if(p.session_available===true&&typeof p.session_ref==='string')viewer=p.session_ref;\n"
+    "  if(changed){generation++;failures=0;renewed=false;quietPolls=0;}\n"
+    "  if(p.task&&p.task.id===id&&!(task?.ended!=null&&p.task.ended==null)&&!(failures>=3&&p.task.ended==null)){\n"
+    "   const saved=changed&&p.task.ended==null?restoredSummary(id):null;\n"
+    "   if(p.task.ended!=null&&task?.ended==null){generation++;clearTimeout(timer);}\n"
+    "   task=saved?.task||p.task;render(saved?.events||p.events||[]);\n"
+    "  }\n"
+    "  if(viewer&&window.__ccAcceptViewer)window.__ccAcceptViewer({session_available:true,session_ref:viewer});\n"
+    "  if(changed)poll();\n"
+    " }\n"
+    " async function stopManagedProcess(btn,procId,deviceId){\n"
+    "  if(!procId||stoppingOps.has(procId))return;\n"
+    "  stoppingOps.add(procId);btn.disabled=true;btn.textContent='Stopping…';\n"
+    "  try{\n"
+    "   const args={process_id:procId};if(deviceId)args.device_id=deviceId;\n"
+    "   await call('process.stop',args);\n"
+    "   btn.textContent='Stopped';quietPolls=0;poll();\n"
+    "  }catch(_){stoppingOps.delete(procId);btn.disabled=false;btn.textContent='⏹ Stop';}\n"
+    " }\n"
+    " function renderOpRow(row,idx){\n"
+    "  const opKey=clean(row.operation_id||row.id||('row-'+idx+'-'+row.tool),80);\n"
+    "  const li=document.createElement('li');\n"
+    "  const det=document.createElement('details');det.className='cc-op';det.dataset.status=opState(row.status);det.dataset.opId=opKey;\n"
+    "  if(openOps.has(opKey))det.open=true;\n"
+    "  det.addEventListener('toggle',()=>{if(det.open)openOps.add(opKey);else openOps.delete(opKey);queueSize();});\n"
+    "  const sum=document.createElement('summary');\n"
+    "  const ico=document.createElement('span');ico.className='cc-op-icon';ico.textContent=opIcon(row.status);ico.setAttribute('aria-hidden','true');\n"
+    "  const nm=document.createElement('span');nm.className='cc-op-name';nm.textContent=clean(row.detail?.workflow,48)||label(clean(row.tool,80));nm.title=clean(row.tool,80);\n"
+    "  const tl=row.timeline&&typeof row.timeline==='object'?row.timeline:{};\n"
+    "  const cmdPreview=clean(tl.command||row.detail?.command_display||row.detail?.command_name,120);\n"
+    "  const pathPreview=clean(tl.path||row.detail?.path||row.detail?.destination||row.detail?.cwd,120);\n"
+    "  const hint=document.createElement('span');hint.className='cc-op-hint';hint.textContent=cmdPreview||pathPreview||clean(row.device,40);\n"
+    "  const dur=document.createElement('span');dur.className='cc-op-dur';dur.textContent=fmtDur(row.duration_ms);\n"
+    "  sum.append(ico,nm,hint,dur);det.append(sum);\n"
+    "  const body=document.createElement('div');body.className='cc-op-body';\n"
+    "  const meta=document.createElement('div');meta.className='cc-op-meta';\n"
+    "  const parts=[statusWord(row.status)];\n"
+    "  if(row.device&&row.device!=='Not retained')parts.push(clean(row.device,60));\n"
+    "  const ec=Number.isInteger(tl.exit_code)?tl.exit_code:Number.isInteger(row.exit_code)?row.exit_code:null;\n"
+    "  if(ec!==null)parts.push('exit '+ec);\n"
+    "  if(Number.isFinite(row.duration_ms))parts.push(fmtDur(row.duration_ms));\n"
+    "  meta.textContent=parts.join(' · ');body.append(meta);\n"
+    "  if(cmdPreview||tl.stdout||tl.stderr){\n"
+    "   const term=document.createElement('div');term.className='cc-op-term';\n"
+    "   if(cmdPreview){const c=document.createElement('div');c.className='cc-op-cmd';c.textContent='$ '+cmdPreview;term.append(c);}\n"
+    "   if(tl.stdout){const p=document.createElement('pre');p.className='cc-op-out';p.textContent=clean(tl.stdout,4096);term.append(p);}\n"
+    "   if(tl.stderr){const e=document.createElement('pre');e.className='cc-op-err';e.textContent='stderr:\\n'+clean(tl.stderr,2048);term.append(e);}\n"
+    "   body.append(term);\n"
+    "  }\n"
+    "  const diffText=clean(tl.diff||row.detail?.verified_effect,240);\n"
+    "  if(pathPreview||diffText){\n"
+    "   const d=document.createElement('div');d.className='cc-op-diff';\n"
+    "   d.textContent=[pathPreview,diffText].filter(Boolean).join('\\n');body.append(d);\n"
+    "  }\n"
+    "  if(tl.output_policy==='hidden'&&row.tool==='shell.exec'){\n"
+    "   const n=document.createElement('div');n.className='cc-op-note';n.textContent='Sensitive command output withheld by privacy policy.';body.append(n);\n"
+    "  }else if(row.detail?.note){\n"
+    "   const n=document.createElement('div');n.className='cc-op-note';n.textContent=clean(row.detail.note,180);body.append(n);\n"
+    "  }\n"
+    "  const procId=clean(tl.managed_process_id||row.detail?.managed_process_id,64);\n"
+    "  if(row.tool==='process.start'&&procId&&!tl.process_stopped&&task?.ended==null){\n"
+    "   const stopBtn=document.createElement('button');stopBtn.type='button';stopBtn.className='cc-op-stop';\n"
+    "   stopBtn.textContent=stoppingOps.has(procId)?'Stopping…':'⏹ Stop';stopBtn.disabled=stoppingOps.has(procId);\n"
+    "   stopBtn.addEventListener('click',()=>stopManagedProcess(stopBtn,procId,clean(tl.device_id,80)));\n"
+    "   body.append(stopBtn);\n"
+    "  }\n"
+    "  det.append(body);li.append(det);return li;\n"
+    " }\n"
+    " function render(events){\n"
+    "  if(!task)return;\n"
+    "  const total=Number.isInteger(task.total)?task.total:0,running=Number.isInteger(task.running)?task.running:0,failed=Number.isInteger(task.failed)?task.failed:0;\n"
+    "  const last=clean(task.last_tool,80);\n"
+    "  const browserStep=last.startsWith('browser.')?last:(Array.isArray(events)?events:[]).find(x=>typeof x?.tool==='string'&&x.tool.startsWith('browser.')&&x.tool!=='browser.frame')?.tool;\n"
+    "  if(browserStep)browserActive=browserStep!=='browser.close';\n"
+    "  kind=browserActive?'browser':'activity';\n"
+    "  by('cc-task-expand').hidden=false;by('cc-task-expand').title=browserActive?'Open Browser controls':'Show task details';\n"
+    "  root.dataset.state=running?'running':failed?'error':(task.ended!=null||total)?'ok':'waiting';\n"
+    "  by('cc-task-title').textContent=label(last);by('cc-task-title').title=last;by('cc-task-device').textContent=clean(task.device,80);\n"
+    "  let summary=running?'Running · '+running+' active':task.ended!=null?(failed?'Task ended':'Completed'):'Ready';\n"
+    "  summary+=' · '+total+' call'+(total===1?'':'s');if(failed)summary+=' · '+failed+' need review';\n"
+    "  by('cc-task-summary').textContent=summary;\n"
+    "  syncClock();\n"
+    "  const rows=Array.isArray(events)?events.filter(x=>x&&typeof x.tool==='string'&&!['devices.list','devices.select','process.output','process.status','process.list'].includes(x.tool)).slice(0,30):[];\n"
+    "  by('cc-task-steps-summary').textContent=rows.length?(task.ended!=null?'View execution history ('+rows.length+')':'Show details ('+rows.length+')'):'Details';\n"
+    "  const list=by('cc-task-list');\n"
+    "  const signature=JSON.stringify(rows.map(r=>[r.operation_id||r.id,r.tool,r.status,r.device,r.duration_ms,r.detail?.path,r.detail?.command_display,r.detail?.command_name,r.detail?.verified_effect,r.timeline?.command,r.timeline?.stdout,r.timeline?.stderr,r.timeline?.diff,r.timeline?.process_stopped,task.ended!=null]));\n"
+    "  if(signature!==lastRows){\n"
+    "   lastRows=signature;\n"
+    "   const frag=document.createDocumentFragment();\n"
+    "   rows.forEach((row,idx)=>frag.append(renderOpRow(row,idx)));\n"
+    "   list.replaceChildren(frag);\n"
+    "   by('cc-task-steps').hidden=rows.length===0;\n"
+    "   queueSize();\n"
+    "  }\n"
+    "  if(kind!=='browser'||task.ended!=null){imageOff();sequence=-1;previewSession='';}\n"
+    "  by('cc-task-retry').hidden=true;saveSummary(events);\n"
+    " }\n"
+    " function failure(message){failures++;clearInterval(clockTimer);clockTimer=null;root.dataset.state=task?.failed?'error':'waiting';by('cc-task-summary').textContent='Live updates paused';by('cc-task-retry').textContent='Retry live updates';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n"
+    " async function call(name,args){\n"
+    "  await window.__ccBridgeReady;\n"
+    "  let deadline;let result;try{result=await Promise.race([window.__ccCallTool(name,args),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('viewer_timeout')),12000);})]);}finally{clearTimeout(deadline);}\n"
+    "  const payload=data(result);\n"
+    "  if(result?.isError||payload?.error){\n"
+    "   let code=clean(payload?.error,80);\n"
+    "   if(!code){try{code=clean(JSON.parse((normalized(result).content||[]).find(x=>x.type==='text')?.text||'{}').error,80);}catch(_){}}\n"
+    "   throw Error(code||'viewer_unavailable');\n"
+    "  }\n"
+    "  return result;\n"
+    " }\n"
+    " async function browserFrame(current){\n"
+    "  if(kind!=='browser'||task?.ended!=null||(frameMissing&&Date.now()<frameMissing))return;\n"
+    "  try{\n"
+    "   const result=await call('browser.frame',{session_ref:viewer,after_sequence:sequence});if(current!==generation||!active())return;\n"
+    "   const p=data(result);\n"
+    "   if(['awaiting_human','awaiting_human_control'].includes(p.state)){\n"
+    "    imageOff();sequence=-1;by('cc-task-caption').textContent='Private human control · screen hidden';by('cc-task-caption').hidden=false;return;\n"
+    "   }\n"
+    "   if(typeof p.session_id==='string'&&p.session_id!==previewSession){imageOff();sequence=-1;previewSession=p.session_id;}\n"
+    "   const image=(normalized(result).content||[]).find(x=>x.type==='image'&&x.mimeType==='image/png'&&typeof x.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(x.data));\n"
+    "   if(image){if(Number.isSafeInteger(p.sequence))sequence=p.sequence;by('cc-task-preview').src='data:image/png;base64,'+image.data;by('cc-task-preview').hidden=false;by('cc-task-caption').textContent='Live preview · expand for Browser controls';by('cc-task-caption').hidden=false;}\n"
+    "   else if(by('cc-task-preview').hidden){by('cc-task-caption').textContent='Connecting to Browser preview…';by('cc-task-caption').hidden=false;}\n"
+    "  }catch(_){if(current===generation){imageOff();sequence=-1;frameMissing=Date.now()+12000;by('cc-task-caption').textContent='Browser preview unavailable · expand to check the session';by('cc-task-caption').hidden=false;}}\n"
+    " }\n"
+    " async function poll(){\n"
+    "  clearTimeout(timer);if(busy||!active()||!id||task?.ended!=null||failures>=3||quietPolls>=24)return;\n"
+    "  busy=true;const current=generation;\n"
+    "  try{\n"
+    "   let result;\n"
+    "   try{result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:true,limit:30});}\n"
+    "   catch(err){\n"
+    "    if(/insufficient_scope|invalid_include_details/.test(err.message))result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:30});\n"
+    "    else if(!renewed&&/invalid_session_view/.test(err.message)){\n"
+    "     renewed=true;const fresh=data(await call('commandcore.viewer',{}));if(fresh.session_available!==true||typeof fresh.session_ref!=='string')throw err;\n"
+    "     viewer=fresh.session_ref;if(window.__ccAcceptViewer)window.__ccAcceptViewer(fresh);\n"
+    "     result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:30});\n"
+    "    }else throw err;\n"
+    "   }\n"
+    "   if(current!==generation||!active())return;\n"
+    "   const p=data(result);if(!p.task||p.task.id!==id)throw Error('invalid_task_view');\n"
+    "   quietPolls=task&&task.total===p.task.total&&!p.task.running?quietPolls+1:0;\n"
+    "   task=p.task;failures=0;renewed=false;render(p.events||[]);await browserFrame(current);\n"
+    "   if(quietPolls>=24&&task.ended==null){by('cc-task-retry').textContent='Resume live updates';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;}\n"
+    "  }catch(err){if(current===generation&&active()){\n"
+    "   if(err.message==='invalid_task_view'){archived();}\n"
+    "   else failure(err.message==='invalid_session_view'?'Task connection expired. Reconnect to verify this chat.':'Task connection unavailable. Reconnect to try again.');\n"
+    "  }}\n"
+    "  finally{busy=false;schedule(failures?Math.min(15000,2500*2**failures):quietPolls>15?10000:quietPolls>5?4000:1500);}\n"
+    " }\n"
+    " by('cc-task-expand').addEventListener('click',()=>{generation++;clearTimeout(timer);clearInterval(clockTimer);clockTimer=null;document.body.dataset.ccTaskCompact='false';document.body.dataset.ccOperationCompact='false';document.body.dataset.ccMinimized='false';by(kind==='browser'?'browser-tab':'activity-tab').click();queueSize();});\n"
+    " const back=document.createElement('button');back.id='cc-task-back';back.type='button';back.textContent='↙';back.setAttribute('aria-label','Back to live task');document.querySelector('header').append(back);\n"
+    " function collapse(){\n"
+    "  if(document.body.dataset.ccTaskCompact!=='true'){generation++;clearTimeout(timer);}\n"
+    "  document.body.dataset.ccTaskCompact='true';document.body.dataset.ccOperationCompact='true';document.body.dataset.ccMinimized='false';\n"
+    "  by('cc-task-steps').open=false;imageOff();sequence=-1;\n"
+    "  const minimize=by('cc-minimize');if(minimize){minimize.textContent='Minimize';minimize.setAttribute('aria-expanded','true');minimize.setAttribute('aria-label','Minimize CommandCore workspace');}\n"
+    "  syncClock();poll();queueSize();\n"
+    " }\n"
+    " back.addEventListener('click',collapse);\n"
+    " by('cc-browser-enlarge')?.remove();\n"
+    " by('cc-minimize')?.addEventListener('click',collapse);\n"
+    " by('cc-task-retry').addEventListener('click',()=>{failures=0;quietPolls=0;renewed=false;frameMissing=false;by('cc-task-retry').hidden=true;syncClock();poll();});\n"
+    " window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/tool-result')accept(e.data.params);});\n"
+    " window.addEventListener('openai:set_globals',e=>{const g=e.detail?.globals||{};if(g.toolResponseMetadata)accept(g.toolResponseMetadata);if(g.toolOutput)accept(g.toolOutput);});\n"
+    " window.addEventListener('pagehide',()=>{generation++;clearTimeout(timer);clearInterval(clockTimer);clockTimer=null;imageOff();});\n"
+    " window.addEventListener('pageshow',e=>{if(e.persisted)collapse();else if(active()){syncClock();poll();}});\n"
+    " document.addEventListener('visibilitychange',()=>{generation++;clearTimeout(timer);clearInterval(clockTimer);clockTimer=null;if(!document.hidden){syncClock();poll();queueSize();}else imageOff();});\n"
+    " let sizeReady=false,lastHeight=-1,sizeFrame=0;\n"
+    " function reportSize(){\n"
+    "  sizeFrame=0;if(!sizeReady||document.hidden||window.__ccWorkspaceSuspended)return;\n"
+    "  const height=Math.max(1,Math.ceil(document.body.getBoundingClientRect().height));\n"
+    "  if(height===lastHeight)return;lastHeight=height;\n"
+    "  let reported=false;\n"
+    "  try{if(typeof window.openai?.notifyIntrinsicHeight==='function'){window.openai.notifyIntrinsicHeight(height);reported=true;}}catch(_){}\n"
+    "  if(!reported)window.parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height}},'*');\n"
+    " }\n"
+    " function queueSize(){if(!sizeFrame)sizeFrame=requestAnimationFrame(reportSize);}\n"
+    " new ResizeObserver(queueSize).observe(document.body);\n"
+    " Promise.resolve(window.__ccBridgeReady).then(()=>{sizeReady=true;collapse();}).catch(()=>{});\n"
+    " window.addEventListener('pageshow',()=>{lastHeight=-1;queueSize();});\n"
+    " window.addEventListener('resize',()=>{lastHeight=-1;queueSize();});\n"
+    " document.addEventListener('visibilitychange',()=>{lastHeight=-1;queueSize();});\n"
+    " window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/host-context-changed'){lastHeight=-1;queueSize();}});\n"
+    " accept(window.openai?.toolResponseMetadata||{});accept(window.openai?.toolOutput||{});\n"
+    " setTimeout(()=>{if(!id){root.dataset.state='error';by('cc-task-summary').textContent='Task details unavailable in this view. No command was rerun.';}},5000);\n"
+    "})();\n"
+    "</script>"
+)
 
 
 def _task_html(html: str) -> str:
     html = html.replace(
         'appCapabilities:{availableDisplayModes:["inline","fullscreen"]}',
         'appCapabilities:{availableDisplayModes:["inline"]}',
-    ).replace("UI 0.12.0 · build 1", "UI 0.12.0 · build 19")
+    ).replace("UI 0.12.0 · build 1", "UI 0.12.0 · build 20")
     html = html.replace(
         "bounds.left-area.left+(bounds.width-width)/2+cursor.x*scale",
         "bounds.left-area.left+stage.scrollLeft+(bounds.width-width)/2+cursor.x*scale",
@@ -718,6 +991,7 @@ class MCPHandler:
                     "Call shell.exec directly for individual operations. "
                     "If a task is opened, use its task_id with commandcore.finish once after the last action returns. "
                     "Open commandcore.workspace only for an explicitly requested full workspace. "
+                    "Non-UI MCP clients can call device tools directly; CommandCore tracks operations automatically. "
                     "Tool success is not visual UI acceptance."
                 ),
             }
@@ -734,7 +1008,7 @@ class MCPHandler:
         if method == "initialize":
             requested = str(params.get("protocolVersion", "2025-11-25"))
             selected = requested if requested in LEGACY_PROTOCOLS else "2025-11-25"
-            return _rpc_result(
+            response = _rpc_result(
                 req_id,
                 {
                     "protocolVersion": selected,
@@ -757,9 +1031,16 @@ class MCPHandler:
                         "Call shell.exec directly for individual operations. "
                         "If a task is opened, use its task_id with commandcore.finish once at the end. "
                         "Use commandcore.workspace for an explicitly requested full workspace. "
+                        "Non-UI MCP clients can call device tools directly; CommandCore tracks operations automatically."
                     ),
                 },
             )
+            headers = getattr(request, "headers", None) or {}
+            session_id = _valid_session_header(
+                headers.get("mcp-session-id") or headers.get("Mcp-Session-Id")
+            ) or str(uuid.uuid4())
+            response.headers["Mcp-Session-Id"] = session_id
+            return response
 
         if method == "notifications/initialized":
             return JSONResponse({}, status_code=202)
@@ -940,7 +1221,7 @@ class MCPHandler:
             call_meta = (
                 params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
             )
-            host_session = call_meta.get("openai/session")
+            host_session = _extract_host_session(request, call_meta)
             progress_token = (
                 (params.get("_meta") or {}).get("progressToken")
                 if isinstance(params.get("_meta"), dict)
@@ -1029,7 +1310,7 @@ class MCPHandler:
         if name in {"commandcore.watch", "commandcore.workspace", "activity.watch"}:
             payload = dict(
                 payload,
-                ui_build="0.12.0+b19",
+                ui_build="0.12.0+b20",
                 ui_resource_uri=spec[0] if spec else None,
             )
         if name in RECEIPT_TOOLS:
@@ -1128,6 +1409,7 @@ class MCPHandler:
             else name
         )
         call = None
+        watched = False
         if name in TASK_ACTION_TOOLS:
             try:
                 owner, tag = self._task_context(
@@ -1138,6 +1420,7 @@ class MCPHandler:
             except ToolError:
                 pass  # UI tracking never broadens or replaces device authorization.
             else:
+                watched = self._task_store(self.tasks.ensure_active_task, owner, tag)
                 call = self._task_store(self.tasks.begin_call, owner, tag, name)
         try:
             payload = await self._call_tools_impl(principal, mapped, args, host_session)
@@ -1151,92 +1434,171 @@ class MCPHandler:
             raise
         if call:
             operation = payload.get("_ui_operation") or {}
+            device_label = operation.get("device") or _cc_receipt(name, payload).get(
+                "device", ""
+            )
             status = payload.get("status") or (
                 "error" if payload.get("error") else "returned"
             )
-            if not self._record_task_call(call, status, operation.get("device", "")):
+            if not self._record_task_call(call, status, device_label):
                 payload = dict(
                     payload,
                     ui_tracking_warning="Task summary unavailable; operation result retained. Do not repeat a write based on this warning.",
                 )
-            else:
+            elif watched:
                 payload = _TrackedResult(payload)
         if name == "commandcore.watch":
             payload = dict(payload)
             try:
                 owner, tag = self._task_context(principal, {}, host_session)
-                task = self._task_store(self.tasks.start, owner, tag)
+                task, adopted = self._task_store(self.tasks.start_or_adopt, owner, tag)
+                current_row = self._task_store(self.tasks.get, owner, tag, task)
                 payload.update(
                     task_available=True,
                     task_id=task,
-                    task=self.tasks.public(
-                        self._task_store(self.tasks.get, owner, tag, task)
-                    ),
+                    adopted=adopted,
+                    task=self.tasks.public(current_row),
                 )
+                if adopted:
+                    live_events = []
+                    try:
+                        snap = self.tools.live_activity.snapshot(
+                            principal,
+                            [],
+                            self.tools.db.list_accessible_devices(principal.subject)
+                            if hasattr(self.tools, "db")
+                            else [],
+                            30,
+                            include_details=False,
+                            session_tag=tag,
+                        )
+                        live_events = snap.get("events", [])
+                    except Exception:  # noqa: BLE001 - best-effort initial hydration
+                        live_events = []
+                    payload["events"] = self._merge_task_events(
+                        principal,
+                        owner,
+                        tag,
+                        current_row,
+                        live_events,
+                        include_details=True,
+                        limit=30,
+                    )
             except ToolError:
                 payload.update(task_available=False)
         if task_row is not None:
             task_row = self._task_store(self.tasks.get, owner, tag, task_row["id"])
-            from datetime import datetime
-
-            def in_task(event):
-                try:
-                    started = event.get("started_at")
-                    timestamp = (
-                        datetime.fromisoformat(
-                            started.replace("Z", "+00:00")
-                        ).timestamp()
-                        if isinstance(started, str)
-                        else float(started)
-                    )
-                    return task_row["started"] <= timestamp and (
-                        task_row["ended"] is None or timestamp <= task_row["ended"]
-                    )
-                except (ValueError, TypeError, OverflowError):
-                    return False
-
             payload = dict(payload)
-            payload["events"] = [
-                event for event in payload.get("events", []) if in_task(event)
-            ]
-
-            # The live feed is bounded and transient. Preserve the existing
-            # detailed records where present; fill evicted calls from the
-            # private durable ledger, without retaining command arguments.
-            saved = self._task_store(self.tasks.history, owner, tag, task_row["id"])
-
-            def seconds(value):
-                try:
-                    return (
-                        datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-                        if isinstance(value, str)
-                        else float(value)
-                    )
-                except (ValueError, TypeError, OverflowError):
-                    return None
-
-            def matches(event, call):
-                stamp = seconds(event.get("started_at"))
-                start, end = seconds(call["started_at"]), seconds(call["finished_at"])
-                return (
-                    event.get("tool") == call["tool"]
-                    and stamp is not None
-                    and start <= stamp
-                    and (end is None or stamp <= end)
-                )
-
-            payload["events"] += [
-                call
-                for call in saved
-                if not any(matches(event, call) for event in payload["events"])
-            ]
-            payload["events"] = sorted(
-                payload["events"],
-                key=lambda e: seconds(e.get("started_at")) or 0,
-                reverse=True,
-            )[: min(50, args.get("limit", 50))]
+            payload["events"] = self._merge_task_events(
+                principal,
+                owner,
+                tag,
+                task_row,
+                payload.get("events", []),
+                include_details=bool(args.get("include_details", False)),
+                limit=min(50, args.get("limit", 50)),
+            )
             payload["task"] = self.tasks.public(task_row)
         return payload
+
+    def _merge_task_events(
+        self,
+        principal,
+        owner,
+        tag,
+        task_row,
+        live_events,
+        *,
+        include_details: bool = False,
+        limit: int = 50,
+    ):
+        from datetime import datetime
+
+        def seconds(value):
+            try:
+                return (
+                    datetime.fromisoformat(value).timestamp()
+                    if isinstance(value, str)
+                    else float(value)
+                )
+            except (ValueError, TypeError, OverflowError):
+                return None
+
+        def in_task(event):
+            timestamp = seconds(event.get("started_at"))
+            return (
+                timestamp is not None
+                and task_row["started"] <= timestamp
+                and (task_row["ended"] is None or timestamp <= task_row["ended"])
+            )
+
+        events = [dict(event) for event in (live_events or []) if in_task(event)]
+        saved = self._task_store(self.tasks.history, owner, tag, task_row["id"])
+
+        def matches(event, call):
+            stamp = seconds(event.get("started_at"))
+            start, end = seconds(call["started_at"]), seconds(call["finished_at"])
+            return (
+                event.get("tool") == call["tool"]
+                and stamp is not None
+                and start is not None
+                and start <= stamp
+                and (end is None or stamp <= end)
+            )
+
+        events += [
+            call for call in saved if not any(matches(event, call) for event in events)
+        ]
+        events = sorted(
+            events,
+            key=lambda e: seconds(e.get("started_at")) or 0,
+            reverse=True,
+        )[:limit]
+        timeline = getattr(self.tools, "timeline", None)
+        if include_details and timeline is not None and hasattr(self.tools, "db"):
+            op_ids = {
+                e["operation_id"]
+                for e in events
+                if isinstance(e.get("operation_id"), str)
+            }
+            if op_ids:
+                snaps = timeline.operation_snapshots(
+                    principal,
+                    tag,
+                    self.tools.db.list_accessible_devices(principal.subject),
+                    op_ids,
+                )
+                for event in events:
+                    snap = snaps.get(event.get("operation_id"))
+                    if snap:
+                        summary = snap.get("summary") or {}
+                        tl = {
+                            k: summary[k]
+                            for k in (
+                                "command",
+                                "output_policy",
+                                "path",
+                                "diff",
+                                "bytes_written",
+                                "replacements",
+                                "managed_process_id",
+                                "process_stopped",
+                            )
+                            if k in summary and summary[k] is not None
+                        }
+                        if snap.get("stdout"):
+                            tl["stdout"] = snap["stdout"]
+                        if snap.get("stderr"):
+                            tl["stderr"] = snap["stderr"]
+                        if snap.get("exit_code") is not None:
+                            tl["exit_code"] = snap["exit_code"]
+                        if snap.get("device_id"):
+                            tl["device_id"] = snap["device_id"]
+                        if snap.get("truncated"):
+                            tl["truncated"] = True
+                        if tl:
+                            event["timeline"] = tl
+        return events
 
     async def _call_tools_impl(self, principal, name, args, host_session):
         sink = {}

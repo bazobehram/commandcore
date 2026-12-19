@@ -17,6 +17,9 @@
 .entry summary:focus-visible{outline:2px solid currentColor;outline-offset:3px}
 .entry .tool{font-weight:690}.entry .device{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
 .entry .badge{border:1px solid var(--color-border-primary,#ddd);padding:1px 6px;border-radius:99px;font-size:10px}
+.entry .icon{width:15px;text-align:center;flex:none;font-size:11px}
+.stop-btn{margin-top:8px;padding:4px 10px;border-radius:7px;border:1px solid #d45d66;background:transparent;color:#d45d66;font-size:11px;cursor:pointer}
+.stop-btn:disabled{opacity:.55;cursor:not-allowed}
 .entry .meta{display:grid;grid-template-columns:85px minmax(0,1fr);column-gap:9px;row-gap:5px;margin-top:11px}
 .entry .meta dt{color:var(--color-text-secondary,#888)}.entry .meta dd{margin:0;overflow-wrap:anywhere;font-family:ui-monospace,monospace}
 .terminal{background:#151515;color:#eee;border-radius:9px;padding:10px 12px;margin-top:9px;overflow:auto}
@@ -98,14 +101,18 @@ function readViewer(data){
    poll();
  }
 }
+function statusIcon(status){
+ return ["ok","completed"].includes(status)?"✓":["running","started"].includes(status)?"⏳":"✗";
+}
 function createEntry(event){
  const id=event.operation_id;
  const wrap=el("details",undefined,"entry");
  const summary=el("summary");wrap.append(summary);
+ const icon=el("span",statusIcon(event.status||"running"),"icon");icon.setAttribute("aria-hidden","true");
  const badge=el("span","Running","badge");
  const title=el("span",event.tool||"operation","tool");
- const device=el("span",event.device_id||"—","device subtle");
- summary.append(title,badge,device);
+ const device=el("span",event.device||event.device_id||"—","device subtle");
+ summary.append(icon,title,badge,device);
  const body=el("div");
  const dl=el("dl",undefined,"meta");
  const fields={};
@@ -118,7 +125,7 @@ function createEntry(event){
  const root=by("feed");
  const empty=by("empty");if(empty)empty.remove();
  root.append(wrap);
- items.set(id,{wrap,fields,badge,device,detail,summary:null,stdout:"",stderr:""});
+ items.set(id,{wrap,fields,icon,badge,device,detail,summary:null,stdout:"",stderr:"",device_id:event.device_id||"",stopping:false});
  entries.set(id,wrap);
  updateEntry(id,event);
  return items.get(id);
@@ -126,10 +133,13 @@ function createEntry(event){
 function updateEntry(id,event){
  const item=items.get(id);
  if(!item)return;
- if(event.device_id)item.device.textContent=event.device_id;
+ if(event.device_id)item.device_id=event.device_id;
+ const label=event.device||event.device_id;
+ if(label)item.device.textContent=label;
  const status=event.status||"running";
+ item.icon.textContent=statusIcon(status);
  item.badge.textContent=status;
- const vals={operation_id:id,device_id:event.device_id||item.device.textContent,
+ const vals={operation_id:id,device_id:label||item.device.textContent,
   status,exit_code:event.exit_code,duration_ms:event.duration_ms};
  for(const [key,value] of Object.entries(vals))if(value!==undefined&&value!==null)item.fields[key].textContent=
    key==="duration_ms"?String(value)+" ms":String(value);
@@ -159,6 +169,21 @@ function drawDetail(item){
  }
  if(summary.output_policy==="hidden")item.detail.append(el("div",
    "Command output withheld by the privacy policy.","hint"));
+ if(summary.managed_process_id&&!summary.process_stopped){
+   const stop=el("button",item.stopping?"Stopping…":"⏹ Stop","stop-btn");
+   stop.type="button";stop.disabled=item.stopping;
+   stop.addEventListener("click",async()=>{
+     if(item.stopping)return;
+     item.stopping=true;stop.disabled=true;stop.textContent="Stopping…";
+     try{
+       const args={process_id:summary.managed_process_id};
+       if(item.device_id)args.device_id=item.device_id;
+       await callTool("process.stop",args);
+       summary.process_stopped=true;drawDetail(item);
+     }catch(_){item.stopping=false;stop.disabled=false;stop.textContent="⏹ Stop";}
+   });
+   item.detail.append(stop);
+ }
 }
 function apply(events){
  if(!Array.isArray(events))return;
