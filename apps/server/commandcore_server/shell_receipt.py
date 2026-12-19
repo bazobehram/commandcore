@@ -7,7 +7,7 @@ the caller must avoid sending sensitive arguments through ordinary tools.
 
 import re
 
-SHELL_UI_URI = "ui://commandcore/shell-compact-v27-20261219.html"
+SHELL_UI_URI = "ui://commandcore/shell-compact-v28-20261219.html"
 
 _SHELL_CARD_SENSITIVE_FILE = re.compile(
     r"(?i)(?:^|[/\s'\"=])(?:\.env(?:\.[A-Za-z0-9_-]+)?|"
