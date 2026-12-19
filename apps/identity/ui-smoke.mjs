@@ -10,7 +10,7 @@ const consent = readFileSync(new URL('./ui/consent.html', import.meta.url), 'utf
 
 assert(html.includes('<!-- GOOGLE_BUTTON -->'));
 assert(html.includes('Sign in with email instead'));
-assert(html.includes('/commandcore-icon.png'));
+assert(html.includes('/brand/commandcore-mark.png'));
 assert(!html.includes('action="/auth/login"'));
 assert(consent.includes('Device permissions are managed separately in CommandCore.'));
 assert(stylesheet.includes('@media(max-width:900px)'));

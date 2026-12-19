@@ -8,19 +8,53 @@
 
 [![CI](https://github.com/bazobehram/commandcore/actions/workflows/ci.yml/badge.svg)](https://github.com/bazobehram/commandcore/actions/workflows/ci.yml)
 [![Repository policy](https://github.com/bazobehram/commandcore/actions/workflows/repository-policy.yml/badge.svg)](https://github.com/bazobehram/commandcore/actions/workflows/repository-policy.yml)
-[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
+[![Official MCP Registry](https://img.shields.io/badge/MCP%20Registry-app.commandcore%2Fcommandcore-0A8A75?logo=modelcontextprotocol&logoColor=white)](https://registry.modelcontextprotocol.io/v0.1/servers?search=app.commandcore)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-0A8A75.svg)](LICENSE)
+[![Free & Open Source](https://img.shields.io/badge/pricing-Free%20%26%20Unlimited-1e2226.svg)](https://commandcore.app)
 
-**Self-hosted remote computer control for AI and MCP clients.**
+**Free, unlimited, open-source remote computer control for AI and MCP clients.**
 
-CommandCore connects AI clients to one or more computers through a vendor-neutral
-MCP control plane. Devices make outbound connections to the server, retain their
-own cryptographic identity, and enforce local permission ceilings.
+CommandCore connects any MCP-compatible AI client to one or more of your own
+computers and servers through a vendor-neutral, OAuth 2.1-protected control plane.
+Devices make outbound-only connections to the server, retain their own Ed25519
+cryptographic identity, and enforce four independent permission layers.
 
-CommandCore is free software licensed under **GNU AGPL-3.0-or-later**.
+CommandCore is free software licensed under **GNU AGPL-3.0-or-later** — use the
+public instance at **[commandcore.app](https://commandcore.app)** for free with
+unlimited devices, or self-host the entire stack on your own server.
 
-> **Project status:** 0.9 release-candidate family. Linux is the primary supported
+> **Project status:** `v0.9.6` release family. Linux is the primary supported
 > platform. Windows support is a preview. Interactive desktop control is
 > experimental and is not yet part of the stable support promise.
+
+## Connect from any AI client
+
+Use our hosted endpoint **`https://commandcore.app/mcp/core`** (Streamable HTTP · OAuth 2.1 with PKCE, DCR & CIMD) or your own self-hosted URL:
+
+| Platform | Status | Quick Setup | Guide |
+| :--- | :--- | :--- | :--- |
+| ![ChatGPT](https://img.shields.io/badge/ChatGPT-10A37F?style=flat-square&logo=openai&logoColor=white) | **Store: In Review**<br>Custom MCP: Live | Add custom MCP server → `https://commandcore.app/mcp/core` (OAuth) | [ChatGPT guide](docs/clients/CHATGPT.md) |
+| ![Claude](https://img.shields.io/badge/Claude-D97757?style=flat-square&logo=claude&logoColor=white) | **Live** | `Settings → Connectors → Add custom connector` → `https://commandcore.app/mcp/core` | [Claude guide](docs/clients/CLAUDE.md) |
+| ![Cursor](https://img.shields.io/badge/Cursor-111315?style=flat-square&logo=cursor&logoColor=white) | **Live** *(MCP Registry)* | [Add to Cursor](https://cursor.com/en/install-mcp?name=CommandCore&config=eyJ1cmwiOiJodHRwczovL2NvbW1hbmRjb3JlLmFwcC9tY3AvY29yZSJ9) · or search `app.commandcore/commandcore` | [Cursor & VS Code](docs/clients/CURSOR_VSCODE.md) |
+| ![VS Code](https://img.shields.io/badge/VS%20Code%20%26%20Copilot-007ACC?style=flat-square&logo=visualstudiocode&logoColor=white) | **Live** *(MCP Registry)* | [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=CommandCore&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fcommandcore.app%2Fmcp%2Fcore%22%7D) · or search `app.commandcore/commandcore` | [Cursor & VS Code](docs/clients/CURSOR_VSCODE.md) |
+| ![Google Antigravity & Gemini](https://img.shields.io/badge/Antigravity%20%26%20Gemini-4285F4?style=flat-square&logo=googlegemini&logoColor=white) | **Live** | Connect remote MCP `https://commandcore.app/mcp/core` or install the Antigravity plugin | [Gemini & Antigravity](docs/clients/GEMINI.md) |
+| ![Codex & Generic MCP](https://img.shields.io/badge/Codex%20%26%20Any%20MCP-0A8A75?style=flat-square&logo=modelcontextprotocol&logoColor=white) | **Live** | Official Registry: [`app.commandcore/commandcore`](https://registry.modelcontextprotocol.io/v0.1/servers?search=app.commandcore) | [Codex](docs/clients/CODEX.md) · [Generic MCP](docs/clients/GENERIC_MCP.md) |
+
+<details>
+<summary>Copy-paste MCP configuration (<code>mcp.json</code> for Cursor, VS Code, Windsurf, Codex)</summary>
+
+```json
+{
+  "mcpServers": {
+    "commandcore": {
+      "type": "http",
+      "url": "https://commandcore.app/mcp/core"
+    }
+  }
+}
+```
+
+</details>
 
 ## See CommandCore in action
 
@@ -247,7 +281,10 @@ Client guides:
 
 - [ChatGPT](docs/clients/CHATGPT.md)
 - [Claude](docs/clients/CLAUDE.md)
-- [Gemini](docs/clients/GEMINI.md)
+- [Cursor & VS Code (GitHub Copilot)](docs/clients/CURSOR_VSCODE.md)
+- [Gemini & Google Antigravity](docs/clients/GEMINI.md)
+- [Codex](docs/clients/CODEX.md)
+- [Generic MCP](docs/clients/GENERIC_MCP.md)
 - [Codex](docs/clients/CODEX.md)
 - [Generic MCP clients](docs/clients/GENERIC_MCP.md)
 
