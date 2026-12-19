@@ -47,7 +47,8 @@ OPERATION_UI_URI = "ui://commandcore/operation-0.12.0-b1.html"
 TASK_UI_URI = "ui://commandcore/task-0.12.0-b21.html"
 RECEIPT_V1_URI = "ui://commandcore/operation-receipt-v1-20261112.html"
 RECEIPT_V2_URI = "ui://commandcore/operation-receipt-v2-20261112.html"
-RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
+RECEIPT_V3_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
+RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v4-20261219.html"
 TIMELINE_UI_URI = "ui://commandcore/live-execution-v02-20261219.html"
 TASK_UI_URIS = {
     "ui://commandcore/task-0.12.0-b20.html",
@@ -854,6 +855,13 @@ class MCPHandler:
                 "Saved timeline",
             )
         if "shell.exec" in {x["name"] for x in self.definitions}:
+            v27 = "ui://commandcore/shell-compact-v27-20261219.html"
+            self.ui_resources[v27] = (
+                v27,
+                COMMANDCORE_UI_MIME,
+                "shell-compact-v27.html",
+                "Previous terminal receipt",
+            )
             v26 = "ui://commandcore/shell-compact-v26-20261113.html"
             self.ui_resources[v26] = (
                 v26,
@@ -901,6 +909,15 @@ class MCPHandler:
                     COMMANDCORE_UI_MIME,
                     "operation-receipt-v2.html",
                     "Previous operation receipt v2",
+                ),
+            )
+            self.ui_resources.setdefault(
+                RECEIPT_V3_URI,
+                (
+                    RECEIPT_V3_URI,
+                    COMMANDCORE_UI_MIME,
+                    "operation-receipt.html",
+                    "Previous operation receipt v3",
                 ),
             )
         self.activity_widget_available = any(
@@ -1069,9 +1086,11 @@ class MCPHandler:
                                 if uri
                                 in {
                                     SHELL_UI_URI,
+                                    "ui://commandcore/shell-compact-v27-20261219.html",
                                     RECEIPT_UI_URI,
                                     RECEIPT_V1_URI,
                                     RECEIPT_V2_URI,
+                                    RECEIPT_V3_URI,
                                 }
                                 else {
                                     "openai/widgetMinFrameHeight": 1,
@@ -1097,7 +1116,9 @@ class MCPHandler:
                                     RECEIPT_UI_URI,
                                     RECEIPT_V1_URI,
                                     RECEIPT_V2_URI,
+                                    RECEIPT_V3_URI,
                                     SHELL_UI_URI,
+                                    "ui://commandcore/shell-compact-v27-20261219.html",
                                     "ui://commandcore/shell-compact-v26-20261113.html",
                                     "ui://commandcore/shell-compact-v25-20261112.html",
                                 }
@@ -1143,9 +1164,11 @@ class MCPHandler:
                                 if uri
                                 in {
                                     SHELL_UI_URI,
+                                    "ui://commandcore/shell-compact-v27-20261219.html",
                                     RECEIPT_UI_URI,
                                     RECEIPT_V1_URI,
                                     RECEIPT_V2_URI,
+                                    RECEIPT_V3_URI,
                                 }
                                 else {
                                     "openai/widgetMinFrameHeight": 1,
@@ -1169,7 +1192,9 @@ class MCPHandler:
                                     RECEIPT_UI_URI,
                                     RECEIPT_V1_URI,
                                     RECEIPT_V2_URI,
+                                    RECEIPT_V3_URI,
                                     SHELL_UI_URI,
+                                    "ui://commandcore/shell-compact-v27-20261219.html",
                                     "ui://commandcore/shell-compact-v26-20261113.html",
                                     "ui://commandcore/shell-compact-v25-20261112.html",
                                 }

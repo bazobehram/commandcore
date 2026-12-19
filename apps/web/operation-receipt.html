@@ -1,42 +1,78 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>CommandCore · Operation receipt</title>
 <style>
-:root{font:12px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;color-scheme:light dark}
+:root{color-scheme:light dark;font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;--bg:#fff;--sf:#f5f6f8;--tx:#181a20;--mt:#606774;--bd:#e2e5ec;--ac:#3b82f6;--ob:#eaf7f0;--of:#157a49;--od:#bfe8d1;--rb:#eaf2ff;--rf:#1d5fd6;--rd:#c2d9ff;--eb:#fdeeee;--ef:#c4323b;--ed:#f5c2c6}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#14161a;--sf:#1c1f26;--tx:#eceef2;--mt:#9aa1ae;--bd:#2a2f3a;--ob:#14281d;--of:#5ce082;--od:#224c34;--rb:#132138;--rf:#7ab3ff;--rd:#24406c;--eb:#2d1519;--ef:#ff8495;--ed:#57242c}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#14161a;--sf:#1c1f26;--tx:#eceef2;--mt:#9aa1ae;--bd:#2a2f3a;--ob:#14281d;--of:#5ce082;--od:#224c34;--rb:#132138;--rf:#7ab3ff;--rd:#24406c;--eb:#2d1519;--ef:#ff8495;--ed:#57242c}
+:root[data-theme=light]{color-scheme:light}
 *{box-sizing:border-box}
-body{margin:0;padding:10px 12px;background:var(--color-background-primary,#fff);color:var(--color-text-primary,#202127)}
-main{display:grid;gap:6px;max-width:100%;min-width:0}
+body{margin:0;padding:11px 13px;background:var(--color-background-primary,var(--bg));color:var(--color-text-primary,var(--tx));-webkit-font-smoothing:antialiased}
+main{display:grid;gap:7px;max-width:100%;min-width:0}
 header{display:flex;align-items:center;gap:8px;min-width:0}
-#mark{height:21px;width:21px;display:grid;place-items:center;background:var(--color-background-secondary,#f2f4f7);border:1px solid var(--color-border-primary,#dadde3);border-radius:6px}
-strong{font-size:12px;overflow-wrap:anywhere}
-#state{margin-left:auto;white-space:nowrap;color:var(--color-text-secondary,#727782);font-size:11px}
-#description{font:11px/1.5 ui-monospace,Consolas,monospace;color:var(--color-text-secondary,#656b76);overflow-wrap:anywhere}
-#target,#timing{font-size:11px;color:var(--color-text-secondary,#656b76);overflow-wrap:anywhere}
-#details{margin-top:3px;border-top:1px solid var(--color-border-primary,#e1e4e8);padding-top:6px}
-#details summary{cursor:pointer;user-select:none;color:var(--color-text-secondary,#596878);font-size:11px}
-#lines{padding:5px 0 0;margin:0;list-style:none;display:grid;gap:5px;overflow-wrap:anywhere}
-#lines li{border-left:2px solid var(--color-border-primary,#d1d5dc);padding-left:7px;font-size:11px;word-break:break-word}
+#mark{height:22px;width:22px;flex:none;display:grid;place-items:center;background:var(--color-background-secondary,var(--sf));border:1px solid var(--color-border-primary,var(--bd));border-radius:6px;color:var(--ac)}
+#heading{font-size:13px;font-weight:650;letter-spacing:-.01em;overflow-wrap:anywhere}
+#state{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--color-background-secondary,var(--sf));color:var(--color-text-secondary,var(--mt));border:1px solid var(--color-border-primary,var(--bd))}
+#state::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.85}
+#state[data-state=ok]{background:var(--ob);color:var(--of);border-color:var(--od)}
+#state[data-state=running]{background:var(--rb);color:var(--rf);border-color:var(--rd)}
+#state[data-state=error]{background:var(--eb);color:var(--ef);border-color:var(--ed)}
+.meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+#description{font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--color-text-secondary,var(--mt));overflow-wrap:anywhere}
+#target,#timing{font:10.5px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--color-text-secondary,var(--mt));background:var(--color-background-secondary,var(--sf));border:1px solid var(--color-border-primary,var(--bd));border-radius:5px;padding:1px 6px;overflow-wrap:anywhere}
+#details{margin-top:2px;border-top:1px solid var(--color-border-primary,var(--bd));padding-top:7px}
+#details summary{cursor:pointer;user-select:none;list-style:none;display:flex;align-items:center;gap:6px;color:var(--color-text-secondary,var(--mt));font-size:11.5px;font-weight:550;min-height:22px}
+#details summary::-webkit-details-marker{display:none}
+#details summary::before{content:"▸";font-size:10px;transition:transform .12s}
+#details[open] summary::before{transform:rotate(90deg)}
+#details[open] summary{color:var(--color-text-primary,var(--tx))}
+#details summary:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:4px}
+#lines{padding:6px 0 0;margin:0;list-style:none;display:grid;gap:4px;overflow-wrap:anywhere}
+#lines li{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;background:var(--color-background-secondary,var(--sf));border:1px solid var(--color-border-primary,var(--bd));border-radius:6px;padding:4px 8px;font-size:11px;word-break:break-word}
+#lines .k{color:var(--color-text-secondary,var(--mt));font-weight:550}
+#lines .v{font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--color-text-primary,var(--tx));font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}
 </style></head>
 <body>
-<main>
-<header><span id="mark" aria-hidden="true">🐙</span><strong id="heading">CommandCore operation</strong><span id="state" role="status">Connecting</span></header>
-<div id="description">Receiving this operation's result…</div>
-<div id="target" hidden></div>
-<div id="timing" hidden></div>
+<main id="card">
+<header><span id="mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 5 7 8 3 11"/><line x1="8.5" y1="11" x2="13" y2="11"/></svg></span><strong id="heading">CommandCore operation</strong><span id="state" role="status">Connecting</span></header>
+<div class="meta"><div id="description">Receiving this operation's result…</div><div id="target" hidden></div><div id="timing" hidden></div></div>
 <details id="details" hidden><summary>Safe output</summary><ul id="lines"></ul></details>
 </main>
 <script>
 (()=>{
 "use strict";
 // No tool calls, network requests, storage, raw shell stdout, clipboard or credentials.
-// This view can render ONLY the result belonging to the invoking tool card.
 const by=id=>document.getElementById(id);
-const clean=(value,max=95)=>typeof value==="string"?value.replace(/[\x00-\x1f\x7f]/g," ").slice(0,max):"";
+const clean=(v,m=95)=>typeof v==="string"?v.replace(/[\x00-\x1f\x7f]/g," ").slice(0,m):"";
 const fmt=n=>typeof n==="number"&&Number.isFinite(n)?String(Math.round(n*10)/10):null;
 const text=(id,v)=>{by(id).textContent=String(v)};
-let shown=false;
+let shown=false,didInitialize=false,lastHeight=0;
+function applyTheme(ctx){
+ if(!ctx||typeof ctx!=="object")return;
+ if(ctx.theme==="dark"||ctx.theme==="light")document.documentElement.dataset.theme=ctx.theme;
+ const vars=ctx.styles?.variables;
+ if(vars&&typeof vars==="object"){
+  for(const [k,val] of Object.entries(vars)){
+   if(/^--(?:color|font|border-radius)-[a-z0-9-]+$/i.test(k)&&typeof val==="string"&&val.length<120&&!/url\s*\(/i.test(val)){
+    document.documentElement.style.setProperty(k,val);
+   }
+  }
+ }
+}
+function reportHeight(){
+ if(document.hidden)return;
+ const rect=by("card")?.getBoundingClientRect();
+ const h=Math.ceil((rect?rect.height:document.body.scrollHeight)+22);
+ if(!h||h===lastHeight)return;
+ lastHeight=h;
+ if(didInitialize)window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/size-changed",params:{height:h}},"*");
+ try{window.openai?.notifyIntrinsicHeight?.(h);}catch{}
+}
+if(typeof ResizeObserver==="function")new ResizeObserver(reportHeight).observe(by("card"));
+document.addEventListener("visibilitychange",reportHeight);
+by("details").addEventListener("toggle",reportHeight);
 function unwrap(raw){
  let v=raw||{};
  for(let i=0;i<5;i++){
@@ -48,7 +84,7 @@ function unwrap(raw){
 function line(lines,name,value){
  if(lines.length>=14)return;
  const t=typeof value==="number"?fmt(value):clean(value);
- if(t!==null&&t!=="")lines.push(name+": "+t);
+ if(t!==null&&t!=="")lines.push([name,t]);
 }
 function safeLines(tool,p){
  const lines=[],r=p?.result&&typeof p.result==="object"?p.result:p;
@@ -57,8 +93,7 @@ function safeLines(tool,p){
   for(const d of list){
    if(!d||typeof d!=="object")continue;
    const name=clean(d.display_name||d.hostname,44)||"Device";
-   const os=clean(d.platform,26),arch=clean(d.architecture,25),status=clean(d.status,18);
-   line(lines,name,[os,arch,status].filter(Boolean).join(" · "));
+   line(lines,name,[clean(d.platform,26),clean(d.architecture,25),clean(d.status,18)].filter(Boolean).join(" · "));
   }
   if(p.devices.length>list.length)line(lines,"More devices",p.devices.length-list.length);
  }else if(tool==="devices.select"||tool==="devices.info"){
@@ -81,8 +116,8 @@ function safeLines(tool,p){
   if(typeof r.disk?.percent==="number")line(lines,"Disk used (%)",r.disk.percent);
   if(typeof r.swap?.percent==="number")line(lines,"Swap used (%)",r.swap.percent);
   if(Array.isArray(r.loadavg))line(lines,"System load",r.loadavg.slice(0,3).map(fmt).join(" · "));
-  const devices=Array.isArray(r.accelerators)?r.accelerators:Array.isArray(r.gpus)?r.gpus:[];
-  for(const g of devices.slice(0,3)){
+  const devs=Array.isArray(r.accelerators)?r.accelerators:Array.isArray(r.gpus)?r.gpus:[];
+  for(const g of devs.slice(0,3)){
    if(!g||typeof g!=="object")continue;
    line(lines,"GPU",g.name);
    if(typeof g.utilization_percent==="number")line(lines,"GPU utilization (%)",g.utilization_percent);
@@ -95,8 +130,6 @@ function safeLines(tool,p){
  }else if(tool==="fs.list"&&Array.isArray(r.entries)){
   line(lines,"Entries returned",r.entries.length);
  }
- // Never render raw shell output, command strings, file text, binary data,
- // environment variables, tokens, IDs, addresses, or arbitrary server messages.
  return lines;
 }
 function render(raw){
@@ -106,59 +139,60 @@ function render(raw){
  const tool=clean(receipt.tool,85);
  const activity=p?.activity_step||p?._ui_operation||{};
  const failed=Boolean(v?.isError||raw?.isError||p?.error||receipt.status==="error"||activity.status==="error"||activity.status==="failed");
+ const running=!failed&&activity.status==="running";
  text("heading",tool);
  text("description","MCP request · "+tool);
- text("state",failed?"Failed":activity.status==="running"?"Running":"Completed");
+ const st=by("state");
+ st.textContent=failed?"Failed":running?"Running":"Completed";
+ st.dataset.state=failed?"error":running?"running":"ok";
  const device=clean(receipt.device||activity.device,70);
  by("target").hidden=!device;
- if(device)text("target","Target · "+device);
+ if(device)text("target",device);
  const ms=activity.duration_ms;
  by("timing").hidden=!(typeof ms==="number"&&Number.isFinite(ms));
- if(!by("timing").hidden)text("timing","Duration · "+(ms>=1000?(ms/1000).toFixed(1)+" s":Math.round(ms)+" ms"));
+ if(!by("timing").hidden)text("timing",ms>=1000?(ms/1000).toFixed(1)+" s":Math.round(ms)+" ms");
  const lines=safeLines(tool,p);
  by("lines").replaceChildren();
- for(const value of lines){
-  const li=document.createElement("li");li.textContent=value;by("lines").append(li);
+ for(const [k,val] of lines){
+  const li=document.createElement("li");
+  const ks=document.createElement("span");ks.className="k";ks.textContent=k;
+  const vs=document.createElement("span");vs.className="v";vs.textContent=val;
+  li.append(ks,vs);by("lines").append(li);
  }
  by("details").hidden=lines.length===0;
  shown=true;
+ reportHeight();
 }
 function accept(raw){if(raw)render(raw)}
 window.addEventListener("openai:set_globals",e=>{
  const g=e.detail?.globals||{};
+ if(g.theme)applyTheme({theme:g.theme});
  accept(g.toolResponseMetadata);accept(g.toolOutput);
 });
-// MCP Apps protocol: initialize the iframe before expecting the tool result.
-// ChatGPT native globals remain a compatible, safe read-only fallback.
-let bridgeInit="cc-operation-receipt-v2-init";
-let didInitialize=false;
+let bridgeInit="cc-operation-receipt-v4-init";
 window.addEventListener("message",e=>{
  if(e.source!==window.parent)return;
- const message=e.data;
- if(!message||typeof message!=="object")return;
- if(message.jsonrpc==="2.0"&&message.id===bridgeInit&&!didInitialize){
+ const m=e.data;
+ if(!m||typeof m!=="object")return;
+ if(m.jsonrpc==="2.0"&&m.id===bridgeInit&&!didInitialize){
   didInitialize=true;
-  if(!message.error){
-   window.parent.postMessage(
-    {jsonrpc:"2.0",method:"ui/notifications/initialized"},"*"
-   );
+  if(!m.error){
+   applyTheme(m.result?.hostContext);
+   window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}},"*");
+   lastHeight=0;reportHeight();
   }
  }
- if(message.method==="ui/notifications/tool-result")accept(message.params);
+ if(m.method==="ui/notifications/host-context-changed")applyTheme(m.params);
+ if(m.method==="ui/notifications/tool-result")accept(m.params);
 });
+if(window.openai?.theme)applyTheme({theme:window.openai.theme});
 accept(window.openai?.toolResponseMetadata);
 accept(window.openai?.toolOutput);
-// Always initialize, even if legacy ChatGPT globals already contain the
-// result. Otherwise the host waits forever for the iframe ready signal.
 window.parent.postMessage({
  jsonrpc:"2.0",id:bridgeInit,method:"ui/initialize",
- params:{
-  protocolVersion:"2026-01-26",
-  appInfo:{name:"CommandCore Operation Receipt",version:"3.0.0"},
-  appCapabilities:{}
- }
+ params:{protocolVersion:"2026-01-26",appInfo:{name:"CommandCore Operation Receipt",version:"4.0.0"},appCapabilities:{}}
 },"*");
-setTimeout(()=>{if(!shown)text("description","Operation receipt not delivered by host. No device request was repeated.")},3500);
+setTimeout(()=>{if(!shown){text("description","Operation receipt not delivered by host. No device request was repeated.");reportHeight();}},3500);
 })();
 </script>
 </body></html>

@@ -75,6 +75,42 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   await host.locator('#f').evaluate((el,doc)=>{el.srcdoc=doc;},html);
   await host.waitForFunction(()=>window.handshake.includes('ui/initialize')&&window.handshake.includes('ui/notifications/initialized'),null,{timeout:5000});
   await host.close();
-  console.log('PASS live task card: compact default, 30-row cap, clickable redacted output, open state preserved across polls, Stop button, pagehide, and dual-host ui/initialize handshake');
+  // Verify operation-receipt.html & shell-compact-v27.html adapt to dark hostContext and report compact auto-height.
+  const cardHost=await browser.newPage({viewport:{width:390,height:640}});
+  await cardHost.setContent('<iframe id="f" style="width:360px;height:200px;border:0" title="Receipt"></iframe>');
+  await cardHost.evaluate(()=>{
+   window.heights=[];window.inited=false;
+   window.addEventListener('message',e=>{
+    const f=document.getElementById('f');
+    if(e.source!==f.contentWindow||!e.data||e.data.jsonrpc!=='2.0')return;
+    if(e.data.method==='ui/initialize'){
+     f.contentWindow.postMessage({jsonrpc:'2.0',id:e.data.id,result:{protocolVersion:'2026-01-26',hostContext:{theme:'dark'}}},'*');
+    }else if(e.data.method==='ui/notifications/initialized'){
+     window.inited=true;
+     f.contentWindow.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{structuredContent:{_ui_receipt:{tool:'system.metrics',device:'fixture-node'},activity_step:{device:'fixture-node',duration_ms:28,status:'ok'},result:{cpu_percent:12.4,memory:{percent:41.2}}}}},'*');
+    }else if(e.data.method==='ui/notifications/size-changed'){
+     window.heights.push(e.data.params.height);
+    }
+   });
+  });
+  const receiptHtml=fs.readFileSync(path.join(__dirname,'../../apps/web/operation-receipt.html'),'utf8');
+  await cardHost.locator('#f').evaluate((el,doc)=>{el.srcdoc=doc;},receiptHtml);
+  await cardHost.waitForFunction(()=>window.inited&&window.heights.length>=1,null,{timeout:5000});
+  const receiptFrame=cardHost.frameLocator('#f');
+  await receiptFrame.locator('#state[data-state="ok"]').waitFor({timeout:5000});
+  const receiptBg=await receiptFrame.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor);
+  assert.notEqual(receiptBg,'rgb(255, 255, 255)','operation-receipt dark mode must not stay white');
+  const collapsedH=await cardHost.evaluate(()=>window.heights[window.heights.length-1]);
+  assert(collapsedH>40&&collapsedH<150,'collapsed receipt auto-height should be tight, got '+collapsedH);
+  await receiptFrame.locator('#details summary').click();
+  await cardHost.waitForFunction(h=>window.heights[window.heights.length-1]>h,collapsedH,{timeout:5000});
+  const shellHtml=fs.readFileSync(path.join(__dirname,'../../apps/web/shell-compact-v27.html'),'utf8');
+  await cardHost.evaluate(()=>{window.inited=false;window.heights=[];});
+  await cardHost.locator('#f').evaluate((el,doc)=>{el.srcdoc=doc;},shellHtml);
+  await cardHost.waitForFunction(()=>window.inited,null,{timeout:5000});
+  const shellBg=await receiptFrame.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor);
+  assert.notEqual(shellBg,'rgb(255, 255, 255)','shell-compact dark mode must not stay white');
+  await cardHost.close();
+  console.log('PASS live task card + dark-mode receipt & shell cards + auto-height');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
