@@ -170,7 +170,9 @@ async def main():
     ref = watch["session_ref"]
     for i in range(20):
         raw = await h._call_tools(p, "system.metrics", {}, "chat-A")
-        wire = m._tool_result(raw, False)
+        wire = h._present_result("system.metrics", raw, bool(i % 2))
+        assert "openai/outputTemplate" not in wire.get("_meta", {})
+        assert wire["structuredContent"]["status"] == "ok"
         assert not wire.get("_meta", {}).get("ui", {}).get("resourceUri")
     feed = await h._call_tools(
         p,

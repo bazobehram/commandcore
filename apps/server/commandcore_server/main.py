@@ -1547,6 +1547,8 @@ async def recovery_mcp(request: Request):
 
 @app.get("/mcp")
 @app.delete("/mcp")
+@app.get("/mcp/core")
+@app.delete("/mcp/core")
 async def mcp_non_post() -> JSONResponse:
     return JSONResponse(
         {

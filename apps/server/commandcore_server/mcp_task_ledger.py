@@ -61,7 +61,8 @@ class UITaskLedger:
                 CREATE TABLE IF NOT EXISTS ui_tasks (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL,
                     started REAL NOT NULL, ended REAL,
-                    last_tool TEXT NOT NULL DEFAULT '', device TEXT NOT NULL DEFAULT ''
+                    last_tool TEXT NOT NULL DEFAULT '', device TEXT NOT NULL DEFAULT '',
+                    watched INTEGER NOT NULL DEFAULT 1
                 );
                 CREATE INDEX IF NOT EXISTS ui_tasks_owner ON ui_tasks(owner,conversation,started);
                 CREATE TABLE IF NOT EXISTS ui_calls (
@@ -70,6 +71,14 @@ class UITaskLedger:
                 );
                 CREATE INDEX IF NOT EXISTS ui_calls_task ON ui_calls(task_id,started);
             """)
+            columns = {
+                row["name"]
+                for row in db.execute("PRAGMA table_info(ui_tasks)").fetchall()
+            }
+            if "watched" not in columns:
+                db.execute(
+                    "ALTER TABLE ui_tasks ADD COLUMN watched INTEGER NOT NULL DEFAULT 1"
+                )
             # A process restart cannot certify an outstanding remote call.
             db.execute(
                 "UPDATE ui_calls SET ended=?,status='interrupted' WHERE ended IS NULL",
@@ -195,7 +204,7 @@ class UITaskLedger:
                 (now, owner, conversation),
             )
             db.execute(
-                "INSERT INTO ui_tasks(id,owner,conversation,started) VALUES(?,?,?,?)",
+                "INSERT INTO ui_tasks(id,owner,conversation,started,watched) VALUES(?,?,?,?,1)",
                 (task, owner, conversation, now),
             )
             cutoff = now - 7 * 86400
@@ -205,6 +214,103 @@ class UITaskLedger:
             )
             db.execute("DELETE FROM ui_tasks WHERE started<?", (cutoff,))
         return task
+
+    def _latest_activity(self, db, task_id, fallback):
+        row = db.execute(
+            """SELECT
+                sum(CASE WHEN ended IS NULL THEN 1 ELSE 0 END) running,
+                max(COALESCE(ended, started)) last_at
+            FROM ui_calls WHERE task_id=?""",
+            (task_id,),
+        ).fetchone()
+        running = (row["running"] or 0) if row else 0
+        last_at = row["last_at"] if row and row["last_at"] is not None else fallback
+        return running, last_at
+
+    def ensure_active_task(
+        self, owner, conversation, *, idle_rollover_seconds: float = 600.0
+    ) -> bool:
+        """Ensure an active conversation task exists for model-independent tracking.
+
+        Returns True when the active task is explicitly watched by a mounted
+        task card, or False when it is an automatically tracked implicit task
+        that can later be adopted by commandcore.watch.
+        """
+        import uuid
+
+        now = self.now()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT id, started, watched FROM ui_tasks WHERE owner=? AND conversation=? AND ended IS NULL ORDER BY started DESC LIMIT 1",
+                (owner, conversation),
+            ).fetchone()
+            if row is not None:
+                if row["watched"]:
+                    return True
+                running, last_at = self._latest_activity(db, row["id"], row["started"])
+                if running > 0 or (now - last_at) <= idle_rollover_seconds:
+                    return False
+                db.execute(
+                    "UPDATE ui_tasks SET ended=? WHERE id=? AND ended IS NULL",
+                    (last_at, row["id"]),
+                )
+            task = str(uuid.uuid4())
+            db.execute(
+                "INSERT INTO ui_tasks(id,owner,conversation,started,watched) VALUES(?,?,?,?,0)",
+                (task, owner, conversation, now),
+            )
+            cutoff = now - 7 * 86400
+            db.execute(
+                "DELETE FROM ui_calls WHERE task_id IN (SELECT id FROM ui_tasks WHERE started<?)",
+                (cutoff,),
+            )
+            db.execute("DELETE FROM ui_tasks WHERE started<?", (cutoff,))
+        return False
+
+    def start_or_adopt(
+        self, owner, conversation, *, adopt_idle_seconds: float = 600.0
+    ) -> tuple[str, bool]:
+        """Adopt a recent automatically tracked task, or start a fresh watched task.
+
+        If a model began running device operations before opening the live card,
+        adopting the implicit task preserves all prior operations in the card.
+        If a watched task already exists, freeze it so prior cards stay isolated.
+        """
+        import uuid
+
+        now = self.now()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT id, started, watched FROM ui_tasks WHERE owner=? AND conversation=? AND ended IS NULL ORDER BY started DESC LIMIT 1",
+                (owner, conversation),
+            ).fetchone()
+            if row is not None and not row["watched"]:
+                running, last_at = self._latest_activity(db, row["id"], row["started"])
+                if running > 0 or (now - last_at) <= adopt_idle_seconds:
+                    db.execute("UPDATE ui_tasks SET watched=1 WHERE id=?", (row["id"],))
+                    return row["id"], True
+            db.execute(
+                "UPDATE ui_calls SET ended=?,status='interrupted' WHERE ended IS NULL AND task_id IN (SELECT id FROM ui_tasks WHERE owner=? AND conversation=? AND ended IS NULL)",
+                (now, owner, conversation),
+            )
+            db.execute(
+                "UPDATE ui_tasks SET ended=? WHERE owner=? AND conversation=? AND ended IS NULL",
+                (now, owner, conversation),
+            )
+            task = str(uuid.uuid4())
+            db.execute(
+                "INSERT INTO ui_tasks(id,owner,conversation,started,watched) VALUES(?,?,?,?,1)",
+                (task, owner, conversation, now),
+            )
+            cutoff = now - 7 * 86400
+            db.execute(
+                "DELETE FROM ui_calls WHERE task_id IN (SELECT id FROM ui_tasks WHERE started<?)",
+                (cutoff,),
+            )
+            db.execute("DELETE FROM ui_tasks WHERE started<?", (cutoff,))
+        return task, False
 
     def get(self, owner, conversation, task):
         if not isinstance(task, str) or len(task) != 36:
