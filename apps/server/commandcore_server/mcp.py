@@ -43,12 +43,13 @@ ACTIVITY_UI_MIME = "text/html;profile=mcp-app"
 COMMANDCORE_UI_URI = WORKSPACE_UI_URI
 COMMANDCORE_UI_MIME = "text/html;profile=mcp-app"
 OPERATION_UI_URI = "ui://commandcore/operation-0.12.0-b1.html"
-TASK_UI_URI = "ui://commandcore/task-0.12.0-b18.html"
+TASK_UI_URI = "ui://commandcore/task-0.12.0-b19.html"
 RECEIPT_V1_URI = "ui://commandcore/operation-receipt-v1-20261112.html"
 RECEIPT_V2_URI = "ui://commandcore/operation-receipt-v2-20261112.html"
 RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
-TIMELINE_UI_URI = "ui://commandcore/live-execution-v01-20261024.html"
+TIMELINE_UI_URI = "ui://commandcore/live-execution-v02-20261219.html"
 TASK_UI_URIS = {
+    "ui://commandcore/task-0.12.0-b18.html",
     "ui://commandcore/task-0.12.0-b17.html",
     "ui://commandcore/task-0.12.0-b16.html",
     "ui://commandcore/task-0.12.0-b15.html",
@@ -78,6 +79,18 @@ RECEIPT_TOOLS = (
 ) - {
     "shell.exec",
     "shell.native",
+    # Frequent read/poll operations stay visible in the task feed without
+    # creating another embedded document per call.
+    "fs.read",
+    "fs.list",
+    "fs.stat",
+    "fs.search",
+    "git.status",
+    "git.diff",
+    "git.log",
+    "process.status",
+    "process.list",
+    "docker.ps",
     "activity.feed",
     "agents.observe",
     "process.output",
@@ -332,14 +345,14 @@ def _operation_html(html: str) -> str:
 
 TASK_STYLE = '<style id="cc-task-style">\nbody[data-cc-task-compact=true]{display:block!important;border:0!important;padding:0!important;height:auto!important;min-height:0!important;max-width:940px!important;background:var(--cc-card)!important;border-radius:12px!important}\nbody[data-cc-task-compact=true]>:not(#cc-task):not(script):not(style){display:none!important}\n#cc-task{display:none;border:1px solid var(--cc-line);border-radius:12px;background:var(--cc-card);color:var(--cc-text);font:12px/1.45 system-ui,sans-serif;overflow:hidden}\nbody[data-cc-task-compact=true] #cc-task{display:block}\n#cc-task-head{display:flex;align-items:center;gap:8px;padding:8px 12px 4px;min-width:0}\n#cc-task-dot{width:7px;height:7px;flex:none;border-radius:50%;background:var(--cc-muted)}\n#cc-task[data-state=running] #cc-task-dot{background:var(--cc-warn,#b58023)}\n#cc-task[data-state=ok] #cc-task-dot{background:var(--cc-ok)}\n#cc-task[data-state=error] #cc-task-dot{background:var(--cc-fail)}\n#cc-task-title{font-size:13px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}\n#cc-task-device{padding:3px 6px;border:1px solid var(--cc-line);border-radius:6px;max-width:30%;color:var(--cc-muted);font:10px/1.4 ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n#cc-task-device:empty{display:none}\n#cc-task-expand{min-height:40px;min-width:40px;padding:3px 8px;font-size:17px;flex:none}\n#cc-task-summary{padding:0 12px 8px;color:var(--cc-muted);font-size:12px;overflow-wrap:anywhere}\n#cc-task-steps{padding:0 12px 8px;font-size:12px}#cc-task-steps summary{color:var(--cc-muted);cursor:pointer;min-height:32px;align-content:center}#cc-task-steps[open] summary{color:var(--cc-text)}\n#cc-task-list{list-style:none;padding:0;margin:5px 0 0}#cc-task-list li{border-top:1px solid var(--cc-line);padding:5px 0;overflow-wrap:anywhere}\n#cc-task-list small{display:block;color:var(--cc-muted);font-size:10px}\n#cc-task-preview{width:100%;max-height:260px;object-fit:contain;background:#17181b;border-top:1px solid var(--cc-line)}\n#cc-task-caption{display:block;padding:5px 8px;color:var(--cc-muted);font-size:10px}\n#cc-task-retry{margin:0 8px 7px;min-height:40px;font-size:11px}\n#cc-task-back{min-height:40px;min-width:36px;padding:3px 7px}\n#cc-task :is(button,summary):focus-visible{outline:2px solid var(--cc-cyan);outline-offset:-2px}\n#cc-task [hidden]{display:none!important}\n</style>'
 TASK_BODY = '<section id="cc-task" aria-label="CommandCore live task" data-state="waiting">\n <div id="cc-task-head"><span id="cc-task-dot" aria-hidden="true"></span><strong id="cc-task-title">CommandCore</strong><span id="cc-task-device"></span><button id="cc-task-expand" type="button" aria-label="Expand task in CommandCore" title="Show task details">⤢</button></div>\n <div id="cc-task-summary" role="status">Loading this task…</div>\n <details id="cc-task-steps" hidden><summary>Details</summary><ol id="cc-task-list"></ol><button id="cc-task-retry" type="button" hidden>Retry live updates</button></details>\n <img id="cc-task-preview" alt="Browser preview for this conversation" hidden><small id="cc-task-caption" hidden></small>\n</section>'
-TASK_RUNTIME = "<script id=\"cc-task-runtime\">\n(()=>{\n 'use strict';\n const by=id=>document.getElementById(id),root=by('cc-task');\n let widgetId='',id='',viewer='',task=null,kind='activity',generation=0,busy=false,timer=null,failures=0,renewed=false,sequence=-1,frameMissing=false,browserActive=false,previewSession='';\n const clean=(x,n=160)=>typeof x==='string'?x.slice(0,n):'';\n const label=tool=>({'shell.exec':'Command','system.metrics':'Device resources','system.info':'Device information','fs.read':'Reading a file','fs.write':'File update','fs.list':'Files','process.start':'Starting a process','process.stop':'Stopping a process','git.status':'Git status','git.diff':'Reviewing changes','browser.search':'Web search','browser.open':'Browsing','browser.links':'Inspecting page links','browser.follow':'Opening a page link','browser.back':'Previous page','browser.forward':'Next page','browser.observe':'Page inspection','browser.close':'Browser closed'})[tool]||tool||'CommandCore';\n const normalized=raw=>{let v=raw||{};for(let i=0;i<4;i++){const next=v.call_tool_result||v.mcp_tool_result||(v.result?.structuredContent?v.result:null);if(!next)break;v=next;}return v;};\n const data=raw=>{const r=normalized(raw);return r.structuredContent||r;};\n const active=()=>!document.hidden&&!window.__ccWorkspaceSuspended&&document.body.dataset.ccTaskCompact==='true';\n function imageOff(){by('cc-task-preview').hidden=true;by('cc-task-preview').removeAttribute('src');by('cc-task-caption').hidden=true;}\n function schedule(delay=1500){clearTimeout(timer);if(active()&&id&&task?.ended==null&&failures<3)timer=setTimeout(poll,delay);}\n let lastSaved='';\n function summarySnapshot(events){\n  const total=Number.isSafeInteger(task?.total)&&task.total>=0?task.total:0;\n  return {version:1,task:{id,total,running:Number.isSafeInteger(task?.running)?Math.max(0,task.running):0,failed:Number.isSafeInteger(task?.failed)?Math.max(0,task.failed):0,ended:typeof task?.ended==='number'&&Number.isFinite(task.ended)?task.ended:null,last_tool:clean(task?.last_tool,80),device:clean(task?.device,80)},events:(Array.isArray(events)?events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n }\n function saveSummary(events){\n  if(typeof window.openai?.setWidgetState!=='function')return;\n  const saved=summarySnapshot(events),signature=JSON.stringify(saved);if(signature===lastSaved)return;\n  lastSaved=signature;\n  try{const existing=window.openai.widgetState;Promise.resolve(window.openai.setWidgetState({...((existing&&typeof existing==='object'&&!Array.isArray(existing))?existing:{}),ccTaskSummary:saved})).catch(()=>{});}catch(_){}\n }\n function restoredSummary(next){\n  const saved=window.openai?.widgetState?.ccTaskSummary,t=saved?.task;\n  if(saved?.version!==1||t?.id!==next||!Number.isSafeInteger(t.total)||t.total<0||!Number.isSafeInteger(t.running)||t.running<0||!Number.isSafeInteger(t.failed)||t.failed<0||t.failed>t.total)return null;\n  if(t.ended!==null&&!(typeof t.ended==='number'&&Number.isFinite(t.ended)&&t.ended>0&&t.running===0))return null;\n  return {task:{id:next,total:t.total,running:t.running,failed:t.failed,ended:t.ended,last_tool:clean(t.last_tool,80),device:clean(t.device,80)},events:(Array.isArray(saved.events)?saved.events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n }\n function archived(){\n  failures=3;clearTimeout(timer);imageOff();root.dataset.state=task?.failed?'error':'waiting';\n  const count=Number.isSafeInteger(task?.total)?task.total:0;\n  by('cc-task-summary').textContent='Saved task · '+count+' call'+(count===1?'':'s')+(task?.failed?' · '+task.failed+' need review':'');\n  by('cc-task-retry').hidden=true;by('cc-task-expand').hidden=true;\n }\n\n function accept(raw){\n  const r=normalized(raw),p=data(r),next=p.task_id||p.task?.id;\n  const incoming=clean(r._meta?.['openai/widgetSessionId']||raw?.['openai/widgetSessionId'],160);\n  if(typeof next!=='string'||!/^[a-f0-9-]{36}$/i.test(next))return;\n  if(widgetId&&incoming&&widgetId!==incoming)return;\n  if(id&&id!==next){\n   // A host may explicitly reuse this mounted widget. Rebind only when its\n   // per-instance host ID matches; unrelated result replays stay isolated.\n   if(!widgetId||incoming!==widgetId)return;\n   generation++;clearTimeout(timer);imageOff();viewer='';task=null;id='';sequence=-1;frameMissing=false;browserActive=false;previewSession='';\n  }\n  if(!widgetId&&incoming)widgetId=incoming;\n  const changed=!id;id=next;window.__ccTaskId=id;\n  if(p.session_available===true&&typeof p.session_ref==='string')viewer=p.session_ref;\n  if(changed){generation++;failures=0;renewed=false;}\n  if(p.task&&p.task.id===id&&!(task?.ended!=null&&p.task.ended==null)&&!(failures>=3&&p.task.ended==null)){\n   const saved=changed&&p.task.ended==null?restoredSummary(id):null;\n   if(p.task.ended!=null&&task?.ended==null){generation++;clearTimeout(timer);}\n   task=saved?.task||p.task;render(saved?.events||p.events||[]);\n  }\n  if(viewer&&window.__ccAcceptViewer)window.__ccAcceptViewer({session_available:true,session_ref:viewer});\n  if(changed)poll();\n }\n function render(events){\n  if(!task)return;\n  const total=Number.isInteger(task.total)?task.total:0,running=Number.isInteger(task.running)?task.running:0,failed=Number.isInteger(task.failed)?task.failed:0;\n  const last=clean(task.last_tool,80);\n  const browserStep=last.startsWith('browser.')?last:(Array.isArray(events)?events:[]).find(x=>typeof x?.tool==='string'&&x.tool.startsWith('browser.')&&x.tool!=='browser.frame')?.tool;\n  if(browserStep)browserActive=browserStep!=='browser.close';\n  kind=browserActive?'browser':'activity';\n  by('cc-task-expand').hidden=false;by('cc-task-expand').title=browserActive?'Open Browser controls':'Show task details';\n  root.dataset.state=running?'running':failed?'error':(task.ended!=null||total)?'ok':'waiting';\n  by('cc-task-title').textContent=label(last);by('cc-task-title').title=last;by('cc-task-device').textContent=clean(task.device,80);\n  let summary=running?'Running · '+running+' active':task.ended!=null?(failed?'Task ended':'Completed'):'Ready';\n  summary+=' · '+total+' call'+(total===1?'':'s');if(failed)summary+=' · '+failed+' need review';\n  by('cc-task-summary').textContent=summary;\n  const rows=Array.isArray(events)?events.filter(x=>x&&typeof x.tool==='string'&&!['devices.list','devices.select','process.output','process.status','process.list'].includes(x.tool)).slice(0,3):[];\n  const list=by('cc-task-list');list.replaceChildren();\n  const status=s=>({ok:'Completed',completed:'Completed',started:'Running',running:'Running',timeout:'Timed out',agent_disconnected:'Disconnected',error:'Failed',canceled:'Canceled',stopped:'Stopped',interrupted:'Interrupted'})[s]||'Returned';\n  for(const row of rows){const li=document.createElement('li');li.textContent=label(clean(row.tool,80))+' · '+status(row.status);li.title=clean(row.tool,80);const hint=document.createElement('small');hint.textContent=clean(row.device,80)+(row.detail?.path?' · '+clean(row.detail.path,180):'');li.append(hint);list.append(li);}\n  by('cc-task-steps').hidden=rows.length===0;\n  if(kind!=='browser'||task.ended!=null){imageOff();sequence=-1;previewSession='';}\n  by('cc-task-retry').hidden=true;saveSummary(events);\n }\n function failure(message){failures++;root.dataset.state=task?.failed?'error':'waiting';by('cc-task-summary').textContent='Live updates paused';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n async function call(name,args){\n  await window.__ccBridgeReady;\n  let deadline;let result;try{result=await Promise.race([window.__ccCallTool(name,args),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('viewer_timeout')),12000);})]);}finally{clearTimeout(deadline);}\n  const payload=data(result);\n  if(result?.isError||payload?.error){\n   let code=clean(payload?.error,80);\n   if(!code){try{code=clean(JSON.parse((normalized(result).content||[]).find(x=>x.type==='text')?.text||'{}').error,80);}catch(_){}}\n   throw Error(code||'viewer_unavailable');\n  }\n  return result;\n }\n async function browserFrame(current){\n  if(kind!=='browser'||task?.ended!=null||(frameMissing&&Date.now()<frameMissing))return;\n  try{\n   const result=await call('browser.frame',{session_ref:viewer,after_sequence:sequence});if(current!==generation||!active())return;\n   const p=data(result);\n   if(['awaiting_human','awaiting_human_control'].includes(p.state)){\n    imageOff();sequence=-1;by('cc-task-caption').textContent='Private human control · screen hidden';by('cc-task-caption').hidden=false;return;\n   }\n   if(typeof p.session_id==='string'&&p.session_id!==previewSession){imageOff();sequence=-1;previewSession=p.session_id;}\n   const image=(normalized(result).content||[]).find(x=>x.type==='image'&&x.mimeType==='image/png'&&typeof x.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(x.data));\n   if(image){if(Number.isSafeInteger(p.sequence))sequence=p.sequence;by('cc-task-preview').src='data:image/png;base64,'+image.data;by('cc-task-preview').hidden=false;by('cc-task-caption').textContent='Live preview · expand for Browser controls';by('cc-task-caption').hidden=false;}\n   else if(by('cc-task-preview').hidden){by('cc-task-caption').textContent='Connecting to Browser preview…';by('cc-task-caption').hidden=false;}\n  }catch(_){if(current===generation){imageOff();sequence=-1;frameMissing=Date.now()+12000;by('cc-task-caption').textContent='Browser preview unavailable · expand to check the session';by('cc-task-caption').hidden=false;}}\n }\n async function poll(){\n  clearTimeout(timer);if(busy||!active()||!id||task?.ended!=null||failures>=3)return;\n  busy=true;const current=generation;\n  try{\n   let result;\n   try{result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:true,limit:35});}\n   catch(err){\n    if(/insufficient_scope|invalid_include_details/.test(err.message))result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:35});\n    else if(!renewed&&/invalid_session_view/.test(err.message)){\n     renewed=true;const fresh=data(await call('commandcore.viewer',{}));if(fresh.session_available!==true||typeof fresh.session_ref!=='string')throw err;\n     viewer=fresh.session_ref;if(window.__ccAcceptViewer)window.__ccAcceptViewer(fresh);\n     result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:35});\n    }else throw err;\n   }\n   if(current!==generation||!active())return;\n   const p=data(result);if(!p.task||p.task.id!==id)throw Error('invalid_task_view');\n   task=p.task;failures=0;renewed=false;render(p.events||[]);await browserFrame(current);\n  }catch(err){if(current===generation&&active()){\n   if(err.message==='invalid_task_view'){archived();}\n   else failure(err.message==='invalid_session_view'?'Task connection expired. Reconnect to verify this chat.':'Task connection unavailable. Reconnect to try again.');\n  }}\n  finally{busy=false;schedule(failures?Math.min(15000,2500*2**failures):1500);}\n }\n function mode(mode){if(typeof window.openai?.requestDisplayMode==='function')Promise.resolve(window.openai.requestDisplayMode({mode})).catch(()=>{});else window.parent.postMessage({jsonrpc:'2.0',id:'task-mode-'+Date.now(),method:'ui/request-display-mode',params:{mode}},'*');}\n by('cc-task-expand').addEventListener('click',()=>{generation++;clearTimeout(timer);document.body.dataset.ccTaskCompact='false';document.body.dataset.ccOperationCompact='false';document.body.dataset.ccMinimized='false';by(kind==='browser'?'browser-tab':'activity-tab').click();queueSize();});\n const back=document.createElement('button');back.id='cc-task-back';back.type='button';back.textContent='↙';back.setAttribute('aria-label','Back to live task');document.querySelector('header').append(back);\n function collapse(){\n  if(document.body.dataset.ccTaskCompact!=='true'){generation++;clearTimeout(timer);}\n  document.body.dataset.ccTaskCompact='true';document.body.dataset.ccOperationCompact='true';document.body.dataset.ccMinimized='false';\n  by('cc-task-steps').open=false;imageOff();sequence=-1;\n  const minimize=by('cc-minimize');if(minimize){minimize.textContent='Minimize';minimize.setAttribute('aria-expanded','true');minimize.setAttribute('aria-label','Minimize CommandCore workspace');}\n  mode('inline');poll();queueSize();\n }\n back.addEventListener('click',collapse);\n // Task details stay inside the conversation. Full workspace is separate.\n by('cc-browser-enlarge')?.remove();\n by('cc-minimize')?.addEventListener('click',collapse);\n by('cc-task-retry').addEventListener('click',()=>{failures=0;renewed=false;frameMissing=false;poll();});\n window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/tool-result')accept(e.data.params);});\n window.addEventListener('openai:set_globals',e=>{const g=e.detail?.globals||{};if(g.displayMode&&g.displayMode!=='inline')collapse();if(g.toolResponseMetadata)accept(g.toolResponseMetadata);if(g.toolOutput)accept(g.toolOutput);});\n window.addEventListener('pagehide',()=>{generation++;clearTimeout(timer);imageOff();});\n window.addEventListener('pageshow',e=>{if(e.persisted)collapse();else if(active())poll();});\n document.addEventListener('visibilitychange',()=>{generation++;clearTimeout(timer);if(!document.hidden)collapse();else imageOff();});\n // Report the actual body height, not the iframe viewport height. This\n // prevents a compact mobile card from retaining an empty full-screen block.\n let sizeReady=false,lastHeight=-1,sizeFrame=0;\n function reportSize(){\n  sizeFrame=0;if(!sizeReady||document.hidden||window.__ccWorkspaceSuspended)return;\n  const height=Math.max(1,Math.ceil(document.body.getBoundingClientRect().height));\n  if(height===lastHeight)return;lastHeight=height;\n  let reported=false;\n  try{if(typeof window.openai?.notifyIntrinsicHeight==='function'){window.openai.notifyIntrinsicHeight(height);reported=true;}}catch(_){/* Hosts without the OpenAI height channel use MCP below. */}\n  if(!reported)window.parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height}},'*');\n }\n function queueSize(){if(!sizeFrame)sizeFrame=requestAnimationFrame(reportSize);}\n new ResizeObserver(queueSize).observe(document.body);\n Promise.resolve(window.__ccBridgeReady).then(()=>{sizeReady=true;collapse();}).catch(()=>{});\n window.addEventListener('pageshow',()=>{lastHeight=-1;queueSize();});\n window.addEventListener('resize',()=>{lastHeight=-1;queueSize();});\n document.addEventListener('visibilitychange',()=>{lastHeight=-1;queueSize();});\n window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/host-context-changed'){lastHeight=-1;queueSize();}});\n accept(window.openai?.toolResponseMetadata||{});accept(window.openai?.toolOutput||{});\n setTimeout(()=>{if(!id){root.dataset.state='error';by('cc-task-summary').textContent='Task details unavailable in this view. No command was rerun.';}},5000);\n})();\n</script>"
+TASK_RUNTIME = "<script id=\"cc-task-runtime\">\n(()=>{\n 'use strict';\n const by=id=>document.getElementById(id),root=by('cc-task');\n let widgetId='',id='',viewer='',task=null,kind='activity',generation=0,busy=false,timer=null,failures=0,renewed=false,sequence=-1,frameMissing=false,browserActive=false,previewSession='';\n const clean=(x,n=160)=>typeof x==='string'?x.slice(0,n):'';\n const label=tool=>({'shell.exec':'Command','system.metrics':'Device resources','system.info':'Device information','fs.read':'Reading a file','fs.write':'File update','fs.list':'Files','process.start':'Starting a process','process.stop':'Stopping a process','git.status':'Git status','git.diff':'Reviewing changes','browser.search':'Web search','browser.open':'Browsing','browser.links':'Inspecting page links','browser.follow':'Opening a page link','browser.back':'Previous page','browser.forward':'Next page','browser.observe':'Page inspection','browser.close':'Browser closed'})[tool]||tool||'CommandCore';\n const normalized=raw=>{let v=raw||{};for(let i=0;i<4;i++){const next=v.call_tool_result||v.mcp_tool_result||(v.result?.structuredContent?v.result:null);if(!next)break;v=next;}return v;};\n const data=raw=>{const r=normalized(raw);return r.structuredContent||r;};\n const active=()=>!document.hidden&&!window.__ccWorkspaceSuspended&&document.body.dataset.ccTaskCompact==='true';\n function imageOff(){by('cc-task-preview').hidden=true;by('cc-task-preview').removeAttribute('src');by('cc-task-caption').hidden=true;}\n function schedule(delay=1500){clearTimeout(timer);if(active()&&id&&task?.ended==null&&failures<3)timer=setTimeout(poll,delay);}\n let lastSaved='',lastRows='',quietPolls=0;\n function summarySnapshot(events){\n  const total=Number.isSafeInteger(task?.total)&&task.total>=0?task.total:0;\n  return {version:1,task:{id,total,running:Number.isSafeInteger(task?.running)?Math.max(0,task.running):0,failed:Number.isSafeInteger(task?.failed)?Math.max(0,task.failed):0,ended:typeof task?.ended==='number'&&Number.isFinite(task.ended)?task.ended:null,last_tool:clean(task?.last_tool,80),device:clean(task?.device,80)},events:(Array.isArray(events)?events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n }\n function saveSummary(events){\n  if(typeof window.openai?.setWidgetState!=='function')return;\n  const saved=summarySnapshot(events),signature=JSON.stringify(saved);if(signature===lastSaved)return;\n  lastSaved=signature;\n  try{const existing=window.openai.widgetState;Promise.resolve(window.openai.setWidgetState({...((existing&&typeof existing==='object'&&!Array.isArray(existing))?existing:{}),ccTaskSummary:saved})).catch(()=>{});}catch(_){}\n }\n function restoredSummary(next){\n  const saved=window.openai?.widgetState?.ccTaskSummary,t=saved?.task;\n  if(saved?.version!==1||t?.id!==next||!Number.isSafeInteger(t.total)||t.total<0||!Number.isSafeInteger(t.running)||t.running<0||!Number.isSafeInteger(t.failed)||t.failed<0||t.failed>t.total)return null;\n  if(t.ended!==null&&!(typeof t.ended==='number'&&Number.isFinite(t.ended)&&t.ended>0&&t.running===0))return null;\n  return {task:{id:next,total:t.total,running:t.running,failed:t.failed,ended:t.ended,last_tool:clean(t.last_tool,80),device:clean(t.device,80)},events:(Array.isArray(saved.events)?saved.events:[]).slice(0,3).map(row=>({tool:clean(row?.tool,80),status:clean(row?.status,32),device:clean(row?.device,80)}))};\n }\n function archived(){\n  failures=3;clearTimeout(timer);imageOff();root.dataset.state=task?.failed?'error':'waiting';\n  const count=Number.isSafeInteger(task?.total)?task.total:0;\n  by('cc-task-summary').textContent='Saved task · '+count+' call'+(count===1?'':'s')+(task?.failed?' · '+task.failed+' need review':'');\n  by('cc-task-retry').hidden=true;by('cc-task-expand').hidden=true;\n }\n\n function accept(raw){\n  const r=normalized(raw),p=data(r),next=p.task_id||p.task?.id;\n  const incoming=clean(r._meta?.['openai/widgetSessionId']||raw?.['openai/widgetSessionId'],160);\n  if(typeof next!=='string'||!/^[a-f0-9-]{36}$/i.test(next))return;\n  if(widgetId&&incoming&&widgetId!==incoming)return;\n  if(id&&id!==next){\n   // A host may explicitly reuse this mounted widget. Rebind only when its\n   // per-instance host ID matches; unrelated result replays stay isolated.\n   if(!widgetId||incoming!==widgetId)return;\n   generation++;clearTimeout(timer);imageOff();viewer='';task=null;id='';sequence=-1;frameMissing=false;browserActive=false;previewSession='';\n  }\n  if(!widgetId&&incoming)widgetId=incoming;\n  const changed=!id;id=next;window.__ccTaskId=id;\n  if(p.session_available===true&&typeof p.session_ref==='string')viewer=p.session_ref;\n  if(changed){generation++;failures=0;renewed=false;quietPolls=0;}\n  if(p.task&&p.task.id===id&&!(task?.ended!=null&&p.task.ended==null)&&!(failures>=3&&p.task.ended==null)){\n   const saved=changed&&p.task.ended==null?restoredSummary(id):null;\n   if(p.task.ended!=null&&task?.ended==null){generation++;clearTimeout(timer);}\n   task=saved?.task||p.task;render(saved?.events||p.events||[]);\n  }\n  if(viewer&&window.__ccAcceptViewer)window.__ccAcceptViewer({session_available:true,session_ref:viewer});\n  if(changed)poll();\n }\n function render(events){\n  if(!task)return;\n  const total=Number.isInteger(task.total)?task.total:0,running=Number.isInteger(task.running)?task.running:0,failed=Number.isInteger(task.failed)?task.failed:0;\n  const last=clean(task.last_tool,80);\n  const browserStep=last.startsWith('browser.')?last:(Array.isArray(events)?events:[]).find(x=>typeof x?.tool==='string'&&x.tool.startsWith('browser.')&&x.tool!=='browser.frame')?.tool;\n  if(browserStep)browserActive=browserStep!=='browser.close';\n  kind=browserActive?'browser':'activity';\n  by('cc-task-expand').hidden=false;by('cc-task-expand').title=browserActive?'Open Browser controls':'Show task details';\n  root.dataset.state=running?'running':failed?'error':(task.ended!=null||total)?'ok':'waiting';\n  by('cc-task-title').textContent=label(last);by('cc-task-title').title=last;by('cc-task-device').textContent=clean(task.device,80);\n  let summary=running?'Running · '+running+' active':task.ended!=null?(failed?'Task ended':'Completed'):'Ready';\n  summary+=' · '+total+' call'+(total===1?'':'s');if(failed)summary+=' · '+failed+' need review';\n  by('cc-task-summary').textContent=summary;\n  const rows=Array.isArray(events)?events.filter(x=>x&&typeof x.tool==='string'&&!['devices.list','devices.select','process.output','process.status','process.list'].includes(x.tool)).slice(0,3):[];\n  const list=by('cc-task-list');\n  const signature=JSON.stringify(rows.map(r=>[r.tool,r.status,r.device,r.detail?.path,r.detail?.command_name]));\n  if(signature!==lastRows){\n  lastRows=signature;list.replaceChildren();\n  const status=s=>({ok:'Completed',completed:'Completed',started:'Running',running:'Running',timeout:'Timed out',agent_disconnected:'Disconnected',error:'Failed',canceled:'Canceled',stopped:'Stopped',interrupted:'Interrupted'})[s]||'Returned';\n  for(const row of rows){const li=document.createElement('li');li.textContent=label(clean(row.tool,80))+' · '+status(row.status);li.title=clean(row.tool,80);const hint=document.createElement('small');hint.textContent=clean(row.device,80)+(row.detail?.path||row.detail?.command_name?' · '+clean(row.detail.path||row.detail.command_name,180):'');li.append(hint);list.append(li);}\n  by('cc-task-steps').hidden=rows.length===0; }\n  if(kind!=='browser'||task.ended!=null){imageOff();sequence=-1;previewSession='';}\n  by('cc-task-retry').hidden=true;saveSummary(events);\n }\n function failure(message){failures++;root.dataset.state=task?.failed?'error':'waiting';by('cc-task-summary').textContent='Live updates paused';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n async function call(name,args){\n  await window.__ccBridgeReady;\n  let deadline;let result;try{result=await Promise.race([window.__ccCallTool(name,args),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('viewer_timeout')),12000);})]);}finally{clearTimeout(deadline);}\n  const payload=data(result);\n  if(result?.isError||payload?.error){\n   let code=clean(payload?.error,80);\n   if(!code){try{code=clean(JSON.parse((normalized(result).content||[]).find(x=>x.type==='text')?.text||'{}').error,80);}catch(_){}}\n   throw Error(code||'viewer_unavailable');\n  }\n  return result;\n }\n async function browserFrame(current){\n  if(kind!=='browser'||task?.ended!=null||(frameMissing&&Date.now()<frameMissing))return;\n  try{\n   const result=await call('browser.frame',{session_ref:viewer,after_sequence:sequence});if(current!==generation||!active())return;\n   const p=data(result);\n   if(['awaiting_human','awaiting_human_control'].includes(p.state)){\n    imageOff();sequence=-1;by('cc-task-caption').textContent='Private human control · screen hidden';by('cc-task-caption').hidden=false;return;\n   }\n   if(typeof p.session_id==='string'&&p.session_id!==previewSession){imageOff();sequence=-1;previewSession=p.session_id;}\n   const image=(normalized(result).content||[]).find(x=>x.type==='image'&&x.mimeType==='image/png'&&typeof x.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(x.data));\n   if(image){if(Number.isSafeInteger(p.sequence))sequence=p.sequence;by('cc-task-preview').src='data:image/png;base64,'+image.data;by('cc-task-preview').hidden=false;by('cc-task-caption').textContent='Live preview · expand for Browser controls';by('cc-task-caption').hidden=false;}\n   else if(by('cc-task-preview').hidden){by('cc-task-caption').textContent='Connecting to Browser preview…';by('cc-task-caption').hidden=false;}\n  }catch(_){if(current===generation){imageOff();sequence=-1;frameMissing=Date.now()+12000;by('cc-task-caption').textContent='Browser preview unavailable · expand to check the session';by('cc-task-caption').hidden=false;}}\n }\n async function poll(){\n  clearTimeout(timer);if(busy||!active()||!id||task?.ended!=null||failures>=3)return;\n  busy=true;const current=generation;\n  try{\n   let result;\n   try{result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:true,limit:12});}\n   catch(err){\n    if(/insufficient_scope|invalid_include_details/.test(err.message))result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:12});\n    else if(!renewed&&/invalid_session_view/.test(err.message)){\n     renewed=true;const fresh=data(await call('commandcore.viewer',{}));if(fresh.session_available!==true||typeof fresh.session_ref!=='string')throw err;\n     viewer=fresh.session_ref;if(window.__ccAcceptViewer)window.__ccAcceptViewer(fresh);\n     result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:12});\n    }else throw err;\n   }\n   if(current!==generation||!active())return;\n   const p=data(result);if(!p.task||p.task.id!==id)throw Error('invalid_task_view');\n   quietPolls=task&&task.total===p.task.total&&!p.task.running?quietPolls+1:0;\n   task=p.task;failures=0;renewed=false;render(p.events||[]);await browserFrame(current);\n  }catch(err){if(current===generation&&active()){\n   if(err.message==='invalid_task_view'){archived();}\n   else failure(err.message==='invalid_session_view'?'Task connection expired. Reconnect to verify this chat.':'Task connection unavailable. Reconnect to try again.');\n  }}\n  finally{busy=false;schedule(failures?Math.min(15000,2500*2**failures):quietPolls>20?12000:quietPolls>5?4000:1500);}\n }\n by('cc-task-expand').addEventListener('click',()=>{generation++;clearTimeout(timer);document.body.dataset.ccTaskCompact='false';document.body.dataset.ccOperationCompact='false';document.body.dataset.ccMinimized='false';by(kind==='browser'?'browser-tab':'activity-tab').click();queueSize();});\n const back=document.createElement('button');back.id='cc-task-back';back.type='button';back.textContent='↙';back.setAttribute('aria-label','Back to live task');document.querySelector('header').append(back);\n function collapse(){\n  if(document.body.dataset.ccTaskCompact!=='true'){generation++;clearTimeout(timer);}\n  document.body.dataset.ccTaskCompact='true';document.body.dataset.ccOperationCompact='true';document.body.dataset.ccMinimized='false';\n  by('cc-task-steps').open=false;imageOff();sequence=-1;\n  const minimize=by('cc-minimize');if(minimize){minimize.textContent='Minimize';minimize.setAttribute('aria-expanded','true');minimize.setAttribute('aria-label','Minimize CommandCore workspace');}\n  poll();queueSize();\n }\n back.addEventListener('click',collapse);\n // Task details stay inside the conversation. Full workspace is separate.\n by('cc-browser-enlarge')?.remove();\n by('cc-minimize')?.addEventListener('click',collapse);\n by('cc-task-retry').addEventListener('click',()=>{failures=0;renewed=false;frameMissing=false;poll();});\n window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/tool-result')accept(e.data.params);});\n window.addEventListener('openai:set_globals',e=>{const g=e.detail?.globals||{};if(g.toolResponseMetadata)accept(g.toolResponseMetadata);if(g.toolOutput)accept(g.toolOutput);});\n window.addEventListener('pagehide',()=>{generation++;clearTimeout(timer);imageOff();});\n window.addEventListener('pageshow',e=>{if(e.persisted)collapse();else if(active())poll();});\n document.addEventListener('visibilitychange',()=>{generation++;clearTimeout(timer);if(!document.hidden){poll();queueSize();}else imageOff();});\n // Report the actual body height, not the iframe viewport height. This\n // prevents a compact mobile card from retaining an empty full-screen block.\n let sizeReady=false,lastHeight=-1,sizeFrame=0;\n function reportSize(){\n  sizeFrame=0;if(!sizeReady||document.hidden||window.__ccWorkspaceSuspended)return;\n  const height=Math.max(1,Math.ceil(document.body.getBoundingClientRect().height));\n  if(height===lastHeight)return;lastHeight=height;\n  let reported=false;\n  try{if(typeof window.openai?.notifyIntrinsicHeight==='function'){window.openai.notifyIntrinsicHeight(height);reported=true;}}catch(_){/* Hosts without the OpenAI height channel use MCP below. */}\n  if(!reported)window.parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height}},'*');\n }\n function queueSize(){if(!sizeFrame)sizeFrame=requestAnimationFrame(reportSize);}\n new ResizeObserver(queueSize).observe(document.body);\n Promise.resolve(window.__ccBridgeReady).then(()=>{sizeReady=true;collapse();}).catch(()=>{});\n window.addEventListener('pageshow',()=>{lastHeight=-1;queueSize();});\n window.addEventListener('resize',()=>{lastHeight=-1;queueSize();});\n document.addEventListener('visibilitychange',()=>{lastHeight=-1;queueSize();});\n window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.method==='ui/notifications/host-context-changed'){lastHeight=-1;queueSize();}});\n accept(window.openai?.toolResponseMetadata||{});accept(window.openai?.toolOutput||{});\n setTimeout(()=>{if(!id){root.dataset.state='error';by('cc-task-summary').textContent='Task details unavailable in this view. No command was rerun.';}},5000);\n})();\n</script>"
 
 
 def _task_html(html: str) -> str:
     html = html.replace(
         'appCapabilities:{availableDisplayModes:["inline","fullscreen"]}',
         'appCapabilities:{availableDisplayModes:["inline"]}',
-    ).replace("UI 0.12.0 · build 1", "UI 0.12.0 · build 18")
+    ).replace("UI 0.12.0 · build 1", "UI 0.12.0 · build 19")
     html = html.replace(
         "bounds.left-area.left+(bounds.width-width)/2+cursor.x*scale",
         "bounds.left-area.left+stage.scrollLeft+(bounds.width-width)/2+cursor.x*scale",
@@ -367,6 +380,10 @@ def _task_html(html: str) -> str:
     )
 
 
+class _TrackedResult(dict):
+    """Request-local marker for a step already recorded in a verified task."""
+
+
 class MCPHandler:
     def __init__(
         self,
@@ -387,9 +404,7 @@ class MCPHandler:
         # in MCP Apps hosts. Keep multi-step control tools data-only to avoid
         # remounting a large widget for every operation in a workflow.
         self.ui_specs = {
-            # First-class metrics tool is the preferred resource-checking call.
-            # It must display the same owner- and conversation-scoped Activity
-            # as shell.exec and system.info in supported MCP Apps hosts.
+            # Full dashboards are separate from inline task progress.
             "activity.watch": (
                 ACTIVITY_UI_URI,
                 ACTIVITY_UI_MIME,
@@ -423,13 +438,13 @@ class MCPHandler:
         self.ui_specs["execution.timeline.watch"] = (
             TIMELINE_UI_URI,
             COMMANDCORE_UI_MIME,
-            "live-execution-v01.html",
+            "live-execution-v02.html",
             "CommandCore live execution timeline",
         )
         self.ui_specs["shell.exec"] = (
             SHELL_UI_URI,
             COMMANDCORE_UI_MIME,
-            "shell-compact-v26.html",
+            "shell-compact-v27.html",
             "CommandCore shell terminal",
         )
         # Isolated per-operation receipts; preserve specialized viewer resources.
@@ -494,21 +509,24 @@ class MCPHandler:
         self.tasks = tools._ui_tasks
         self.tasks.bind_activity(getattr(tools, "live_activity", None))
         watch_first = (
-            "Use commandcore.watch only when the user explicitly requests the legacy aggregate task panel. "
-            "For shell requests, call shell.exec directly; each call returns its own terminal result and widget. "
-            "Do not open an aggregate panel automatically. If one is explicitly requested, reuse its task_id and call "
-            "commandcore.finish once after the last action returns. Never retry a timed-out write automatically."
+            "For multi-step device work, open commandcore.watch once before the first action "
+            "unless the user wants no UI. Keep its task_id for commandcore.finish after all actions return. "
+            "For a single command, call shell.exec directly. Never retry a timed-out write automatically."
         )
         for source in raw_definitions:
             entry = json.loads(json.dumps(source))
             tool_name = entry["name"]
             if tool_name == "commandcore.watch":
                 entry["description"] = (
-                    "Legacy aggregate live task panel. Open only when explicitly requested. Returns task_id; reuse it through the task and finish once at the end. "
-                    + watch_first
+                    "Live progress for one task in this conversation. " + watch_first
                 )
-            elif tool_name in OPERATION_TOOLS:
-                entry["description"] = entry["description"] + " " + watch_first
+            elif tool_name == "activity.watch":
+                entry["description"] = (
+                    "Open the expanded activity dashboard when explicitly requested. "
+                    "Use commandcore.watch for ordinary multi-step progress."
+                )
+            elif tool_name in {"shell.exec", "devices.select"}:
+                entry["description"] += " " + watch_first
             if name == "commandcore" and tool_name in {
                 "devices.list",
                 "devices.select",
@@ -553,7 +571,22 @@ class MCPHandler:
                 entry["_meta"] = meta
                 self.ui_resources[uri] = spec
             self.definitions.append(entry)
+        if TIMELINE_UI_URI in self.ui_resources:
+            old_timeline = "ui://commandcore/live-execution-v01-20261024.html"
+            self.ui_resources[old_timeline] = (
+                old_timeline,
+                COMMANDCORE_UI_MIME,
+                "live-execution-v02.html",
+                "Saved timeline",
+            )
         if "shell.exec" in {x["name"] for x in self.definitions}:
+            v26 = "ui://commandcore/shell-compact-v26-20261113.html"
+            self.ui_resources[v26] = (
+                v26,
+                COMMANDCORE_UI_MIME,
+                "shell-compact-v26.html",
+                "Previous terminal receipt",
+            )
             old_shell_uri = "ui://commandcore/shell-compact-v25-20261112.html"
             self.ui_resources.setdefault(
                 old_shell_uri,
@@ -681,9 +714,9 @@ class MCPHandler:
                 "instructions": (
                     "CommandCore controls enrolled computers. Call devices.list, then devices.select. "
                     "Reuse the returned selection_id in subsequent device tools. Explicit device_id overrides selection_id. "
-                    "Use commandcore.watch only for an explicitly requested aggregate task panel. "
+                    "For multi-step device work, open commandcore.watch once before the first action unless the user wants no UI. "
                     "Call shell.exec directly for individual operations. "
-                    "If an aggregate task is opened, reuse its task_id and finish once after the last action returns. "
+                    "If a task is opened, use its task_id with commandcore.finish once after the last action returns. "
                     "Open commandcore.workspace only for an explicitly requested full workspace. "
                     "Tool success is not visual UI acceptance."
                 ),
@@ -720,9 +753,9 @@ class MCPHandler:
                     },
                     "instructions": (
                         "Use devices.select and pass selection_id to device tools. "
-                        "Use commandcore.watch only for an explicitly requested aggregate task panel. "
+                        "For multi-step device work, open commandcore.watch once before the first action unless the user wants no UI. "
                         "Call shell.exec directly for individual operations. "
-                        "If an aggregate task is opened, reuse its task_id and finish once at the end. "
+                        "If a task is opened, use its task_id with commandcore.finish once at the end. "
                         "Use commandcore.workspace for an explicitly requested full workspace. "
                     ),
                 },
@@ -752,7 +785,12 @@ class MCPHandler:
                                     "openai/widgetHeightHint": 92,
                                 }
                                 if uri
-                                in {RECEIPT_UI_URI, RECEIPT_V1_URI, RECEIPT_V2_URI}
+                                in {
+                                    SHELL_UI_URI,
+                                    RECEIPT_UI_URI,
+                                    RECEIPT_V1_URI,
+                                    RECEIPT_V2_URI,
+                                }
                                 else {
                                     "openai/widgetMinFrameHeight": 1,
                                     "openai/widgetHeightHint": 520,
@@ -778,6 +816,7 @@ class MCPHandler:
                                     RECEIPT_V1_URI,
                                     RECEIPT_V2_URI,
                                     SHELL_UI_URI,
+                                    "ui://commandcore/shell-compact-v26-20261113.html",
                                     "ui://commandcore/shell-compact-v25-20261112.html",
                                 }
                                 else {}
@@ -820,7 +859,12 @@ class MCPHandler:
                                     "openai/widgetHeightHint": 92,
                                 }
                                 if uri
-                                in {RECEIPT_UI_URI, RECEIPT_V1_URI, RECEIPT_V2_URI}
+                                in {
+                                    SHELL_UI_URI,
+                                    RECEIPT_UI_URI,
+                                    RECEIPT_V1_URI,
+                                    RECEIPT_V2_URI,
+                                }
                                 else {
                                     "openai/widgetMinFrameHeight": 1,
                                     "openai/widgetHeightHint": 520,
@@ -844,6 +888,7 @@ class MCPHandler:
                                     RECEIPT_V1_URI,
                                     RECEIPT_V2_URI,
                                     SHELL_UI_URI,
+                                    "ui://commandcore/shell-compact-v26-20261113.html",
                                     "ui://commandcore/shell-compact-v25-20261112.html",
                                 }
                                 else {
@@ -915,40 +960,7 @@ class MCPHandler:
                 )
             try:
                 payload = await self._call_tools(principal, name, args, host_session)
-                # Emit a live release fingerprint in model-readable viewer results.
-                # Unlike tool descriptor UI metadata, this information comes from the
-                # current server execution and does not depend on host schema refresh.
-                if name in {
-                    "commandcore.watch",
-                    "commandcore.workspace",
-                    "activity.watch",
-                } and isinstance(payload, dict):
-                    spec = self.ui_specs.get(name)
-                    payload = dict(payload)
-                    payload["ui_build"] = "0.12.0+b18"
-                    payload["ui_resource_uri"] = spec[0] if spec else None
-                if name in RECEIPT_TOOLS and isinstance(payload, dict):
-                    payload = dict(payload)
-                    payload["_ui_receipt"] = _cc_receipt(name, payload)
-                result = _tool_result(payload, modern)
-                spec = self.ui_specs.get(name)
-                if spec and spec[0] in self.ui_resources:
-                    meta = dict(result.get("_meta") or {})
-                    meta["ui"] = {"resourceUri": spec[0]}
-                    meta["ui/resourceUri"] = spec[0]
-                    meta["openai/outputTemplate"] = spec[0]
-                    # On direct execution-tool rendering, bind the embedded Activity
-                    # panel to the verified ChatGPT conversation, not account-wide
-                    # activity. This metadata is widget-only, never command output.
-                    if name in OPERATION_TOOLS:
-                        meta["commandcore/viewer"] = (
-                            self.tools.live_activity.issue_viewer(
-                                principal, host_session
-                            )
-                        )
-                    if name in RECEIPT_TOOLS:
-                        meta["commandcore/receipt"] = _cc_receipt(name, payload)
-                    result["_meta"] = meta
+                result = self._present_result(name, payload, modern)
                 return _rpc_result(
                     req_id,
                     _with_server_info(
@@ -1008,6 +1020,31 @@ class MCPHandler:
 
         self.metrics.inc("commandcore_mcp_errors_total")
         return _rpc_error(req_id, -32601, f"Method not found: {method}")
+
+    def _present_result(self, name, payload, modern):
+        # Both streaming and JSON transports use the same presentation policy.
+        # Never infer task membership from arguments or device-provided JSON.
+        tracked = isinstance(payload, _TrackedResult)
+        spec = self.ui_specs.get(name)
+        if name in {"commandcore.watch", "commandcore.workspace", "activity.watch"}:
+            payload = dict(
+                payload,
+                ui_build="0.12.0+b19",
+                ui_resource_uri=spec[0] if spec else None,
+            )
+        if name in RECEIPT_TOOLS:
+            payload = dict(payload, _ui_receipt=_cc_receipt(name, payload))
+        result = _tool_result(payload, modern)
+        # A host may still render the tool descriptor, so retain a bounded
+        # standalone fallback. Do not request another view for a tracked step.
+        if not tracked and spec and spec[0] in self.ui_resources:
+            meta = result.setdefault("_meta", {})
+            meta["ui"] = {"resourceUri": spec[0]}
+            meta["ui/resourceUri"] = spec[0]
+            meta["openai/outputTemplate"] = spec[0]
+            if name in RECEIPT_TOOLS:
+                meta["commandcore/receipt"] = payload["_ui_receipt"]
+        return result
 
     def _task_context(self, principal, args, host_session):
         from .auth import READ_SCOPE, scope_allows
@@ -1122,6 +1159,8 @@ class MCPHandler:
                     payload,
                     ui_tracking_warning="Task summary unavailable; operation result retained. Do not repeat a write based on this warning.",
                 )
+            else:
+                payload = _TrackedResult(payload)
         if name == "commandcore.watch":
             payload = dict(payload)
             try:
@@ -1195,7 +1234,7 @@ class MCPHandler:
                 payload["events"],
                 key=lambda e: seconds(e.get("started_at")) or 0,
                 reverse=True,
-            )[:50]
+            )[: min(50, args.get("limit", 50))]
             payload["task"] = self.tasks.public(task_row)
         return payload
 
@@ -1209,9 +1248,12 @@ class MCPHandler:
                 payload = await self.tools.call(
                     principal, name, args, host_session=host_session
                 )
-            if name in OPERATION_TOOLS and isinstance(payload, dict):
+            if (
+                (name in RECEIPT_TOOLS or name == "shell.exec")
+                and name in OPERATION_TOOLS
+                and isinstance(payload, dict)
+            ):
                 payload = dict(payload)
-                viewer = self.tools.live_activity.issue_viewer(principal, host_session)
                 operation = {
                     "tool": name,
                     "kind": "activity",
@@ -1239,37 +1281,9 @@ class MCPHandler:
                     )
                     if row:
                         operation.update(row)
-                        # Detailed traces follow the existing STANDARD OAuth rule.
-                        from .auth import STANDARD_SCOPE, scope_allows
-
-                        if (
-                            principal.auth_kind == "oauth2"
-                            and principal.issuer
-                            and principal.client_id
-                            and scope_allows(principal.scopes, STANDARD_SCOPE)
-                        ):
-                            detailed = self.tools.live_activity.snapshot(
-                                principal,
-                                [],
-                                self.tools.db.list_accessible_devices(
-                                    principal.subject
-                                ),
-                                50,
-                                include_details=True,
-                                session_tag=tag,
-                            )
-                            exact = next(
-                                (
-                                    x
-                                    for x in detailed["events"]
-                                    if x.get("operation_id") == sink["operation_id"]
-                                ),
-                                None,
-                            )
-                            if exact:
-                                operation.update(exact)
+                        # Static cards need only the summary. Detailed activity
+                        # remains behind the authorized conversation viewer.
                 payload["_ui_operation"] = operation
-                payload["_ui_viewer"] = viewer
             if name == "shell.exec" and isinstance(payload, dict):
                 payload = dict(payload)
                 payload["shell_card"] = build_shell_card(args, payload)
@@ -1314,37 +1328,7 @@ class MCPHandler:
                         payload = await self._call_tools(
                             principal, name, args, host_session
                         )
-                        # Emit a live release fingerprint in model-readable viewer results.
-                        # Unlike tool descriptor UI metadata, this information comes from the
-                        # current server execution and does not depend on host schema refresh.
-                        if name in {
-                            "commandcore.watch",
-                            "commandcore.workspace",
-                            "activity.watch",
-                        } and isinstance(payload, dict):
-                            spec = self.ui_specs.get(name)
-                            payload = dict(payload)
-                            payload["ui_build"] = "0.12.0+b18"
-                            payload["ui_resource_uri"] = spec[0] if spec else None
-                        if name in RECEIPT_TOOLS and isinstance(payload, dict):
-                            payload = dict(payload)
-                            payload["_ui_receipt"] = _cc_receipt(name, payload)
-                        result = _tool_result(payload, modern)
-                        spec = self.ui_specs.get(name)
-                        if spec and spec[0] in self.ui_resources:
-                            meta = dict(result.get("_meta") or {})
-                            meta["ui"] = {"resourceUri": spec[0]}
-                            meta["ui/resourceUri"] = spec[0]
-                            meta["openai/outputTemplate"] = spec[0]
-                            if name in OPERATION_TOOLS:
-                                meta["commandcore/viewer"] = (
-                                    self.tools.live_activity.issue_viewer(
-                                        principal, host_session
-                                    )
-                                )
-                            if name in RECEIPT_TOOLS:
-                                meta["commandcore/receipt"] = _cc_receipt(name, payload)
-                            result["_meta"] = meta
+                        result = self._present_result(name, payload, modern)
                         if modern:
                             result = _with_server_info(
                                 result, self.server_version, self.name, self.icons

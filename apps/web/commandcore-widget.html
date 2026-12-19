@@ -1059,9 +1059,22 @@ by("pause").addEventListener("click",()=>{
 });
 window.addEventListener("commandcore:activity-active",()=>{if(!deviceChoices.length)loadDevices();refresh(true);});
 initScope();
-bridgeReady.then(loadDevices).then(()=>refresh(true)).catch(()=>{});
-setInterval(refresh,1200);
-setTimeout(refresh,450);
+// Compact task cards use their own scoped feed. Start the full workspace
+// timer only when the user opens the detail view.
+let activityTimer;
+function syncActivityTimer(){
+ clearInterval(activityTimer);
+ if(document.hidden||document.body.dataset.ccOperationCompact==="true"||window.__ccWorkspaceSuspended)return;
+ activityTimer=setInterval(refresh,1200);
+}
+new MutationObserver(syncActivityTimer).observe(document.body,{attributes:true,attributeFilter:["data-cc-operation-compact"]});
+document.addEventListener("visibilitychange",syncActivityTimer);
+window.addEventListener("pagehide",()=>clearInterval(activityTimer));
+window.addEventListener("pageshow",syncActivityTimer);
+if(document.body.dataset.ccOperationCompact!=="true"){
+ bridgeReady.then(loadDevices).then(()=>refresh(true)).catch(()=>{});
+ syncActivityTimer();
+}
 })();
 </script><script id="browser-runtime">
 (() => {
@@ -1417,7 +1430,17 @@ function safeError(err){const raw=String(err?.message||""); if(/another conversa
     if(automatic)refresh(true);
   });
   refreshBtn.addEventListener("click",()=>refresh(true));
-  setInterval(()=>{if(automatic&&!document.hidden)refresh();},1200);
+  let browserTimer;
+  function syncBrowserTimer(){
+    clearInterval(browserTimer);
+    if(!document.hidden&&!window.__ccWorkspaceSuspended&&document.body.dataset.ccOperationCompact!=="true")
+      browserTimer=setInterval(()=>{if(automatic)refresh();},1200);
+  }
+  new MutationObserver(syncBrowserTimer).observe(document.body,{attributes:true,attributeFilter:["data-cc-operation-compact"]});
+  document.addEventListener("visibilitychange",syncBrowserTimer);
+  window.addEventListener("pagehide",()=>clearInterval(browserTimer));
+  window.addEventListener("pageshow",syncBrowserTimer);
+  syncBrowserTimer();
   async function requestHandoff(){
     browserEmpty=false;
     // Keep the read-only viewer synchronized while private human control is active.
