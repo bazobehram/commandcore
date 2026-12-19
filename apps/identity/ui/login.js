@@ -34,13 +34,23 @@ function busy(value) {
   document.querySelector('main').setAttribute('aria-busy', String(value));
 }
 
+const BLOCKED_SCHEMES = new Set(['javascript:','data:','vbscript:','file:','blob:','about:','mailto:','tel:','ws:','wss:','ftp:']);
+function isAllowedRedirect(target) {
+  if (target.username || target.password) return false;
+  if (target.protocol === 'https:') return true;
+  if (target.protocol === 'http:') {
+    return target.hostname === 'localhost' || target.hostname === '127.0.0.1' || target.hostname === '[::1]';
+  }
+  return !BLOCKED_SCHEMES.has(target.protocol);
+}
 function follow(url, googleOnly) {
   const target = new URL(url, location.origin);
-  if (target.protocol !== 'https:' || target.username || target.password) {
+  if (googleOnly) {
+    if (target.protocol !== 'https:' || target.username || target.password || target.hostname !== 'accounts.google.com') {
+      throw Error('Unexpected Google identity endpoint');
+    }
+  } else if (!isAllowedRedirect(target)) {
     throw Error('Invalid redirect');
-  }
-  if (googleOnly && target.hostname !== 'accounts.google.com') {
-    throw Error('Unexpected Google identity endpoint');
   }
   location.assign(target.href);
 }
