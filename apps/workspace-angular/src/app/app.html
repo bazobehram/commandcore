@@ -14,16 +14,16 @@
         <span class="sync-state" [class.sync-down]="!syncHealthy()" [attr.title]="syncHealthy()?'Device state synchronized automatically every few seconds':'Connection to the control plane needs attention'"><i></i>{{syncHealthy()?'Live':'Reconnecting'}}</span>
         <button class="quiet-icon search-trigger" (click)="overlay.set('palette');accountMenu.set(false)" title="Command palette (Ctrl+K)" aria-label="Open command palette">⌕ <kbd>⌘ K</kbd></button>
         <div class="account-wrap">
-          <button class="account-trigger" (click)="toggleAccount()" [attr.aria-expanded]="accountMenu()" aria-controls="account-menu" title="Account and sign out" aria-label="Account menu">
-            <span class="account-avatar" aria-hidden="true">◉</span><span class="account-caret" aria-hidden="true">⌄</span>
+          <button class="account-trigger" (click)="toggleAccount()" [attr.aria-expanded]="accountMenu()" aria-controls="account-menu" [attr.title]="accountEmail()?accountName()+' ('+accountEmail()+')':accountName()" aria-label="Account menu">
+            <span class="account-avatar" [class.has-initials]="!!accountInitials()" aria-hidden="true">{{accountInitials()||'◉'}}</span>@if(accountShortLabel()){<span class="account-trigger-name">{{accountShortLabel()}}</span>}<span class="account-caret" aria-hidden="true">⌄</span>
           </button>
           @if(accountMenu()){
             <div class="account-popover" role="menu" id="account-menu">
-              <div class="account-meta"><span class="section-eyebrow">SIGNED IN</span><strong>{{session()?.subject||'CommandCore account'}}</strong><span class="account-scope">{{levelName(oauthProfile())}} session</span></div>
+              <div class="account-meta"><span class="section-eyebrow">SIGNED IN</span><strong>{{accountName()}}</strong>@if(accountEmail()){<span class="account-email">{{accountEmail()}}</span>}<span class="account-scope">{{sessionScopeLabel()}}</span>@if(session()?.subject&&session()?.subject!==accountName()){<button type="button" class="account-id-copy" (click)="copy(session()!.subject)" [attr.title]="'Copy account ID: '+session()?.subject">Copy account ID</button>}</div>
               <button role="menuitem" (click)="accountMenu.set(false);installApp()"><span>⊞</span> Install workspace app</button>
               <a role="menuitem" href="/"><span>⌂</span> CommandCore home</a>
               <a role="menuitem" href="/docs/"><span>▤</span> Documentation</a>
-              <a role="menuitem" href="/admin"><span>⌁</span> Recovery dashboard</a>
+              @if(showRecoveryLink()){<a role="menuitem" href="/admin"><span>⌁</span> Recovery dashboard</a>}
               <div class="account-separator"></div>
               <button role="menuitem" class="account-logout" (click)="signOut()" [disabled]="logoutBusy()"><span>↪</span> {{logoutBusy()?'Signing out…':'Sign out'}}</button>
             </div>
@@ -70,7 +70,7 @@
         <p>Everything your AI can reach. One place to understand, monitor and control.</p>
       </section>
       <div class="fleet-heading">
-        <div class="fleet-title"><span>YOUR MACHINES</span><span class="fleet-count">{{devices().length}} devices <span class="soft-divider">·</span> {{onlineCount()}} online</span></div>
+        <div class="fleet-title"><span>YOUR MACHINES</span><span class="fleet-count">{{devices().length}} {{devices().length===1?'device':'devices'}} <span class="soft-divider">·</span> {{onlineCount()}} online</span></div>
         <div class="fleet-operations">@if(pending().length>0){<button type="button" (click)="openPending()" class="pending-link">● {{pending().length}} pending {{pending().length===1?'approval':'approvals'}} ↗</button>}@if(devices().length>1){<button type="button" (click)="move(-1)" class="round-nav" aria-label="Previous device">←</button><button type="button" (click)="move(1)" class="round-nav" aria-label="Next device">→</button>}@if(devices().length>0){<button type="button" (click)="openAdd()" class="add-link">＋ Add device</button>}</div>
       </div>
       <section class="device-rail" aria-label="Connected devices">
@@ -144,7 +144,7 @@
                 @empty {<div class="exec-empty"><span>›</span> No recent executions for this account. Use CommandCore MCP from your connected AI client to start.</div>}
               </div>
             </section>
-            <div class="frame-footer"><span><span class="live-dot"></span> CommandCore · connected control plane</span><span>Use your AI client to execute commands securely over MCP</span></div>
+            <div class="frame-footer"><span><span class="live-dot"></span> CommandCore · connected control plane</span><a class="frame-footer-link" href="/docs/">Connect an AI client over MCP ↗</a></div>
           } @else if(view()==='hardware'){
             <div class="detail-pane">
               <div class="pane-heading"><div><div class="section-eyebrow">DEVICE / HARDWARE AND CAPABILITIES</div><h2>Machine details<span class="headline-period">.</span></h2><p class="view-description">Hardware measurements from the connected agent and registered identity from CommandCore.</p></div></div>
@@ -161,7 +161,7 @@
               </div>
               <div class="metrics-secondary"><div>CPU <strong>{{selectedMetrics()?.['cpu_percent']??'—'}}%</strong></div><div>RAM <strong>{{selectedMetrics()?.['memory']?.percent??'—'}}%</strong></div><div>DISK <strong [class.alert-text]="pct(selectedMetrics()?.['disk']?.percent)>90">{{selectedMetrics()?.['disk']?.percent??'—'}}%</strong></div><div>SWAP <strong>{{selectedMetrics()?.['swap']?.percent??'—'}}%</strong></div></div>
               @if(pct(selectedMetrics()?.['disk']?.percent)>90){<p class="health-warning">⚠ Disk utilization exceeds 90%. Consider clearing unused files before large builds and downloads.</p>}
-              <div class="device-appearance"><div><span class="section-eyebrow">DEVICE APPEARANCE</span><strong>Card type</strong><p>The backend does not yet report physical form factors. Choose how this device looks in this browser.</p></div>
+              <div class="device-appearance"><div><span class="section-eyebrow">DEVICE APPEARANCE</span><strong>Card type</strong><p>Choose how this machine is displayed in this browser.</p></div>
                 <select aria-label="Device card appearance" [ngModel]="roleSelection(d)" (ngModelChange)="setDeviceRole(d,$event)">
                   <option value="auto">Automatic</option><option value="server">Server / rack</option><option value="workstation">Workstation</option><option value="desktop">Desktop PC</option><option value="laptop">Laptop</option><option value="computer">Computer</option>
                 </select>
@@ -284,7 +284,7 @@
                 <div class="access-manage-grid">
                   <section class="manage-surface"><div class="section-eyebrow">ACCOUNT ACCESS</div><h3>Authorized accounts</h3><p>Grants are distinct from server policy and the device's local ceiling.</p>
                     @for(grant of d.grants||[];track grant.subject){
-                      <div class="grant-account"><div><strong>{{grant.subject}}</strong><small>{{levelName(grant.max_permission_profile)}}</small></div><button (click)="beginRemoveGrant(grant.subject)" [disabled]="permissionBusy()">Remove</button></div>
+                      <div class="grant-account"><div><strong>{{grantDisplayName(grant.subject)}}</strong><small>{{levelName(grant.max_permission_profile)}}</small></div><button (click)="beginRemoveGrant(grant.subject)" [disabled]="permissionBusy()">Remove</button></div>
                     } @empty {<div class="grant-empty">No account grants reported.</div>}
                     <p class="grant-api-note">Individual account grants: Read Only / Standard. To change your own device permission, use the permission switch above.</p><div class="grant-create"><label>Account subject <input [(ngModel)]="grantSubject" placeholder="Exact account subject" maxlength="255" autocomplete="off"/></label><label>Permission<select [(ngModel)]="grantLevel"><option value="READ_ONLY">Read Only</option><option value="STANDARD" [disabled]="!canStandard()">Standard</option></select></label><button class="primary-small" (click)="beginGrant()" [disabled]="!grantSubject.trim()||permissionBusy()">Review grant ↗</button></div>
                   </section>
@@ -413,7 +413,7 @@
    } @else if(overlay()==='permission-confirm'){
      <div class="sheet compact-sheet" role="dialog" aria-modal="true" tabindex="-1" aria-label="Confirm permission change"><div class="sheet-heading"><span class="mini-eyebrow">REVIEW PERMISSION CHANGE</span><button class="x-close" aria-label="Close dialog" (click)="overlay.set('none')">×</button></div><h2>Apply {{levelName(pendingPermission?.level)}}?</h2><p><strong>{{selectedDevice()?.display_name}}</strong> will receive {{levelName(pendingPermission?.level)}} for both server policy and your account grant. This may also limit other accounts on this device.</p><div class="confirmation-actions"><button (click)="overlay.set('none')">Cancel</button><button class="primary-small" [disabled]="permissionBusy()" (click)="applyPermission()">Confirm and apply</button></div></div>
    } @else if(overlay()==='restore-confirm'){
-     <div class="sheet compact-sheet" role="dialog" aria-modal="true" tabindex="-1" aria-label="Confirm access restoration"><div class="sheet-heading"><span class="mini-eyebrow">CONFIRM ACCESS RESTORATION</span><button class="x-close" aria-label="Close dialog" (click)="overlay.set('none')">×</button></div><h2>Restore account grant?</h2><p>Grant <strong>{{session()?.subject}}</strong> access to <strong>{{selectedDevice()?.display_name}}</strong> within the existing server policy and local ceiling. Agent identity and registration will remain unchanged.</p><div class="confirmation-actions"><button (click)="overlay.set('none')">Cancel</button><button class="primary-small" (click)="restoreMyGrant()" [disabled]="permissionBusy()">Restore access</button></div></div>
+     <div class="sheet compact-sheet" role="dialog" aria-modal="true" tabindex="-1" aria-label="Confirm access restoration"><div class="sheet-heading"><span class="mini-eyebrow">CONFIRM ACCESS RESTORATION</span><button class="x-close" aria-label="Close dialog" (click)="overlay.set('none')">×</button></div><h2>Restore account grant?</h2><p>Grant <strong>{{accountName()}}</strong> access to <strong>{{selectedDevice()?.display_name}}</strong> within the existing server policy and local ceiling. Agent identity and registration will remain unchanged.</p><div class="confirmation-actions"><button (click)="overlay.set('none')">Cancel</button><button class="primary-small" (click)="restoreMyGrant()" [disabled]="permissionBusy()">Restore access</button></div></div>
    } @else if(overlay()==='grant-confirm'){
      <div class="sheet compact-sheet" role="dialog" aria-modal="true" tabindex="-1" aria-label="Confirm account grant"><div class="sheet-heading"><span class="mini-eyebrow">REVIEW ACCOUNT ACCESS</span><button class="x-close" aria-label="Close dialog" (click)="overlay.set('none')">×</button></div><h2>{{awaitingGrantRemoval?'Remove grant?':'Save account grant?'}}</h2><p>Device: <strong>{{selectedDevice()?.display_name}}</strong></p><p>{{awaitingGrantRemoval?'Remove access for '+grantToRemove+'?':'Give '+grantSubject+' '+levelName(grantLevel)+' access?'}} Existing sessions may lose access immediately when a grant is removed.</p>
        @if(awaitingGrantRemoval&&grantToRemove===session()?.subject){<label>Type the device name to remove your own access <input [(ngModel)]="confirmName" class="confirm-input" [placeholder]="selectedDevice()?.display_name||'Device'"/></label>}

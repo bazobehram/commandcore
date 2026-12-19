@@ -20,7 +20,7 @@ type Pending = {id:string;metadata?:Record<string,any>;verification_code?:string
 })
 export class App implements OnInit, OnDestroy {
  loggedIn=signal(false); loading=signal(true); error=signal(''); notice=signal('');
- session=signal<any>(null); devices=signal<Device[]>([]); pending=signal<Pending[]>([]);
+ session=signal<any>(null); identityUser=signal<{name?:string;email?:string;id?:string}|null>(null); devices=signal<Device[]>([]); pending=signal<Pending[]>([]);
  accountMenu=signal(false); logoutBusy=signal(false); syncHealthy=signal(true); syncing=signal(false); lastSynced=signal(0);
  jobsById=signal<Record<string,number>>({}); anyWorking=computed(()=>Object.values(this.jobsById()).some(n=>n>0));
  roleOverrides=signal<Record<string,string>>({});
@@ -55,6 +55,38 @@ export class App implements OnInit, OnDestroy {
   const b=typeof s?.build==='string'?s.build.trim():'';
   return 'v'+v+(b?' · '+b:'');
  });
+ accountName=computed(()=>{
+  const u=this.identityUser();
+  if(u?.name)return u.name;
+  if(u?.email)return u.email;
+  const sub=String(this.session()?.subject||'').trim();
+  if(sub&&sub.includes('@'))return sub;
+  return 'CommandCore account';
+ });
+ accountEmail=computed(()=>{
+  const u=this.identityUser();
+  return u?.email&&u.email!==this.accountName()?u.email:'';
+ });
+ accountShortLabel=computed(()=>{
+  const u=this.identityUser();
+  if(u?.name)return u.name.split(/\s+/)[0].slice(0,18);
+  if(u?.email)return u.email.split('@')[0].slice(0,18);
+  const sub=String(this.session()?.subject||'').trim();
+  if(sub&&sub.includes('@'))return sub.split('@')[0].slice(0,18);
+  return '';
+ });
+ accountInitials=computed(()=>{
+  const u=this.identityUser();
+  const sub=String(this.session()?.subject||'').trim();
+  const src=(u?.name||u?.email||(sub.includes('@')?sub:'')).trim();
+  if(!src)return '';
+  const parts=src.includes('@')?[src.split('@')[0]]:src.split(/\s+/).filter(Boolean);
+  if(parts.length>=2)return (parts[0][0]+parts[parts.length-1][0]).toUpperCase();
+  return parts[0].slice(0,2).toUpperCase();
+ });
+ sessionScopeLabel=computed(()=>this.oauthProfile()==='NOT_APPLICABLE'?'Workspace session':this.levelName(this.oauthProfile())+' session');
+ showRecoveryLink=computed(()=>['bootstrap-bearer','panel-cookie'].includes(this.session()?.auth_kind));
+ grantDisplayName(subject:string){return subject&&subject===this.session()?.subject?this.accountName()+' (You)':subject;}
  filteredActivity=computed(()=>{const filter=this.activityFilter().trim().toLowerCase();return filter?this.activity().filter(e=>(this.dataItem(e)+' '+this.dataDetail(e)+' '+String(e.status||'')).toLowerCase().includes(filter)):this.activity();});
  pageCount=computed(()=>Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize)));
  pagedActivity=computed(()=>this.filteredActivity().slice((this.activityPage()-1)*this.activityPageSize,this.activityPage()*this.activityPageSize));
@@ -216,7 +248,7 @@ export class App implements OnInit, OnDestroy {
  private endSession(message=''){
   this.sessionEpoch.end();
   this.staleInspect++;this.staleActivity++;
-  this.loggedIn.set(false);this.session.set(null);this.error.set(message);
+  this.loggedIn.set(false);this.session.set(null);this.identityUser.set(null);this.error.set(message);
   this.devices.set([]);this.pending.set([]);this.detail.set(null);this.inspect.set(null);
   this.activity.set([]);this.activityLoaded.set(false);this.activityError.set('');
   this.jobsById.set({});this.audit.set([]);this.roleOverrides.set({});this.lastRevokedDevice.set(null);
@@ -226,8 +258,24 @@ export class App implements OnInit, OnDestroy {
   this.auditBusy.set(false);this.permissionBusy.set(false);
   this.accountMenu.set(false);this.overlay.set('none');this.syncHealthy.set(false);
  }
+ private async loadIdentityProfile(sessionVersion:number){
+  if(!this.session()?.identity_signout_required)return;
+  try{
+   const response=await fetch('/identity/api/get-session',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+   if(!response.ok)return;
+   const data=await response.json().catch(()=>null);
+   if(!this.sessionEpoch.isCurrent(sessionVersion)||this.destroyed)return;
+   const user=data?.user;
+   if(user&&typeof user==='object'){
+    const name=typeof user.name==='string'?user.name.trim():'';
+    const email=typeof user.email==='string'?user.email.trim():'';
+    const id=typeof user.id==='string'?user.id.trim():'';
+    if(name||email)this.identityUser.set({name:name||undefined,email:email||undefined,id:id||undefined});
+   }
+  }catch{}
+ }
  async init(){
-  this.loading.set(true);try{const session=await request('/api/session');if(this.destroyed)return;this.sessionEpoch.start();this.session.set(session);this.loggedIn.set(true);this.error.set('');this.loadDeviceRoles();await this.refresh();if(!this.loggedIn())return;await this.loadSelectedJobs();if(!this.loggedIn())return;this.restorePermissionIntent();
+  this.loading.set(true);try{const session=await request('/api/session');if(this.destroyed)return;this.sessionEpoch.start();this.session.set(session);this.loggedIn.set(true);this.error.set('');this.loadDeviceRoles();void this.loadIdentityProfile(this.sessionEpoch.snapshot());await this.refresh();if(!this.loggedIn())return;await this.loadSelectedJobs();if(!this.loggedIn())return;this.restorePermissionIntent();
    this.fastTimer=setInterval(()=>{if(!document.hidden)void this.refreshDeviceStates();},4000);
    this.timer=setInterval(()=>{if(this.loggedIn()&&!document.hidden)void this.refresh(true);},16000);
    this.activityTimer=setInterval(()=>{if(this.loggedIn()&&!document.hidden&&['workspace','activity','files'].includes(this.view()))void this.loadActivity();if(this.loggedIn()&&!document.hidden)void this.loadSelectedJobs();},5000);

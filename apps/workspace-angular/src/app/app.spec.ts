@@ -1016,4 +1016,63 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(app.theme()).toBe('light');
     expect(localStorage.getItem('cc-theme')).toBe('light');
   });
+
+  it('shows identity user name, email, initials, and Workspace session in the account menu', async () => {
+    stubApi({
+      ...loggedInApi,
+      'GET /api/session': {
+        body: {
+          subject: 'opaque-subject-id-12345',
+          auth_kind: 'oauth2-panel',
+          scopes: ['commandcore:read', 'commandcore:standard', 'commandcore:full'],
+          identity_signout_required: true,
+        },
+      },
+      'GET /identity/api/get-session': {
+        body: {
+          user: { id: 'opaque-subject-id-12345', name: 'Ada Lovelace', email: 'ada@example.com' },
+          session: { id: 'sess-1' },
+        },
+      },
+    });
+    const fixture = await mountWorkspace();
+    await vi.waitFor(() => expect(fixture.componentInstance.identityUser()?.name).toBe('Ada Lovelace'));
+    fixture.detectChanges();
+
+    const trigger: HTMLButtonElement = fixture.nativeElement.querySelector('.account-trigger');
+    expect(trigger.querySelector('.account-avatar')?.textContent?.trim()).toBe('AL');
+    expect(trigger.querySelector('.account-trigger-name')?.textContent?.trim()).toBe('Ada');
+
+    trigger.click();
+    fixture.detectChanges();
+    const popover = fixture.nativeElement.querySelector('.account-popover') as HTMLElement;
+    expect(popover.textContent).toContain('Ada Lovelace');
+    expect(popover.textContent).toContain('ada@example.com');
+    expect(popover.textContent).toContain('Workspace session');
+    expect(popover.textContent).not.toContain('Not applicable session');
+    expect(popover.querySelector('a[href="/admin"]')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('falls back to a friendly account label instead of showing an opaque subject ID', async () => {
+    stubApi({
+      ...loggedInApi,
+      'GET /api/session': {
+        body: {
+          subject: 'opaque-subject-id-98765',
+          auth_kind: 'oauth2-panel',
+          scopes: ['commandcore:read'],
+        },
+      },
+    });
+    const fixture = await mountWorkspace();
+    const trigger: HTMLButtonElement = fixture.nativeElement.querySelector('.account-trigger');
+    trigger.click();
+    fixture.detectChanges();
+    const meta = fixture.nativeElement.querySelector('.account-meta') as HTMLElement;
+    expect(meta.querySelector('strong')?.textContent?.trim()).toBe('CommandCore account');
+    expect(meta.textContent).toContain('Workspace session');
+    expect(meta.textContent).not.toContain('Not applicable session');
+    fixture.destroy();
+  });
 });

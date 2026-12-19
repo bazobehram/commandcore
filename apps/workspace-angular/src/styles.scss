@@ -235,13 +235,20 @@ body:has(.modal-backdrop){overflow:hidden;overscroll-behavior:none}
 .account-wrap{position:relative;z-index:92}
 .account-trigger{display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid #d8e3ef;background:#ffffffc8;border-radius:12px;padding:6px 10px;min-height:40px;color:#577295;transition:border-color .18s,background .18s}
 .account-trigger:hover,.account-trigger[aria-expanded=true]{border-color:#b6cce6;background:#fff}
-.account-avatar{display:grid;place-items:center;width:23px;height:23px;border-radius:50%;font-size:16px;color:#6887b3;background:#eef3fb}
+.account-avatar{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;font-size:15px;color:#6887b3;background:#eef3fb;flex-shrink:0}
+.account-avatar.has-initials{background:linear-gradient(135deg,#0a8a75,#00c4a3);color:#fff;font-size:10px;font-weight:720;letter-spacing:.3px}
+.account-trigger-name{font-size:12px;font-weight:620;color:#27405f;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .account-caret{font-size:15px;color:#97a7b8;transform:translateY(-2px)}
 .account-dismiss{position:fixed;inset:0;z-index:69;border:0;background:transparent;cursor:default}
 .account-popover{position:absolute;z-index:95;top:calc(100% + 12px);right:0;width:min(310px,90vw);background:#fff;border:1px solid #e0e8f3;border-radius:15px;box-shadow:0 25px 65px #3148612b;padding:10px;text-align:left;animation:frameIn .2s ease-out}
-.account-meta{display:flex;flex-direction:column;gap:7px;padding:16px 14px 18px;background:#f6f9ff;border-radius:11px;margin-bottom:5px}
-.account-meta strong{font-size:12px;font-weight:660;color:#314e72;overflow-wrap:anywhere;line-height:1.45}
-.account-scope{color:#6484ad;font-size:10px;letter-spacing:.3px}
+.account-meta{display:flex;flex-direction:column;gap:4px;padding:14px 14px 15px;background:#f6f9ff;border-radius:11px;margin-bottom:6px}
+.account-meta strong{font-size:13px;font-weight:680;color:#1e3552;overflow-wrap:anywhere;line-height:1.35}
+.account-email{font-size:11.5px;color:#546e91;overflow-wrap:anywhere;line-height:1.35}
+.account-scope{color:#0a8a75;font-size:10.5px;font-weight:600;letter-spacing:.25px;margin-top:2px}
+.account-id-copy{align-self:flex-start;margin-top:6px;padding:3px 8px;border:1px solid #d5e2f0;border-radius:6px;background:#fff;color:#577295;font-size:10.5px;font-weight:580;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.account-id-copy:hover{border-color:#0a8a75;color:#0a8a75;background:#f0fbf8}
+.frame-footer-link{color:inherit;text-decoration:none;font-weight:600;transition:color .15s}
+.frame-footer-link:hover{color:#0a8a75;text-decoration:underline}
 .account-popover>button,.account-popover>a{width:100%;display:flex;align-items:center;gap:14px;color:#526a88;font-size:12px;font-weight:590;text-align:left;text-decoration:none;background:none;border:0;border-radius:9px;padding:12px;cursor:pointer}
 .account-popover>button:hover,.account-popover>a:hover{background:#f2f6fd}
 .account-popover>button span,.account-popover>a span{font-size:17px;color:#91a8c6;width:20px;text-align:center}
@@ -419,7 +426,17 @@ html[data-theme="dark"] .work-main h2,
 html[data-theme="dark"] .tile-bottom strong,
 html[data-theme="dark"] .modal-sheet h2,
 html[data-theme="dark"] .modal-sheet h3,
+html[data-theme="dark"] .account-meta{background:#121b2d;border:1px solid #24334d}
 html[data-theme="dark"] .account-meta strong{color:#f4f7ff}
+html[data-theme="dark"] .account-email{color:#9eb3cf}
+html[data-theme="dark"] .account-scope{color:#00e5be}
+html[data-theme="dark"] .account-id-copy{background:#18243a;border-color:#2c3e5e;color:#b2c5df}
+html[data-theme="dark"] .account-id-copy:hover{border-color:#00e5be;color:#00e5be;background:#132b2d}
+html[data-theme="dark"] .account-trigger-name{color:#e6effd}
+html[data-theme="dark"] .account-popover>button,
+html[data-theme="dark"] .account-popover>a{color:#c9d8ee}
+html[data-theme="dark"] .account-popover .account-logout{color:#f29b9d}
+html[data-theme="dark"] .frame-footer-link:hover{color:#00e5be}
 html[data-theme="dark"] .brand-wordmark span,
 html[data-theme="dark"] .welcome h1 em,
 html[data-theme="dark"] .login-surface h1 em,
@@ -486,6 +503,7 @@ html[data-theme="dark"] .primary:hover{background:#85aae0}
 
 
 /* Phase 4 browser-verified dark-mode surface contrast & mobile topbar fit */
+@media(max-width:640px){.account-trigger-name{display:none}}
 @media(max-width:520px){
   .topbar{padding:0 12px;gap:6px}
   .brand-slash,.brand-context{display:none}
