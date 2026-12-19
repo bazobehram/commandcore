@@ -75,7 +75,7 @@ try {
   assert(!login.body.includes('id="google"'));
   assert(login.body.includes('Welcome back.'));
   assert(login.body.includes('id="email-choice"'));
-  assert(login.body.includes('/commandcore-icon.png'));
+  assert(login.body.includes('/brand/commandcore-mark.png'));
   assert(login.headers['content-security-policy'].includes("img-src 'self'"));
   for (const path of ['/identity/complete', '/identity/complete.js', '/identity/login.js',
                       '/identity/consent', '/identity/consent.js', '/identity/style.css']) {

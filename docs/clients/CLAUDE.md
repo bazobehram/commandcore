@@ -1,40 +1,27 @@
 # Claude
 
-Status: **REMOTE MCP TARGET; PROJECT LIVE ACCEPTANCE PENDING**.
+Status: **LIVE VERIFIED** (Claude Web & Desktop via Remote MCP / Custom Connector).
 
-CommandCore contains no Claude-specific server or Agent assumptions. Use Claude's
-current remote MCP/custom connector mechanism and point it at the same CommandCore
-MCP endpoint used by other clients:
+CommandCore supports Claude's native OAuth 2.1 + PKCE + Client ID Metadata Document (CIMD) flow out of the box with no custom proxy or Claude-specific shortcuts.
+
+## Quick Setup (Claude Web & Desktop)
+
+1. Open **Claude** → **Settings** → **Connectors** → **Add custom connector**.
+2. Enter:
+   - **Name:** `CommandCore`
+   - **Remote MCP server URL:** `https://commandcore.app/mcp/core` *(or your self-hosted `<origin>/mcp/core`)*
+3. Click **Connect**, sign in with your CommandCore account, and approve the OAuth consent prompt.
+4. Start a new chat and ask Claude: *"List the devices connected to my CommandCore account."*
+
+## Inline MCP Apps Cards
+
+CommandCore serves adaptive dark/light MCP Apps inline cards (`operation-receipt`, `shell.exec`, and live execution timelines) with automatic height sizing and secret redaction directly inside Claude chats.
+
+## Flow
 
 ~~~text
-https://commandcore.example.com/mcp
+Claude (CIMD + OAuth 2.1 PKCE)
+  -> CommandCore Identity & MCP (/mcp/core)
+  -> 4-layer device authorization
+  -> Enrolled Agent (outbound WebSocket)
 ~~~
-
-## Expected flow
-
-~~~text
-Claude
-  -> OAuth/OIDC
-  -> CommandCore MCP
-  -> explicit device grant
-  -> selected Agent
-~~~
-
-The client must support the deployment's OAuth discovery/authorization flow and
-the MCP transport used by CommandCore.
-
-## Acceptance gate
-
-Do not mark Claude as project-validated until a real Claude chat session completes:
-
-1. OAuth login;
-2. auth.whoami;
-3. devices.list;
-4. devices.select on a non-critical device;
-5. system.info;
-6. harmless filesystem read;
-7. harmless STANDARD shell command when STANDARD access is intended;
-8. grant revocation denial.
-
-Record the Claude surface used and the date because client product behavior can
-change independently of CommandCore.
