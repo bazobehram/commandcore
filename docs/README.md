@@ -1,89 +1,68 @@
-# CommandCore documentation
+# CommandCore Documentation
 
-Start with the guides for your role. This repository contains both **current
-product documentation** and **dated engineering evidence**. Historical review
-notes are not installation instructions or evidence of current release status.
+**CommandCore is 100% free, unlimited, and open source (AGPLv3).** Connect your own Linux and Windows machines to ChatGPT, Claude, Cursor, VS Code, Google Antigravity, Codex CLI, or any MCP client — with per-device permissions you control from one workspace.
 
-## New users and self-hosters
+---
 
-1. [README and product walkthrough](../README.md) — what CommandCore does, real
-   ChatGPT/Browser examples, architecture, and a safe quick start
-2. [Installation](INSTALLATION.md) — server versus Agent, enrollment, upgrades,
-   and uninstall
-3. [Agent-assisted installation](AGENT_ASSISTED_INSTALL.md) — hand a constrained,
-   security-aware deployment task to an AI coding/operations agent
-4. [Self-hosting](SELF_HOSTING.md) and [deployment](DEPLOYMENT.md) — production-style
-   HTTPS/WSS, authentication, and server operations
-5. [Platform support](PLATFORM_SUPPORT.md) — supported, preview, and experimental
-   capabilities; do not interpret compilation as real-platform acceptance
-6. Managed Browser (retired pre-V1) — optional, operator-provisioned Browser and
-   its security/isolation requirements
+## Quick Start (2 Minutes)
 
-The **signed Agent download feed is not enabled by default**. A healthy server
-does not imply an installed Agent or authorized MCP client. Check the
-[installation readiness review](INSTALLATION_READINESS.md) for historical pitfalls,
-then verify the current release/deployment before following any dated findings.
+1. **Open your workspace:** Sign in at [commandcore.app/workspace/](https://commandcore.app/workspace/) (or self-host with [Docker](SELF_HOSTING.md)).
+2. **Connect a machine:** Click **Add device**, run the single Linux or Windows install command, and approve the verification code in your browser.
+3. **Connect your AI client:** Point any MCP client to **`https://commandcore.app/mcp/core`** and sign in via OAuth 2.1:
 
-## AI client setup
+```json
+{
+  "mcpServers": {
+    "commandcore": {
+      "url": "https://commandcore.app/mcp/core"
+    }
+  }
+}
+```
 
-- [Generic MCP client](clients/GENERIC_MCP.md)
-- [ChatGPT](clients/CHATGPT.md)
-- [Claude](clients/CLAUDE.md)
-- [Gemini](clients/GEMINI.md)
-- [Codex](clients/CODEX.md)
-- [OAuth and MCP](OAUTH_MCP.md)
+> Official MCP Registry ID: **`app.commandcore/commandcore`** · Zero API keys, zero device limits, zero paywalls.
 
-Client-product acceptance is distinct from protocol compatibility. Keep grants
-least-privileged, and never assume FULL_CONTROL is required by default.
+---
 
-## Contributors and forking
+## Connect Your AI Client
 
-- [Contributing and DCO sign-off](../CONTRIBUTING.md) — before your first PR
-- [Development and test commands](DEVELOPMENT.md)
-- [Agent instructions](../AGENTS.md) — operational boundaries for repository-aware
-  AI coding agents
-- [GitHub issue forms](../.github/ISSUE_TEMPLATE) and
-  [pull request template](../.github/PULL_REQUEST_TEMPLATE.md)
-- [Master roadmap](../ROADMAP.md), [CI device matrix](CI_DEVICE_MATRIX.md), [versioning](VERSIONING.md), and
-  [release process](RELEASE.md)
-- [Frontend transition](FRONTEND_TRANSITION.md) and [compatibility](COMPATIBILITY.md)
-- [Branding](BRANDING.md) and [licensing](LICENSING.md)
+| Client | Quick Setup | Detailed Guide |
+|---|---|---|
+| **Cursor** | [Add to Cursor (1-click)](https://cursor.com/en/install-mcp?name=commandcore&config=eyJ1cmwiOiJodHRwczovL2NvbW1hbmRjb3JlLmFwcC9tY3AvY29yZSJ9) or add URL to `~/.cursor/mcp.json` | [Cursor & VS Code Guide](clients/CURSOR_VSCODE.md) |
+| **VS Code & Copilot** | [Add to VS Code (1-click)](https://vscode.dev/redirect/mcp/install?name=commandcore&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fcommandcore.app%2Fmcp%2Fcore%22%7D) | [Cursor & VS Code Guide](clients/CURSOR_VSCODE.md) |
+| **Claude** | `Settings → Connectors → Add custom connector` → `https://commandcore.app/mcp/core` | [Claude Guide](clients/CLAUDE.md) |
+| **ChatGPT** | Official Plugin Store (In Review) · Works today as a custom MCP app with interactive cards | [ChatGPT Guide](clients/CHATGPT.md) |
+| **Google Antigravity & Gemini** | Add `https://commandcore.app/mcp/core` to `mcp_config.json` | [Gemini & Antigravity Guide](clients/GEMINI.md) |
+| **Codex CLI & Windsurf** | `codex mcp add` or paste the `mcp.json` snippet above | [Codex Guide](clients/CODEX.md) |
+| **Any MCP Client** | Streamable HTTP + OAuth 2.1 / PKCE discovery | [Generic MCP Guide](clients/GENERIC_MCP.md) |
 
-Security reports **must not** be placed in public issues. Read
-[SECURITY.md](../SECURITY.md) and use the private reporting route described there.
+---
 
-## Architecture, policy, and operation
+## Installation & Self-Hosting
 
-- [System architecture](ARCHITECTURE.md) and [Agent architecture](AGENT_ARCHITECTURE.md)
-- [MCP contract](MCP_CONTRACT.md) and [device protocol](DEVICE_PROTOCOL.md)
-- [Device enrollment](DEVICE_ENROLLMENT.md) and [permissions](PERMISSIONS.md)
-- [Security audit report](SECURITY_AUDIT.md), [security model](SECURITY_MODEL.md), [threat model](THREAT_MODEL.md), and
-  Browser security review (retired pre-V1)
-- [Operator guide](OPERATOR_GUIDE.md) and [observability](OBSERVABILITY.md)
-- [Agent updates](AGENT_UPDATE.md), [fleet rollouts](FLEET_ROLLOUTS.md),
-  and [managed job semantics](JOB_SEMANTICS.md)
-- [Release signing](RELEASE_SIGNING.md), [Linux installer verification](VERIFY_LINUX_INSTALLER.md),
-  and [release downloads](RELEASE_DOWNLOADS.md)
-- [Local activity](LOCAL_ACTIVITY.md) and [dependency licensing](DEPENDENCY_LICENSES.md)
+- [Self-Hosting with Docker](SELF_HOSTING.md) — run the exact same open-source server on your own domain with Caddy or Nginx
+- [Installation & Device Enrollment](INSTALLATION.md) — Linux and Windows native Rust agents, upgrades, and complete uninstall
+- [Platform Support](PLATFORM_SUPPORT.md) — supported OS architectures and capability matrix
+- [Deployment & Operations](DEPLOYMENT.md) — production HTTPS/WSS, TLS, and server operations
+- [OAuth 2.1 & MCP Security](OAUTH_MCP.md) — OIDC discovery, DCR, CIMD, and least-privilege scopes
 
-## Historical reviews, release evidence, and drafts
+---
 
-The following documents are retained for traceability, not as current release
-promises or recommended first steps:
+## Architecture, Security & Governance
 
-- [Public repository readiness — October 2026](PUBLICATION_READINESS.md):
-  **pre-publication snapshot**, written before this public repository existed
-- [Public release checklist](PUBLIC_RELEASE_CHECKLIST.md): includes one-time
-  initial publication tasks; apply recurring release gates to each new release
-- [Installation readiness — October 2026](INSTALLATION_READINESS.md):
-  historical findings; revalidate availability and supported features
-- [Validation evidence](VALIDATION_RESULTS.md), [GitHub setup](GITHUB_SETUP.md),
-  and [public MCP edge preflight](PUBLIC_MCP_EDGE_PREFLIGHT.md):
-  evidence and configuration tasks must be reconciled with current CI
-- [Operator legal review draft](LEGAL_OPERATOR_REVIEW_DRAFT.md):
-  **unapproved, not a privacy policy or terms of service**
-- [Private-only instance owner option](PRIVATE_INSTANCE_OWNER.md):
-  optional guidance, **not** a public/multi-user deployment setting
+- [System Architecture](ARCHITECTURE.md) and [Agent Architecture](AGENT_ARCHITECTURE.md)
+- [Device Enrollment](DEVICE_ENROLLMENT.md) and [Per-Device Permissions (`READ_ONLY`, `STANDARD`, `FULL_CONTROL`)](PERMISSIONS.md)
+- [MCP Contract](MCP_CONTRACT.md) and [Device Protocol](DEVICE_PROTOCOL.md)
+- [Security Model](SECURITY_MODEL.md), [Threat Model](THREAT_MODEL.md), and [Security Audit Report](SECURITY_AUDIT.md)
+- [Release Signing](RELEASE_SIGNING.md), [Linux Installer Verification](VERIFY_LINUX_INSTALLER.md), and [Release Downloads](RELEASE_DOWNLOADS.md)
+- [Operator Guide](OPERATOR_GUIDE.md), [Agent Updates](AGENT_UPDATE.md), and [Observability](OBSERVABILITY.md)
 
-If a dated note contradicts a current feature guide or the running release,
-prefer current source and CI evidence; open a documentation issue to reconcile it.
+---
+
+## Contributors & Source Code
+
+- [GitHub Repository & Walkthrough](https://github.com/bazobehram/commandcore)
+- [Contributing & DCO Sign-off](https://github.com/bazobehram/commandcore/blob/main/CONTRIBUTING.md)
+- [Development & Test Commands](DEVELOPMENT.md) · [Versioning](VERSIONING.md) · [Release Process](RELEASE.md)
+- [Branding](BRANDING.md) · [Licensing (AGPLv3)](LICENSING.md)
+- **Security reports:** Please use the private disclosure process in [SECURITY.md](https://github.com/bazobehram/commandcore/blob/main/SECURITY.md) rather than public issues.
