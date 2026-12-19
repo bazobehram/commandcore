@@ -7,66 +7,82 @@
 :root{
  color-scheme:light dark;
  font:12.5px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;
- --cc-bg:#fff;--cc-surface:#f5f6f8;--cc-text:#181a20;--cc-muted:#606774;--cc-border:#e2e5ec;
- --cc-accent:#3b82f6;
- --cc-ok-bg:#eaf7f0;--cc-ok-fg:#157a49;--cc-ok-bd:#bfe8d1;
- --cc-run-bg:#eaf2ff;--cc-run-fg:#1d5fd6;--cc-run-bd:#c2d9ff;
- --cc-err-bg:#fdeeee;--cc-err-fg:#c4323b;--cc-err-bd:#f5c2c6;
+ --bg:#f6f7f9;--sf:#edeff3;--tx:#1c1f26;--mt:#5a6270;--bd:#d8dce4;--ac:#2563eb;
+ --ob:#e7f6ee;--of:#147547;--od:#b7e4cc;
+ --rb:#e8f1ff;--rf:#1c5bd1;--rd:#bed6ff;
+ --eb:#fdeeee;--ef:#c4323b;--ed:#f5c2c6;
 }
 @media(prefers-color-scheme:dark){
  :root:not([data-theme=light]){
-  --cc-bg:#14161a;--cc-surface:#1c1f26;--cc-text:#eceef2;--cc-muted:#9aa1ae;--cc-border:#2a2f3a;
-  --cc-ok-bg:rgba(48,209,88,.14);--cc-ok-fg:#5ce082;--cc-ok-bd:rgba(48,209,88,.28);
-  --cc-run-bg:rgba(59,130,246,.16);--cc-run-fg:#7ab3ff;--cc-run-bd:rgba(59,130,246,.32);
-  --cc-err-bg:rgba(255,92,114,.15);--cc-err-fg:#ff8495;--cc-err-bd:rgba(255,92,114,.3);
+  --bg:#23262d;--sf:#2b2f38;--tx:#f0f2f6;--mt:#a4acb9;--bd:#3a404d;--ac:#60a5fa;
+  --ob:#1b3326;--of:#6ee797;--od:#2a573e;
+  --rb:#1c2d47;--rf:#8ec5ff;--rd:#2f4e7d;
+  --eb:#3a1d22;--ef:#ff8a9b;--ed:#642e38;
  }
 }
 :root[data-theme=dark]{
  color-scheme:dark;
- --cc-bg:#14161a;--cc-surface:#1c1f26;--cc-text:#eceef2;--cc-muted:#9aa1ae;--cc-border:#2a2f3a;
- --cc-ok-bg:rgba(48,209,88,.14);--cc-ok-fg:#5ce082;--cc-ok-bd:rgba(48,209,88,.28);
- --cc-run-bg:rgba(59,130,246,.16);--cc-run-fg:#7ab3ff;--cc-run-bd:rgba(59,130,246,.32);
- --cc-err-bg:rgba(255,92,114,.15);--cc-err-fg:#ff8495;--cc-err-bd:rgba(255,92,114,.3);
+ --bg:#23262d;--sf:#2b2f38;--tx:#f0f2f6;--mt:#a4acb9;--bd:#3a404d;--ac:#60a5fa;
+ --ob:#1b3326;--of:#6ee797;--od:#2a573e;
+ --rb:#1c2d47;--rf:#8ec5ff;--rd:#2f4e7d;
+ --eb:#3a1d22;--ef:#ff8a9b;--ed:#642e38;
 }
 :root[data-theme=light]{color-scheme:light}
+@keyframes ccFlash{0%{box-shadow:inset 0 0 0 2px rgba(96,165,250,.6)}100%{box-shadow:inset 0 0 0 0 rgba(96,165,250,0)}}
+@keyframes ccPulse{0%,100%{opacity:1}50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.cc-flash,#status[data-state=running]::before{animation:none!important}}
 *{box-sizing:border-box}
-body{margin:0;padding:0;background:var(--color-background-primary,var(--cc-bg));color:var(--color-text-primary,var(--cc-text));min-width:0;-webkit-font-smoothing:antialiased}
-#card{border:0;border-radius:0;overflow:hidden;box-shadow:none}
-#bar{display:flex;align-items:center;gap:8px;padding:10px 13px}
-#mark{height:22px;width:22px;flex:none;display:grid;place-items:center;background:var(--color-background-secondary,var(--cc-surface));border:1px solid var(--color-border-primary,var(--cc-border));border-radius:6px;color:var(--cc-accent)}
-#heading{font-size:13px;font-weight:650;letter-spacing:-.01em;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#status{flex:none;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--color-background-secondary,var(--cc-surface));color:var(--color-text-secondary,var(--cc-muted));border:1px solid var(--color-border-primary,var(--cc-border));font-variant-numeric:tabular-nums}
+body{margin:0;padding:0;background:var(--bg);color:var(--tx);min-width:0;-webkit-font-smoothing:antialiased}
+#card{border:0;border-radius:0;overflow:hidden;box-shadow:none;transition:box-shadow .25s ease}
+#card.cc-flash{animation:ccFlash .85s ease-out}
+#bar{display:flex;align-items:flex-start;gap:9px;padding:10px 13px}
+#mark{height:22px;width:22px;margin-top:1px;flex:none;display:grid;place-items:center;background:var(--sf);border:1px solid var(--bd);border-radius:6px;color:var(--ac)}
+#head-col{flex:1;min-width:0;display:grid;gap:3px}
+#head-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+#heading{font-size:13px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.chip{font:10.5px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mt);background:var(--sf);border:1px solid var(--bd);border-radius:5px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;font-variant-numeric:tabular-nums}
+#updated{font-size:10px;font-weight:600;padding:1px 6px;border-radius:99px;background:var(--rb);color:var(--rf);border:1px solid var(--rd);white-space:nowrap}
+#cmd-preview{font:11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status{flex:none;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--sf);color:var(--mt);border:1px solid var(--bd);font-variant-numeric:tabular-nums}
 #status::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.85}
-#status[data-state=ok]{background:var(--cc-ok-bg);color:var(--cc-ok-fg);border-color:var(--cc-ok-bd)}
-#status[data-state=running]{background:var(--cc-run-bg);color:var(--cc-run-fg);border-color:var(--cc-run-bd)}
-#status[data-state=error]{background:var(--cc-err-bg);color:var(--cc-err-fg);border-color:var(--cc-err-bd)}
-#details{border-top:1px solid var(--color-border-primary,var(--cc-border));margin:0}
-summary{list-style:none;cursor:pointer;padding:8px 13px;display:flex;gap:8px;align-items:center;user-select:none}
+#status[data-state=ok]{background:var(--ob);color:var(--of);border-color:var(--od)}
+#status[data-state=running]{background:var(--rb);color:var(--rf);border-color:var(--rd)}
+#status[data-state=running]::before{animation:ccPulse 1.3s ease-in-out infinite}
+#status[data-state=error]{background:var(--eb);color:var(--ef);border-color:var(--ed)}
+#details{border-top:1px solid var(--bd);margin:0}
+summary{list-style:none;cursor:pointer;padding:7px 13px;display:flex;gap:8px;align-items:center;background:var(--sf);user-select:none;min-height:30px}
 summary::-webkit-details-marker{display:none}
-summary:focus-visible{outline:2px solid var(--cc-accent);outline-offset:-2px}
-#device{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-secondary,var(--cc-muted));font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-#toggle{font-size:11px;font-weight:550;color:var(--color-text-secondary,var(--cc-muted));white-space:nowrap}
-#details[open] #toggle{color:var(--color-text-primary,var(--cc-text))}
-#body{padding:0 13px 12px}
-#terminal{background:#0d1016;color:#e3e8f0;border:1px solid #232936;padding:11px 12px;border-radius:9px;overflow:auto;max-height:240px}
+summary:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+#device{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mt);font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#toggle{font-size:11px;font-weight:550;color:var(--mt);white-space:nowrap}
+#details[open] #toggle{color:var(--tx)}
+#body{padding:10px 13px 12px;border-top:1px solid var(--bd)}
+#terminal{background:#181b21;color:#e3e8f0;border:1px solid #343945;padding:11px 12px;border-radius:9px;overflow:auto;max-height:240px}
 #prompt{font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#8ee4af;white-space:pre-wrap;overflow-wrap:anywhere}
-#output-block{border-top:1px solid #262d3a;margin-top:10px;padding-top:9px}
+#output-block{border-top:1px solid #2b313e;margin-top:10px;padding-top:9px}
 #output-label,#command-label{font:700 9.5px/1.4 -apple-system,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#8c96a8;margin-bottom:5px}
 [hidden]{display:none!important}
-#preview-note{font-size:11px;color:var(--color-text-secondary,var(--cc-muted));margin:8px 0}
+#preview-note{font-size:11px;color:var(--mt);margin:8px 0}
 pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:11.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 #err{color:#ff94a2}
 dl{display:grid;grid-template-columns:82px minmax(0,1fr);gap:5px 10px;margin:10px 0 0;font-size:11.5px}
-dt{color:var(--color-text-secondary,var(--cc-muted))}
+dt{color:var(--mt)}
 dd{margin:0;font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-#note{font-size:11px;color:var(--color-text-secondary,var(--cc-muted));margin-top:9px}
+#note{font-size:11px;color:var(--mt);margin-top:9px}
 </style>
 </head>
 <body>
 <section id="card" aria-label="CommandCore shell execution">
- <div id="bar"><span id="mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 5 7 8 3 11"/><line x1="8.5" y1="11" x2="13" y2="11"/></svg></span><strong id="heading">Shell execution</strong><span id="status">Waiting…</span></div>
+ <div id="bar">
+  <span id="mark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 5 7 8 3 11"/><line x1="8.5" y1="11" x2="13" y2="11"/></svg></span>
+  <div id="head-col">
+   <div id="head-row"><strong id="heading">Shell execution</strong><span id="dur-chip" class="chip" hidden></span><span id="updated" hidden>Updated</span></div>
+   <div id="cmd-preview" hidden></div>
+  </div>
+  <span id="status">Waiting…</span>
+ </div>
  <details id="details">
-  <summary><span id="device">Authorized device</span><span id="toggle">Details ▾</span></summary>
+  <summary><span id="device">Authorized device</span><span id="toggle">Show details ▾</span></summary>
   <div id="body">
    <div id="terminal"><div id="command-block"><div id="command-label">Command</div><div id="prompt">$ [command pending]</div></div><div id="output-block"><div id="output-label">Output</div><pre id="out">Running or waiting for result…</pre><pre id="err" hidden></pre></div></div>
    <div id="preview-note" hidden>Loading command preview…</div>
@@ -81,31 +97,33 @@ dd{margin:0;font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;o
 // MCP Apps bridge: the host waits for this handshake before tool results.
 // No server-side command is executed by this read-only terminal app.
 const initId="commandcore-shell-init-1";
-let ready=false,lastHeight=0;
+const by=id=>document.getElementById(id);
+let ready=false,lastHeight=0,flashTimer=null,loadingPreview=false;
 function applyTheme(ctx){
  if(!ctx||typeof ctx!=="object")return;
- const theme=ctx.theme;
- if(theme==="dark"||theme==="light")document.documentElement.dataset.theme=theme;
- const vars=ctx.styles?.variables;
- if(vars&&typeof vars==="object"){
-  for(const [k,val] of Object.entries(vars)){
-   if(/^--(?:color|font|border-radius)-[a-z0-9-]+$/i.test(k)&&typeof val==="string"&&val.length<120&&!/url\s*\(/i.test(val)){
-    document.documentElement.style.setProperty(k,val);
-   }
-  }
- }
+ if(ctx.theme==="dark"||ctx.theme==="light")document.documentElement.dataset.theme=ctx.theme;
+}
+function syncToggleLabel(){
+ const open=by("details").open;
+ by("toggle").textContent=open?"Hide details ▴":(loadingPreview?"Loading · Show details ▾":"Show details ▾");
+}
+function flashChange(){
+ const c=by("card");
+ c.classList.remove("cc-flash");void c.offsetWidth;c.classList.add("cc-flash");
+ by("updated").hidden=false;
+ clearTimeout(flashTimer);flashTimer=setTimeout(()=>{by("updated").hidden=true;},1800);
 }
 function reportHeight(){
  if(document.hidden)return;
- const height=Math.ceil(document.getElementById("card").getBoundingClientRect().height);
+ const height=Math.ceil(by("card").getBoundingClientRect().height);
  if(!height||height===lastHeight)return;
  lastHeight=height;
  if(ready)window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/size-changed",params:{height}},"*");
  try{window.openai?.notifyIntrinsicHeight?.(height);}catch{}
 }
-if(typeof ResizeObserver==="function")new ResizeObserver(reportHeight).observe(document.getElementById("card"));
+if(typeof ResizeObserver==="function")new ResizeObserver(reportHeight).observe(by("card"));
 document.addEventListener("visibilitychange",reportHeight);
-document.getElementById("details").addEventListener("toggle",reportHeight);
+by("details").addEventListener("toggle",()=>{syncToggleLabel();reportHeight();});
 function hostMessage(event){
  if(event.source!==window.parent)return;
  const msg=event.data;
@@ -127,12 +145,11 @@ window.addEventListener("message",hostMessage);
 if(window.openai?.theme)applyTheme({theme:window.openai.theme});
 window.parent.postMessage({
  jsonrpc:"2.0",id:initId,method:"ui/initialize",
- params:{protocolVersion:"2026-01-26",appInfo:{name:"CommandCore shell terminal",version:"1.3.0"},appCapabilities:{}}
+ params:{protocolVersion:"2026-01-26",appInfo:{name:"CommandCore shell terminal",version:"1.4.0"},appCapabilities:{}}
 },"*");
-const by=id=>document.getElementById(id);
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 let bound=null;
-let seenCard=false,lastCard="";
+let seenCard=false,lastCard="",hadRender=false;
 let pendingTimer=null;
 function unwrap(raw){
  if(!raw||typeof raw!=="object")return null;
@@ -150,6 +167,10 @@ function unwrap(raw){
   (x.activity_step?.tool==="shell.exec"||x.shell_card?.operation_id);
  return v.find(x=>valid(x)&&x.shell_card?.operation_id)||v.find(valid)||null;
 }
+function firstLine(s,max=90){
+ const line=String(s||"").split(/\r?\n/).map(x=>x.trim()).find(Boolean)||"";
+ return line.length>max?line.slice(0,max-1)+"…":line;
+}
 function render(raw){
  const v=unwrap(raw);if(!v)return;
  const step=v.activity_step||{},card=v.shell_card||null;
@@ -166,40 +187,52 @@ function render(raw){
  const st=by("status");
  st.textContent=exitCode===null?"Running":"Exit "+exitCode;
  st.dataset.state=exitCode===null?"running":exitCode===0?"ok":"error";
- by("device").textContent=card?.device||step.device||"Authorized device";
+ const devName=card?.device||step.device||"Authorized device";
  by("exit").textContent=exitCode===null?"—":String(exitCode);
  const ms=card?.duration_ms??step.duration_ms;
- if(Number.isFinite(ms))by("duration").textContent=ms>=1000?(ms/1000).toFixed(1)+" s":String(Math.round(ms))+" ms";
+ if(Number.isFinite(ms)){
+  const durStr=ms>=1000?(ms/1000).toFixed(1)+" s":String(Math.round(ms))+" ms";
+  by("duration").textContent=durStr;
+  by("dur-chip").textContent=durStr;
+  by("dur-chip").hidden=false;
+ }
  if(!card){
+  loadingPreview=true;
+  by("device").textContent=devName;
   by("prompt").textContent="$ Loading command details…";
   by("terminal").hidden=false;
   by("preview-note").hidden=false;
   by("preview-note").textContent="Loading command preview…";
   by("output-block").hidden=true;
-  by("toggle").textContent="Loading · Details ▾";
+  syncToggleLabel();
   if(!pendingTimer){
    const expected=operationId;
    pendingTimer=setTimeout(()=>{
     if(!seenCard&&bound===expected){
+     loadingPreview=false;
      by("preview-note").textContent="Command details unavailable in this result.";
-     by("toggle").textContent="Details ▾";
+     syncToggleLabel();
     }
    },1800);
   }
+  hadRender=true;
   reportHeight();
   return;
  }
  const signature=[card.command,card.command_visibility,card.preview_reason,card.stdout,card.stderr,card.truncated,exitCode];
  if(seenCard&&signature.every((value,i)=>lastCard[i]===value))return;
+ const changed=hadRender;
  lastCard=signature;
- seenCard=true;
+ seenCard=true;hadRender=true;loadingPreview=false;
  if(pendingTimer){clearTimeout(pendingTimer);pendingTimer=null;}
  const command=typeof card.command==="string"?card.command:"";
- const visibility=card.command_visibility||
-  (command?"visible":"unavailable");
+ const visibility=card.command_visibility||(command?"visible":"unavailable");
  const show=Boolean(command)&&(visibility==="visible"||visibility==="redacted"||visibility==="shortened");
  by("prompt").textContent=show?"$ "+command:"";
  by("terminal").hidden=!show;
+ const previewLine=show?firstLine(command,96):"";
+ by("cmd-preview").textContent=previewLine?"$ "+previewLine:"";
+ by("cmd-preview").hidden=!previewLine;
  let note="";
  if(visibility==="redacted")note="Credential-like values masked; command output hidden.";
  else if(visibility==="shortened")note="Long command: excerpt shown. Remaining script and output omitted for safety.";
@@ -221,7 +254,6 @@ function render(raw){
  else if(!show)note="Command preview unavailable in this result.";
  by("preview-note").textContent=note;
  by("preview-note").hidden=!note;
- by("toggle").textContent="Details ▾";
 
  const outputAllowed=visibility==="visible"&&show;
  const stdout=outputAllowed&&typeof card.stdout==="string"?card.stdout:"";
@@ -231,6 +263,11 @@ function render(raw){
  by("err").textContent=stderr?"stderr:\n"+stderr:"";
  by("err").hidden=!stderr;
  by("note").hidden=card.truncated!==true;
+ const outSummary=outputAllowed&&stdout?firstLine(stdout,52):"";
+ const outLines=outputAllowed&&stdout?stdout.trim().split(/\r?\n/).length:0;
+ by("device").textContent=outSummary?(devName+" · "+outSummary+(outLines>1?" ("+outLines+" lines)":"")):devName;
+ syncToggleLabel();
+ if(changed)flashChange();
  reportHeight();
 }
 window.addEventListener("openai:set_globals",e=>{

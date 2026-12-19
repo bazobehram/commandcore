@@ -110,7 +110,25 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   await cardHost.waitForFunction(()=>window.inited,null,{timeout:5000});
   const shellBg=await receiptFrame.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor);
   assert.notEqual(shellBg,'rgb(255, 255, 255)','shell-compact dark mode must not stay white');
+  assert.notEqual(shellBg,'rgb(0, 0, 0)','shell-compact dark mode uses neutral gray, not pitch black');
+  await cardHost.evaluate(()=>{
+   const f=document.getElementById('f');
+   const op='12345678-1234-4234-8234-123456789abc';
+   f.contentWindow.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{structuredContent:{shell_card:{operation_id:op,command:'git status -s',command_visibility:'visible',status:'completed',exit_code:0,device:'fixture-node',duration_ms:42,stdout:'M app.py\n'}}}},'*');
+  });
+  await receiptFrame.locator('#cmd-preview').waitFor({state:'visible',timeout:5000});
+  assert.equal(await receiptFrame.locator('#cmd-preview').textContent(),'$ git status -s');
+  assert.equal(await receiptFrame.locator('#toggle').textContent(),'Show details ▾');
+  await receiptFrame.locator('#details summary').click();
+  await receiptFrame.locator('#toggle').filter({hasText:'Hide details ▴'}).waitFor({timeout:5000});
+  await cardHost.evaluate(()=>{
+   const f=document.getElementById('f');
+   const op='12345678-1234-4234-8234-123456789abc';
+   f.contentWindow.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{structuredContent:{shell_card:{operation_id:op,command:'git status -s',command_visibility:'visible',status:'completed',exit_code:0,device:'fixture-node',duration_ms:55,stdout:'M app.py\nM ui.html\n'}}}},'*');
+  });
+  await receiptFrame.locator('#out').filter({hasText:'M ui.html'}).waitFor({timeout:5000});
+  assert.equal(await receiptFrame.locator('#details').evaluate(e=>e.open),true,'open shell card must stay open on output update');
   await cardHost.close();
-  console.log('PASS live task card + dark-mode receipt & shell cards + auto-height');
+  console.log('PASS live task card + neutral-gray receipt & shell cards + sticky open + auto-height');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
