@@ -11,9 +11,18 @@ function setError() {
   statusNode.textContent = 'Could not complete this request. Restart the connection from CommandCore.';
   statusNode.classList.add('error');
 }
+const BLOCKED_SCHEMES = new Set(['javascript:','data:','vbscript:','file:','blob:','about:','mailto:','tel:','ws:','wss:','ftp:']);
+function isAllowedRedirect(target) {
+  if (target.username || target.password) return false;
+  if (target.protocol === 'https:') return true;
+  if (target.protocol === 'http:') {
+    return target.hostname === 'localhost' || target.hostname === '127.0.0.1' || target.hostname === '[::1]';
+  }
+  return !BLOCKED_SCHEMES.has(target.protocol);
+}
 function redirectTo(value) {
   const target = new URL(value, location.origin);
-  if (target.protocol !== 'https:' || target.username || target.password) throw Error('Unsafe redirect');
+  if (!isAllowedRedirect(target)) throw Error('Unsafe redirect');
   location.assign(target.href);
 }
 const hasSignedRequest = params.has('sig') && params.has('client_id');
