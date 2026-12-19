@@ -1,30 +1,31 @@
-# Gemini
+# Gemini & Google Antigravity
 
-Status: **REMOTE MCP TARGET; PROJECT LIVE ACCEPTANCE PENDING**.
+Status: **LIVE** (Streamable HTTP Remote MCP + Antigravity Plugin).
 
-CommandCore contains no Gemini-specific server or Agent assumptions. Use a Gemini
-surface that supports remote MCP and connect the deployment endpoint:
+CommandCore connects to **Google Antigravity** (App, IDE, and `agy` CLI) and any Gemini client that supports remote Streamable HTTP MCP servers with OAuth 2.1 + PKCE.
 
-~~~text
-https://commandcore.example.com/mcp
-~~~
+## Google Antigravity
 
-Gemini CLI or a Gemini chat surface may have different connector and OAuth
-configuration. Follow the current client documentation rather than baking
-client-specific assumptions into CommandCore.
+Configure the `commandcore` remote MCP server in your Antigravity plugin or `mcp_config.json`:
 
-## Acceptance gate
+```json
+{
+  "mcpServers": {
+    "commandcore": {
+      "serverUrl": "https://commandcore.app/mcp/core"
+    }
+  }
+}
+```
 
-A Gemini integration is project-validated only after a real client completes:
+Replace `https://commandcore.app/mcp/core` with your own deployment URL if self-hosting.
 
-1. OAuth login;
-2. auth.whoami;
-3. devices.list;
-4. devices.select on a non-critical device;
-5. system.info;
-6. harmless filesystem read;
-7. harmless STANDARD shell command when intended;
-8. explicit revocation denial.
+## Gemini CLI / Generic Gemini Surfaces
 
-Keep Gemini-specific registration details in this client guide. Do not add
-Gemini-specific shortcuts to the CommandCore authorization model.
+Point any remote-MCP-capable Gemini client at:
+
+```text
+https://commandcore.app/mcp/core
+```
+
+CommandCore supports both **Dynamic Client Registration (RFC 7591, PKCE-only)** and **Client ID Metadata Documents (CIMD)** via `/.well-known/oauth-protected-resource` discovery.

@@ -36,8 +36,10 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{o
 html[data-theme="dark"] .brand-pane{
   background:radial-gradient(ellipse at 85% 78%,rgba(104,142,202,.18),transparent 54%),linear-gradient(142deg,#131c2e 0%,#101726 58%,#0d1422 100%)}
 .brand,.mobile-brand,.simple-brand{display:inline-flex;align-items:center;gap:11px;font-weight:760;letter-spacing:-.045em;color:var(--text-strong)}
+.brand b,.mobile-brand b,.simple-brand b{color:#0a8a75;font-weight:inherit}
+html[data-theme="dark"] .brand b,html[data-theme="dark"] .mobile-brand b,html[data-theme="dark"] .simple-brand b{color:#00e5be}
 .brand{font-size:20px}.mobile-brand{display:none;font-size:18px;margin-bottom:24px}.simple-brand{font-size:19px;margin-bottom:26px}
-.brand img,.mobile-brand img,.simple-brand img,.card-symbol img{display:block;object-fit:contain}
+.brand img,.mobile-brand img,.simple-brand img,.card-symbol img{display:block;object-fit:contain;border-radius:50%}
 .brand img{width:40px;height:40px}.mobile-brand img{width:34px;height:34px}.simple-brand img{width:36px;height:36px}.card-symbol img{width:34px;height:34px}
 .hero{max-width:460px;margin:48px 0}
 .hero-label,.eyebrow{display:inline-flex;align-items:center;gap:9px;font-size:10px;font-weight:750;letter-spacing:2px;color:var(--accent);text-transform:uppercase}
