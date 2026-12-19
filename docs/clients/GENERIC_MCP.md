@@ -1,18 +1,28 @@
 # Generic MCP clients
 
-CommandCore exposes one remote MCP endpoint for all supported clients:
+## Endpoint
+
+CommandCore exposes remote MCP endpoints for all supported clients:
 
 ~~~text
 https://commandcore.example.com/mcp
+https://commandcore.example.com/mcp/core
 ~~~
 
-Replace the example host with the deployment's URL.
+Replace the example host with the deployment's URL. Use `/mcp/core` for the
+compact daily tool surface or `/mcp` for the full surface.
 
 ## Requirements
 
-A client must support the MCP transport exposed by the CommandCore server and the
-deployment's authorization method. Production internet-facing deployments should
-use HTTPS and OAuth/OIDC.
+A client must support the MCP Streamable HTTP POST transport exposed by the
+CommandCore server and the deployment's authorization method. Production
+internet-facing deployments should use HTTPS and OAuth/OIDC.
+
+During `initialize`, the server returns an `Mcp-Session-Id` header. Clients
+that echo `Mcp-Session-Id` (or pass `io.modelcontextprotocol/sessionId` in
+`params._meta`) automatically receive conversation-scoped operation tracking
+and live execution history without any client-specific extensions. Non-UI
+clients can invoke device tools directly without opening UI cards.
 
 ## Minimum acceptance
 

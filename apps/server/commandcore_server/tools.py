@@ -1223,6 +1223,7 @@ class ToolService:
         device_id: str | None = None
         execution_id: str | None = None
         managed_process_id: str | None = None
+        timeline_stats: dict[str, Any] | None = None
         status = "ok"
         exit_code: int | None = None
         source_token = source.set(
@@ -1424,7 +1425,9 @@ class ToolService:
                     raise ToolError(str(exc).strip("'")) from exc
                 self.live_activity.set_device(live_key, device["id"])
                 if getattr(self, "timeline", None) is not None:
-                    self.timeline.device(live_key, device["id"])
+                    self.timeline.device(
+                        live_key, device["id"], device_name=device.get("display_name")
+                    )
                 sel = self.db.create_selection(
                     principal.subject, device["id"], self.selection_ttl_seconds
                 )
@@ -1448,7 +1451,9 @@ class ToolService:
             device_id = device["id"]
             self.live_activity.set_device(live_key, device_id)
             if getattr(self, "timeline", None) is not None:
-                self.timeline.device(live_key, device_id)
+                self.timeline.device(
+                    live_key, device_id, device_name=device.get("display_name")
+                )
             if device["status"] != "online":
                 raise ToolError("device_offline")
             effective_profile = self._effective_device_profile(principal, device)
@@ -1542,6 +1547,66 @@ class ToolService:
                 "output_capture": result.output_capture,
                 "summary": f"{name} on {device['display_name']}: {result.status}",
             }
+            if name == "shell.exec" and getattr(self, "timeline", None) is not None:
+                if result.stdout:
+                    self.timeline.output(live_key, "stdout", result.stdout)
+                if result.stderr:
+                    self.timeline.output(live_key, "stderr", result.stderr)
+            if (
+                name == "process.output"
+                and getattr(self, "timeline", None) is not None
+                and isinstance(forwarded.get("process_id"), str)
+            ):
+                proc_id = forwarded["process_id"]
+                offset = (
+                    forwarded.get("offset")
+                    if type(forwarded.get("offset")) is int
+                    else 0
+                )
+                out_chunk = (
+                    result.result.get("stdout")
+                    if isinstance(result.result, dict)
+                    and isinstance(result.result.get("stdout"), str)
+                    else result.stdout
+                )
+                err_chunk = (
+                    result.result.get("stderr")
+                    if isinstance(result.result, dict)
+                    and isinstance(result.result.get("stderr"), str)
+                    else result.stderr
+                )
+                if out_chunk:
+                    self.timeline.process_output(
+                        principal,
+                        host_session,
+                        proc_id,
+                        "stdout",
+                        out_chunk,
+                        offset=offset,
+                    )
+                if err_chunk:
+                    self.timeline.process_output(
+                        principal,
+                        host_session,
+                        proc_id,
+                        "stderr",
+                        err_chunk,
+                        offset=offset,
+                    )
+            if (
+                name == "process.stop"
+                and result.status in {"ok", "completed"}
+                and getattr(self, "timeline", None) is not None
+            ):
+                self.timeline.mark_process_stopped(
+                    principal, host_session, forwarded.get("process_id")
+                )
+            if name in {"fs.write", "fs.patch"} and isinstance(result.result, dict):
+                timeline_stats = {
+                    k: result.result[k]
+                    for k in ("bytes_written", "replacements")
+                    if type(result.result.get(k)) is int
+                }
             if name == "process.start" and result.status in {
                 "ok",
                 "started",
@@ -1611,6 +1676,7 @@ class ToolService:
                         status=status,
                         exit_code=exit_code,
                         duration_ms=duration_ms,
+                        stats=timeline_stats,
                     )
                     if managed_process_id:
                         timeline.attach_process(live_key, managed_process_id)

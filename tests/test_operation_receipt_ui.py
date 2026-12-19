@@ -84,13 +84,18 @@ class ReceiptTests(unittest.IsolatedAsyncioTestCase):
             "devices.select",
             "system.info",
             "system.metrics",
-            "fs.read",
             "fs.write",
-            "git.status",
             "process.start",
-            "docker.ps",
         ):
             self.assertEqual(self.h.ui_specs[name][0], m.RECEIPT_UI_URI, name)
+        for name in (
+            "fs.read",
+            "git.status",
+            "docker.ps",
+            "process.status",
+            "process.list",
+        ):
+            self.assertNotIn(name, self.h.ui_specs)
         self.assertNotIn("shell.exec", m.RECEIPT_TOOLS)
         self.assertNotIn("activity.feed", self.h.ui_specs)
         for name in ("devices.list", "system.metrics"):
@@ -175,6 +180,7 @@ class ReceiptTests(unittest.IsolatedAsyncioTestCase):
             b.get("_meta", {}).get("ui", {}).get("resourceUri"), m.SHELL_UI_URI
         )
         self.assertNotIn("_ui_receipt", b["structuredContent"])
+        self.assertNotIn("commandcore/viewer", b["_meta"])
 
     async def test_failed_device_request_retains_receipt(self):
         self.h._call_tools = AsyncMock(

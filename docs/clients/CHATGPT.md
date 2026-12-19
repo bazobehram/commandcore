@@ -1,6 +1,6 @@
 # ChatGPT
 
-Status: **LIVE VALIDATED** against a real remote CommandCore deployment.
+Previous remote acceptance is recorded below. Recheck each release on desktop and mobile.
 
 CommandCore treats ChatGPT as one MCP client, not as an architectural dependency.
 
@@ -81,3 +81,21 @@ can change independently of CommandCore.
 10. Revoke the device grant and verify access is denied.
 
 Never use production FULL_CONTROL as the first integration test.
+
+
+## Live progress and release checks
+
+For multi-step tasks, call `commandcore.watch` once before the first device
+action. Keep the returned task ID for `commandcore.finish` after the last action.
+The server associates calls through verified conversation context. If the host
+cannot supply that context, keep the authorized tool results and report progress
+in chat. Never use the account feed as a substitute or replay a command to
+recover a missing card. A single command can use `shell.exec` directly.
+
+The host controls placement and may still mount a tool's static template.
+Refresh tool discovery after deployment. Check both the first step and the final
+summary, including switching apps, collapsing a terminal during updates, and
+reopening a long conversation. Record the client build, model, viewport and
+observed card timing. Use a fresh test account to connect, list devices,
+disconnect and reconnect on desktop and Android. Confirm that a completed
+task stays quiet when restored. Browser fixtures cover bridge behavior only.

@@ -24,7 +24,9 @@ Required environment:
 - `COMMANDCORE_IDENTITY_ORIGIN`: canonical HTTPS origin, with no path.
 - `COMMANDCORE_IDENTITY_STATE`: absolute dedicated state directory.
 - `COMMANDCORE_IDENTITY_PORT`: loopback listener, defaults to 43117.
-- `COMMANDCORE_IDENTITY_CIMD_CLIENTS`: exact reviewed CIMD client URL allowlist.
+- `COMMANDCORE_IDENTITY_CIMD_CLIENTS`: exact reviewed CIMD client URL allowlist (automatically includes reviewed Claude MCP metadata URLs when configured).
+- `COMMANDCORE_IDENTITY_CIMD_POLICY`: optional `allowlist` (default) or `public` (permits public HTTPS CIMD URLs while blocking non-HTTPS, IP literals, userinfo, custom ports, root paths, and private/reserved TLDs).
+- `COMMANDCORE_IDENTITY_ALLOW_PUBLIC_DCR`: optional `true` to enable unauthenticated RFC 7591 PKCE-only dynamic client registration for MCP clients such as Cursor, Codex, and generic MCP connectors (defaults to `false`).
 - Optional Google client ID and secret file path:
   `COMMANDCORE_IDENTITY_GOOGLE_CLIENT_ID` and
   `COMMANDCORE_IDENTITY_GOOGLE_CLIENT_SECRET_FILE`. Neither is supplied here.
