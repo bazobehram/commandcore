@@ -86,11 +86,12 @@ window.addEventListener("openai:set_globals",event=>{
  readViewer(g?.toolOutput);readViewer(g?.toolResponseMetadata?.mcp_tool_result);
 });
 const native=typeof window.openai?.callTool==="function";
-bridgeReady=native?Promise.resolve():rpc("ui/initialize",{
+const mcpHandshake=rpc("ui/initialize",{
  protocolVersion:"2026-01-26",
  appInfo:{name:"CommandCore Live Execution",version:"0.1.0"},
  appCapabilities:{availableDisplayModes:["inline"]}
-}).then(()=>window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"},"*"));
+}).then(()=>window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}},"*")).catch(err=>{if(!native)throw err;});
+bridgeReady=native?Promise.resolve():mcpHandshake;
 bridgeReady.catch(()=>setStatus("Host unavailable",false));
 async function callTool(name,args){await bridgeReady;return native?window.openai.callTool(name,args):rpc("tools/call",{name,arguments:args});}
 function readViewer(data){

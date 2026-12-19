@@ -55,6 +55,26 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
   await p.waitForTimeout(1800);
   assert.equal(await p.evaluate(()=>window.polls),countAtHide,'pagehide stops polling');
   assert.deepEqual(errors,[]);
-  console.log('PASS live task card: compact default, 30-row cap, clickable redacted output, open state preserved across polls, Stop button, pagehide');
+  // Verify MCP Apps ui/initialize -> ui/notifications/initialized runs even when window.openai.callTool exists.
+  const host=await browser.newPage({viewport:{width:390,height:640}});
+  await host.setContent('<iframe id="f" title="CommandCore"></iframe>');
+  await host.evaluate(()=>{
+   window.handshake=[];
+   window.addEventListener('message',e=>{
+    const f=document.getElementById('f');
+    if(e.source!==f.contentWindow||!e.data||e.data.jsonrpc!=='2.0')return;
+    window.handshake.push(e.data.method);
+    if(e.data.method==='ui/initialize'){
+     f.contentWindow.postMessage({jsonrpc:'2.0',id:e.data.id,result:{protocolVersion:'2026-01-26',hostCapabilities:{}}},'*');
+    }
+   });
+  });
+  const fs=require('node:fs'),path=require('node:path');
+  const html=fs.readFileSync(path.join(process.env.COMMANDCORE_UI_FIXTURES,'task-rendered.html'),'utf8')
+   .replace('<head>','<head><script>window.openai={callTool:async()=>({structuredContent:{}}),toolOutput:{task_id:"12345678-1234-4234-8234-123456789abc",task:{id:"12345678-1234-4234-8234-123456789abc",total:1,running:0,failed:0,ended:10,last_tool:"shell.exec"}}};<\/script>');
+  await host.locator('#f').evaluate((el,doc)=>{el.srcdoc=doc;},html);
+  await host.waitForFunction(()=>window.handshake.includes('ui/initialize')&&window.handshake.includes('ui/notifications/initialized'),null,{timeout:5000});
+  await host.close();
+  console.log('PASS live task card: compact default, 30-row cap, clickable redacted output, open state preserved across polls, Stop button, pagehide, and dual-host ui/initialize handshake');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -752,12 +752,14 @@ window.addEventListener("message",e=>{
  if(e.data.error)p.reject(Error(e.data.error.message||"MCP error"));
  else p.resolve(e.data.result);
 });
-const bridgeReady=(typeof window.openai?.callTool==="function")
- ?Promise.resolve()
- :rpc("ui/initialize",{
-  protocolVersion:"2026-01-26",appInfo:{name:"CommandCore Chat Activity",version:"0.9.0"},
-  appCapabilities:{availableDisplayModes:["inline","fullscreen"]}
- }).then(()=>window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized"},"*"));
+// Always complete the MCP Apps ui/initialize handshake, even when legacy
+// window.openai globals exist; modern hosts wait for initialized before rendering.
+const hasNativeBridge=typeof window.openai?.callTool==="function";
+const mcpHandshake=rpc("ui/initialize",{
+ protocolVersion:"2026-01-26",appInfo:{name:"CommandCore Chat Activity",version:"0.9.0"},
+ appCapabilities:{availableDisplayModes:["inline","fullscreen"]}
+}).then(()=>window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}},"*")).catch(err=>{if(!hasNativeBridge)throw err;});
+const bridgeReady=hasNativeBridge?Promise.resolve():mcpHandshake;
 window.__ccBridgeReady=bridgeReady;window.__ccCallTool=callTool;window.__ccAcceptViewer=initScope;
 async function callTool(name,args){
  await bridgeReady;
