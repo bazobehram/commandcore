@@ -1,6 +1,6 @@
 # Self-Hosting CommandCore
 
-CommandCore's managed cloud (`https://commandcore.app`) and self-hosted open-source deployments share the exact same codebase, MCP contract, security model, and native Rust agents. You can deploy CommandCore completely independently on your own server and domain with zero runtime dependencies on any external CommandCore infrastructure.
+**CommandCore is 100% free, unlimited, and open source (AGPLv3).** The hosted control plane (`https://commandcore.app`) and self-hosted deployments share the exact same codebase, MCP contract, security model, and native Rust agents — with zero license fees, zero device caps, and zero runtime dependencies on external CommandCore infrastructure.
 
 ## 1. Architecture Overview
 
@@ -70,10 +70,11 @@ cp docs/self-hosting/Caddyfile.example ./Caddyfile
 docker compose -f docker-compose.yml -f docs/self-hosting/docker-compose.caddy.yml up -d --build
 ```
 
-**Option B — Existing Nginx + Certbot:**
+**Option B — Existing Nginx + Certbot (or pre-built GHCR image):**
 
 ```bash
 docker compose up -d --build
+# Or pull the pre-built release image: ghcr.io/bazobehram/commandcore:latest
 # Adapt docs/self-hosting/nginx.conf.example into /etc/nginx/sites-enabled/commandcore.conf
 # Reload nginx after verifying with `nginx -t`
 ```
@@ -91,9 +92,9 @@ CommandCore separates website authentication, MCP client authorization, and devi
 
 1. **First-time bootstrap (fail-closed by default):** `COMMANDCORE_PUBLIC_BOOTSTRAP_ENABLED` and `COMMANDCORE_RECOVERY_ENABLED` default to `false`. Enable bootstrap deliberately only during your controlled initial setup window, then set it back to `false`.
 2. **Remote MCP OAuth/OIDC:** Set `COMMANDCORE_OAUTH_ENABLED=true` along with `COMMANDCORE_OAUTH_ISSUER`, `COMMANDCORE_OAUTH_AUDIENCE`, `COMMANDCORE_OAUTH_JWKS_URL`, `COMMANDCORE_OAUTH_AUTHORIZATION_SERVERS`, and `COMMANDCORE_PANEL_OAUTH_CLIENT_ID` from your chosen OIDC provider. See [OAUTH_MCP.md](OAUTH_MCP.md).
-3. **Connecting MCP clients:** Point any standards-compliant MCP client (ChatGPT, Claude custom connectors, Claude Code, Antigravity, Cursor, VS Code) to:
-   - `https://<your-domain>/mcp`
-   - See provider guides under [`docs/clients/`](clients/).
+3. **Connecting MCP clients:** Point any standards-compliant MCP client (ChatGPT, Claude, Cursor, VS Code / Copilot, Google Antigravity, Codex CLI, Windsurf) to:
+   - `https://<your-domain>/mcp/core` (recommended focused core toolset) or `https://<your-domain>/mcp` (full toolset)
+   - Client guides: [Cursor & VS Code](clients/CURSOR_VSCODE.md) · [Claude](clients/CLAUDE.md) · [ChatGPT](clients/CHATGPT.md) · [Gemini & Antigravity](clients/GEMINI.md) · [Codex](clients/CODEX.md) · [Generic MCP](clients/GENERIC_MCP.md)
 
 ## 5. Self-Hosted Signed Agent Distribution & Local Trust
 

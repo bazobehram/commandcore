@@ -46,11 +46,17 @@ style = (
     ".nav-left,.nav-right{display:flex;align-items:center;gap:20px;flex-wrap:wrap}"
     ".brand{display:inline-flex;align-items:center;gap:9px;font-weight:750;color:var(--strong);"
     "letter-spacing:-.04em;text-decoration:none;font-size:17px}"
-    ".brand img{width:28px;height:28px;object-fit:contain}"
+    ".brand img{width:30px;height:30px;padding:3px;border-radius:9px;"
+    "background:linear-gradient(145deg,#162430,#1f3342);border:1px solid rgba(0,229,190,.28);"
+    "box-shadow:0 2px 8px rgba(15,30,44,.14);object-fit:contain}"
+    "html[data-theme='dark'] .brand img{background:rgba(0,229,190,.1);border-color:rgba(0,229,190,.28)}"
     "nav a{color:var(--muted);text-decoration:none;font-size:13px;font-weight:550}"
     "nav a:hover{color:var(--accent)}"
     ".theme-btn{width:34px;height:34px;border-radius:999px;border:1px solid var(--border);"
     "background:var(--subtle);color:var(--muted);cursor:pointer;font-size:14px}"
+    ".nav-cta{padding:7px 14px;border-radius:999px;background:var(--strong);color:var(--card)!important;"
+    "font-size:12px;font-weight:650}"
+    ".nav-cta:hover{opacity:.9}"
     "main{max-width:920px;margin:32px auto;padding:34px 36px 48px;background:var(--card);"
     "border:1px solid var(--border);border-radius:18px}"
     "h1,h2,h3{color:var(--strong);line-height:1.28;letter-spacing:-.03em}"
@@ -93,15 +99,16 @@ for source in sorted(DOCS.rglob("*")):
         '<meta name="theme-color" content="#f6f8fd">'
         '<link rel="icon" type="image/x-icon" href="/favicon.ico?v=clean-teal-v2">'
         f"<title>{title} · CommandCore Docs</title><style>{style}</style>"
-        '<script src="/site/theme.js?v=unified-20261210" defer></script>'
+        '<script src="/site/theme.js?v=unified-20261219" defer></script>'
         '</head><body><nav><div class="nav-left">'
-        '<a class="brand" href="/"><img src="/brand/commandcore-mark.png?v=clean-teal-v2" alt="">CommandCore</a>'
-        '<a href="/workspace/">Workspace</a>'
+        '<a class="brand" href="/"><img src="/brand/commandcore-mark.png?v=clean-teal-v2" alt="">Command<span style="color:var(--accent)">Core</span></a>'
+        '<a href="/#connect-mcp">Connect MCP</a>'
         '<a href="/docs/">Documentation</a>'
         '<a href="/docs/SELF_HOSTING.html">Self-hosting</a>'
-        '<a href="https://github.com/bazobehram/commandcore" target="_blank" rel="noopener noreferrer">GitHub</a>'
+        '<a href="https://github.com/bazobehram/commandcore" target="_blank" rel="noopener noreferrer">GitHub ↗</a>'
         '</div><div class="nav-right">'
         '<a href="/privacy">Privacy</a><a href="/terms">Terms</a>'
+        '<a class="nav-cta" href="/workspace/">Open Workspace ↗</a>'
         '<button type="button" class="theme-btn" id="theme-toggle" aria-label="Switch theme" aria-pressed="false">☾</button>'
         f"</div></nav><main>{body}</main></body></html>"
     )
