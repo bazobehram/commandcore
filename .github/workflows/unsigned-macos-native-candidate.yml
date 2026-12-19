@@ -111,6 +111,19 @@ jobs:
           test ! -e "$TMP_ROOT/app"
           test ! -e "$TMP_ROOT/app.commandcore.agent.test.plist"
           echo "MACOS_INSTALLER_SMOKE_OK"
+      - name: Native macOS Agent black-box core acceptance (ephemeral localhost)
+        shell: bash
+        env:
+          PYTHONPATH: apps/server:agent
+          COMMANDCORE_RUST_AGENT_BIN: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements-dev.txt . ./agent
+          if ! python scripts/rust_agent_smoke.py 2>&1 | tee /tmp/macos-smoke.log; then
+            { echo "### macOS rust_agent_smoke failed"; echo '```'; tail -n 120 /tmp/macos-smoke.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "MACOS_BLACKBOX_SMOKE_OK"
       - name: Package unsigned macOS candidate artifact
         shell: bash
         run: |

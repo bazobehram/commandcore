@@ -980,7 +980,90 @@ impl Executor {
             );
             Ok(json!({"processes":rows}))
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(target_os = "macos")]
+        {
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(500)
+                .clamp(1, 2000) as usize;
+            let needle = args
+                .get("filter")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let alternatives: Vec<String> = args["contains_any"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_ascii_lowercase)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (code, text, error) = capture_command(
+                vec![
+                    "ps".into(),
+                    "-axo".into(),
+                    "pid=,ppid=,uid=,state=,comm=".into(),
+                ],
+                Duration::from_secs(15),
+                2 * 1024 * 1024,
+            )
+            .await?;
+            if code != 0 {
+                return Err(anyhow!("macOS process enumeration failed: {error}"));
+            }
+            let mut rows = Vec::new();
+            for line in text.lines() {
+                let mut parts = line.split_whitespace();
+                let (Some(pid_s), Some(ppid_s), Some(uid_s), Some(state_s)) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                else {
+                    continue;
+                };
+                let (Ok(pid), Ok(ppid), Ok(uid)) = (
+                    pid_s.parse::<u64>(),
+                    ppid_s.parse::<u64>(),
+                    uid_s.parse::<u64>(),
+                ) else {
+                    continue;
+                };
+                let comm = parts.collect::<Vec<_>>().join(" ");
+                let hay = comm.to_ascii_lowercase();
+                if !needle.is_empty() && !hay.contains(&needle) {
+                    continue;
+                }
+                if !alternatives.is_empty() && !alternatives.iter().any(|alt| hay.contains(alt)) {
+                    continue;
+                }
+                if args["parent_pid"].as_u64().is_some_and(|p| p != ppid) {
+                    continue;
+                }
+                if args["uid"].as_u64().is_some_and(|u| u != uid) {
+                    continue;
+                }
+                if args["state"].as_str().is_some_and(|s| s != state_s) {
+                    continue;
+                }
+                rows.push(json!({
+                    "pid": pid,
+                    "parent_pid": ppid,
+                    "uid": uid,
+                    "state": state_s,
+                    "name": comm,
+                }));
+            }
+            rows.sort_by_key(|row| row["pid"].as_u64().unwrap_or(0));
+            let truncated = rows.len() > limit;
+            rows.truncate(limit);
+            Ok(json!({
+                "processes": rows,
+                "truncated": truncated,
+                "filter_semantics": "case-insensitive literal; contains_any is OR, other filters are AND"
+            }))
+        }
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
         {
             let _ = args;
             Err(anyhow!("process.list unsupported on this platform"))
