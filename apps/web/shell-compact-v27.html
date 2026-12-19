@@ -11,7 +11,6 @@ body{margin:0;padding:0;background:var(--color-background-primary,#fff);color:va
 #bar{display:flex;align-items:center;gap:8px;padding:10px 12px}
 #logo{display:grid;place-items:center;border:1px solid var(--color-border-primary,#d1d5db);border-radius:7px;width:25px;height:25px;font-size:11px;font-weight:800}
 #heading{font-weight:740;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#cc-build{font-size:10px;color:var(--color-text-secondary,#888);border:1px solid var(--color-border-primary,#ddd);padding:2px 5px;border-radius:5px;white-space:nowrap}
 #status{font-size:11px;color:var(--color-text-secondary,#888)}
 #details{border-top:1px solid var(--color-border-primary,#ddd);margin:0}
 summary{list-style:none;cursor:pointer;padding:10px 12px;display:flex;gap:8px;align-items:center}
@@ -37,7 +36,7 @@ dd{margin:0;font:11px/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere
 </head>
 <body>
 <section id="card" aria-label="CommandCore shell execution">
- <div id="bar"><strong id="heading">Shell execution</strong><span id="status">Waiting…</span><span id="cc-build" aria-label="CommandCore UI build">V27</span></div>
+ <div id="bar"><strong id="heading">Shell execution</strong><span id="status">Waiting…</span></div>
  <details id="details">
   <summary><span id="device">Authorized device</span><span id="toggle">Details ▾</span></summary>
   <div id="body">

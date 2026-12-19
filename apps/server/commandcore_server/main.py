@@ -22,7 +22,7 @@ from fastapi import (
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from . import __version__
+from . import __version__, build_sha
 from .agent_gateway import AgentManager
 from .auth import ADMIN_SCOPE, ALL_SCOPES, OAuthSettings, OAuthVerifier, scope_allows
 from .config import Settings
@@ -435,10 +435,12 @@ async def oauth_protected_resource() -> JSONResponse:
 
 @app.get("/healthz")
 async def healthz() -> JSONResponse:
+    build = build_sha()
     return JSONResponse(
         {
             "status": "ok",
             "version": __version__,
+            **({"build": build} if build else {}),
             "agents_online": await agents.count(),
         },
         headers={"Cache-Control": "no-store"},
@@ -497,6 +499,7 @@ async def panel_login(req: PanelLoginRequest, request: Request) -> JSONResponse:
 async def panel_session(
     principal: Principal = Depends(require_principal),
 ) -> dict[str, Any]:
+    build = build_sha()
     return {
         "authenticated": True,
         "subject": principal.subject,
@@ -504,6 +507,7 @@ async def panel_session(
         "auth_kind": principal.auth_kind,
         "scopes": list(principal.scopes),
         "version": __version__,
+        **({"build": build} if build else {}),
         # The panel and the same-origin Better Auth IdP hold independent
         # sessions. The UI must revoke both; Auth0/other external issuers
         # retain their existing single-cookie logout behavior.
