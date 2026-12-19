@@ -1,0 +1,135 @@
+name: Unsigned macOS Agent review candidate
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/unsigned-macos-native-candidate.yml'
+      - 'install/macos.sh'
+      - 'install/uninstall-macos.sh'
+      - 'rust-toolchain.toml'
+      - 'VERSION'
+      - 'agent/rust/Cargo.toml'
+      - 'agent/rust/Cargo.lock'
+      - 'agent/rust/src/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/unsigned-macos-native-candidate.yml'
+      - 'install/macos.sh'
+      - 'install/uninstall-macos.sh'
+      - 'rust-toolchain.toml'
+      - 'VERSION'
+      - 'agent/rust/Cargo.toml'
+      - 'agent/rust/Cargo.lock'
+      - 'agent/rust/src/**'
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-macos-candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            arch: x86_64
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Validate source identity and package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib, tomllib
+          root = pathlib.Path(".")
+          package = tomllib.loads((root / "agent/rust/Cargo.toml").read_text())
+          assert (root / "VERSION").read_text().strip() == package["package"]["version"]
+          PY
+      - name: Prepare Rust toolchain and verify native macOS build and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          rustup show active-toolchain || true
+          cargo test --locked --manifest-path agent/rust/Cargo.toml
+          cargo build --locked --release --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml
+      - name: Exercise macOS capabilities, LaunchAgent installer, and uninstaller
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="agent/rust/target/release/commandcore-agent-rust"
+          "$BIN" --help >/dev/null
+          CAPS="$("$BIN" capabilities)"
+          echo "$CAPS"
+          python - "$CAPS" <<'PY'
+          import json, sys
+          caps = json.loads(sys.argv[1])
+          assert caps["agent_implementation"] == "rust"
+          assert caps["filesystem"] is True
+          assert caps["shell"] is True
+          assert caps["process"] is True
+          assert caps["local_max_permission_profile"] in ("READ_ONLY", "STANDARD")
+          assert caps["privileged_helper"] is False
+          print("MACOS_CAPABILITIES_OK")
+          PY
+          bash -n install/macos.sh
+          bash -n install/uninstall-macos.sh
+          TMP_ROOT="$(mktemp -d)"
+          trap 'rm -rf "$TMP_ROOT"' EXIT
+          bash install/macos.sh \
+            --binary "$BIN" \
+            --app-dir "$TMP_ROOT/app" \
+            --plist "$TMP_ROOT/app.commandcore.agent.test.plist" \
+            --label app.commandcore.agent.test \
+            --no-start
+          plutil -lint "$TMP_ROOT/app.commandcore.agent.test.plist"
+          test -x "$TMP_ROOT/app/bin/commandcore-agent"
+          bash install/uninstall-macos.sh \
+            --app-dir "$TMP_ROOT/app" \
+            --plist "$TMP_ROOT/app.commandcore.agent.test.plist" \
+            --label app.commandcore.agent.test \
+            --complete
+          test ! -e "$TMP_ROOT/app"
+          test ! -e "$TMP_ROOT/app.commandcore.agent.test.plist"
+          echo "MACOS_INSTALLER_SMOKE_OK"
+      - name: Package unsigned macOS candidate artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="dist/unsigned-macos-${{ matrix.arch }}-candidate"
+          mkdir -p "$OUT"
+          cp "agent/rust/target/release/commandcore-agent-rust" "$OUT/commandcore-agent-darwin-${{ matrix.arch }}"
+          cp install/macos.sh install/uninstall-macos.sh "$OUT/"
+          VERSION="$(cat VERSION)"
+          shasum -a 256 "$OUT/commandcore-agent-darwin-${{ matrix.arch }}" > "$OUT/SHA256SUMS"
+          cat > "$OUT/UNSIGNED_BUILD_METADATA.json" <<EOF
+          {
+            "platform": "macOS",
+            "architecture": "${{ matrix.arch }}",
+            "target": "${{ matrix.target }}",
+            "version": "${VERSION}",
+            "source_sha": "${GITHUB_SHA}",
+            "permission_ceiling": "STANDARD",
+            "release_signature": "NOT_PERFORMED"
+          }
+          EOF
+          echo "MACOS_CANDIDATE_PACKAGED=1"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: unsigned-macos-${{ matrix.arch }}-agent-review-candidate
+          path: dist/unsigned-macos-${{ matrix.arch }}-candidate/
+          if-no-files-found: error
+          retention-days: 14

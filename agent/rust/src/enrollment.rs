@@ -126,7 +126,7 @@ pub async fn enroll_url(
     } else {
         "STANDARD"
     };
-    let mut metadata = json!({"display_name":identity.display_name,"hostname":hostname,"platform":if cfg!(target_os="linux") {"Linux"} else if cfg!(windows) {"Windows"} else {std::env::consts::OS},"architecture":std::env::consts::ARCH,"agent_version":client::VERSION,"protocol_version":"1","public_key_b64":identity.public_key_b64,"capabilities":caps,"local_ceiling":ceiling});
+    let mut metadata = json!({"display_name":identity.display_name,"hostname":hostname,"platform":if cfg!(target_os="linux") {"Linux"} else if cfg!(windows) {"Windows"} else if cfg!(target_os="macos") {"macOS"} else {std::env::consts::OS},"architecture":std::env::consts::ARCH,"agent_version":client::VERSION,"protocol_version":"1","public_key_b64":identity.public_key_b64,"capabilities":caps,"local_ceiling":ceiling});
     if !identity.device_id.is_empty() && !identity.device_token.is_empty() {
         metadata["device_id"] = json!(identity.device_id);
         metadata["device_token_hash"] = json!(hex::encode(Sha256::digest(
