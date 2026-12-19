@@ -28,10 +28,21 @@ async function finish() {
       const result = await fetch('/identity/api/oauth2/continue', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ oauth_query: location.search.slice(1) })
+        body: JSON.stringify({ oauth_query: location.search.slice(1), postLogin: true })
       });
       const data = await result.json();
       if (!result.ok || !data.url) throw Error('OAuth continuation failed');
+      // A forced reauthentication must go through the provider's sign-in
+      // hook. Avoid an automatic bounce when the provider requests it again.
+      const next = new URL(data.url, location.origin);
+      if (next.origin === location.origin && next.pathname === '/identity/login') {
+        title.textContent = 'Sign in again to connect';
+        message.textContent = 'The application requires a fresh sign-in.';
+        action.textContent = 'Continue to sign in';
+        action.href = next.href;
+        action.classList.remove('hidden');
+        return;
+      }
       redirectTo(data.url);
       return;
     }
@@ -44,6 +55,12 @@ async function finish() {
     title.textContent = 'Sign-in not confirmed';
     message.textContent = 'We could not verify your session. Start a new sign-in to continue.';
     action.textContent = 'Try signing in again';
+    if (parameters.has('sig') && parameters.has('client_id')) {
+      message.textContent = 'Return to the requesting application and start a new connection.';
+      statusNode.textContent = '';
+      action.classList.add('hidden');
+      return;
+    }
     action.href = '/identity/login';
     action.classList.remove('hidden');
     statusNode.textContent = '';
