@@ -48,10 +48,17 @@ export function deviceDisplayOS(platform?: string): string {
   return normalized.includes('windows') ? 'Windows'
     : normalized.includes('linux') ? 'Linux'
     : normalized.includes('darwin') || normalized.includes('mac') ? 'macOS'
+    : normalized.includes('android') ? 'Android'
+    : normalized.includes('ios') || normalized.includes('iphone') || normalized.includes('ipad') ? 'iOS'
     : platform || 'Unknown OS';
 }
 
 export function deviceDisplayOSSymbol(platform?: string): string {
   const os = deviceDisplayOS(platform);
-  return os === 'Windows' ? '⊞' : os === 'Linux' ? '◈' : os === 'macOS' ? '⌘' : '◇';
+  return os === 'Windows' ? '⊞'
+    : os === 'Linux' ? '◈'
+    : os === 'macOS' ? '⌘'
+    : os === 'Android' ? '◫'
+    : os === 'iOS' ? '▯'
+    : '◇';
 }

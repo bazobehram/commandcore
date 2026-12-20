@@ -1,0 +1,72 @@
+name: Unsigned Android Agent review candidate
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/android-agent-candidate.yml'
+      - 'agent/android/**'
+      - 'packages/protocol/agent-protocol-v1-vectors.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-agent-candidate.yml'
+      - 'agent/android/**'
+      - 'packages/protocol/agent-protocol-v1-vectors.json'
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-android-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+        with:
+          gradle-version: 8.11.1
+      - name: Run Protocol v1 conformance & sandbox unit tests
+        working-directory: agent/android
+        run: |
+          set -o pipefail
+          if ! gradle testDebugUnitTest --no-daemon 2>&1 | tee /tmp/android-test.log; then
+            echo "::error::$(grep -E 'FAILED|Exception|Error:|AssertionError|e: file' /tmp/android-test.log | tail -n 15 | tr '\n' ' ')"
+            exit 1
+          fi
+      - name: Build unsigned debug APK candidate
+        working-directory: agent/android
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Package unsigned Android APK candidate
+        run: |
+          set -euo pipefail
+          OUT="dist/unsigned-android-candidate"
+          mkdir -p "$OUT"
+          APK="agent/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          cp "$APK" "$OUT/commandcore-agent-android-debug.apk"
+          VERSION="$(cat VERSION)"
+          sha256sum "$OUT/commandcore-agent-android-debug.apk" > "$OUT/SHA256SUMS"
+          cat > "$OUT/UNSIGNED_BUILD_METADATA.json" <<EOF
+          {
+            "platform": "Android",
+            "version": "${VERSION}",
+            "source_sha": "${GITHUB_SHA}",
+            "permission_ceiling": "STANDARD",
+            "release_signature": "NOT_PERFORMED"
+          }
+          EOF
+          echo "ANDROID_CANDIDATE_PACKAGED=1"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: unsigned-android-agent-debug-candidate
+          path: dist/unsigned-android-candidate/
+          if-no-files-found: error
+          retention-days: 14

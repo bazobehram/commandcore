@@ -191,6 +191,7 @@ revocation and external-VM acceptance are still pending.
 | Windows Python Agent | Preview | Enrollment and core runtime work exists; complete release lifecycle remains gated |
 | Windows Rust Agent/helper | Preview / incomplete | Do not advertise FULL_CONTROL until real privileged-helper acceptance passes |
 | macOS Rust Agent (arm64 & x86_64) | Preview (CI candidate) | User-level `LaunchAgent` installer (`install/macos.sh`), `STANDARD` ceiling only; unsigned GitHub Actions ARM64/Intel CI candidate (no signed feed, notarization, or `LaunchDaemon` helper yet) |
+| Android Agent (Kotlin APK) | Preview (CI candidate) | Ed25519 Agent Protocol v1 conformance, sandboxed `fs.*` + `system.info`/`system.metrics` telemetry, `STANDARD` ceiling (`shell` disabled); unsigned GitHub Actions debug APK candidate |
 | Interactive desktop control | Experimental | Requires a real interactive user session; disabled by default |
 | Managed Browser | Linux deployment candidate | Provisioned isolated workers; public research and private human control; see Browser guide (retired pre-V1) |
 
