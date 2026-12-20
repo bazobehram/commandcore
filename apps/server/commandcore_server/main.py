@@ -370,6 +370,7 @@ async def lifespan(app: FastAPI):
                 await task
             except asyncio.CancelledError:
                 pass
+        await gateway.close_all_for_restart()
 
 
 app = FastAPI(title="CommandCore", version=__version__, lifespan=lifespan)
@@ -1573,6 +1574,7 @@ def run() -> None:
         reload=False,
         access_log=False,
         proxy_headers=False,
+        timeout_graceful_shutdown=max(1, settings.graceful_shutdown_timeout_seconds),
     )
 
 

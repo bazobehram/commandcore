@@ -94,6 +94,9 @@ class Settings:
     heartbeat_timeout_seconds: int = int(
         os.getenv("COMMANDCORE_HEARTBEAT_TIMEOUT_SECONDS", "45")
     )
+    graceful_shutdown_timeout_seconds: int = int(
+        os.getenv("COMMANDCORE_GRACEFUL_SHUTDOWN_SECONDS", "8")
+    )
     max_job_output_bytes: int = int(
         os.getenv("COMMANDCORE_MAX_JOB_OUTPUT_BYTES", "1048576")
     )
