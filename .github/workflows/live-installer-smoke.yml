@@ -1,0 +1,116 @@
+name: Live public installer smoke (Linux, macOS, Windows, Docker)
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_origin:
+        description: Live CommandCore HTTPS origin to test
+        required: false
+        type: string
+        default: https://commandcore.app
+  schedule:
+    - cron: '0 4 * * 0'
+
+permissions:
+  contents: read
+
+jobs:
+  linux-live-installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SERVER_ORIGIN: ${{ inputs.server_origin || 'https://commandcore.app' }}
+    steps:
+      - name: Verify live /healthz
+        shell: bash
+        run: |
+          set -euo pipefail
+          HEALTHZ="$(curl -fsSL "${SERVER_ORIGIN}/healthz")"
+          echo "HEALTHZ=${HEALTHZ}"
+          python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("status")=="ok", d' "${HEALTHZ}"
+
+      - name: Install and verify live Linux standard agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "${SERVER_ORIGIN}/install/linux-standard-ready" | bash -s -- --no-enroll --no-service
+          BIN="$HOME/.local/share/commandcore-agent/current/commandcore-agent"
+          test -x "$BIN"
+          "$BIN" --version
+
+      - name: Uninstall live Linux agent cleanly
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "${SERVER_ORIGIN}/install/uninstall-linux" | bash -s -- --complete
+          test ! -e "$HOME/.local/share/commandcore-agent/current/commandcore-agent"
+
+  docker-live-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Pull and smoke-test published GHCR agent image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull ghcr.io/bazobehram/commandcore-agent:latest
+          docker run --rm ghcr.io/bazobehram/commandcore-agent:latest --version
+
+  macos-live-installer:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    env:
+      SERVER_ORIGIN: ${{ inputs.server_origin || 'https://commandcore.app' }}
+      MACOS_PREVIEW_BASE: https://github.com/bazobehram/commandcore/releases/download/macos-preview
+    steps:
+      - name: Download, install, execute, and uninstall live macOS preview agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_ROOT="$(mktemp -d)"
+          trap 'rm -rf "$TMP_ROOT"' EXIT
+          curl -fsSL "${MACOS_PREVIEW_BASE}/macos.sh" -o "${TMP_ROOT}/macos.sh"
+          curl -fsSL "${MACOS_PREVIEW_BASE}/uninstall-macos.sh" -o "${TMP_ROOT}/uninstall-macos.sh"
+          bash "${TMP_ROOT}/macos.sh" \
+            --preview \
+            --no-start \
+            --server "${SERVER_ORIGIN}" \
+            --label app.commandcore.agent.smoke \
+            --app-dir "${TMP_ROOT}/app" \
+            --plist "${TMP_ROOT}/app.commandcore.agent.smoke.plist"
+          test -x "${TMP_ROOT}/app/bin/commandcore-agent"
+          "${TMP_ROOT}/app/bin/commandcore-agent" --version
+          bash "${TMP_ROOT}/uninstall-macos.sh" \
+            --label app.commandcore.agent.smoke \
+            --app-dir "${TMP_ROOT}/app" \
+            --plist "${TMP_ROOT}/app.commandcore.agent.smoke.plist" \
+            --complete
+          test ! -e "${TMP_ROOT}/app"
+          test ! -e "${TMP_ROOT}/app.commandcore.agent.smoke.plist"
+
+  windows-live-installer:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      SERVER_ORIGIN: ${{ inputs.server_origin || 'https://commandcore.app' }}
+    steps:
+      - name: Download, install, execute, and uninstall live Windows agent
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:TEMP ('commandcore-smoke-install-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+          $un = Join-Path $env:TEMP ('commandcore-smoke-uninstall-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+          try {
+            Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri ($env:SERVER_ORIGIN + '/install/windows-standard-ready') -OutFile $setup
+            & $setup -NoEnroll -NoTask
+            $agentRoot = Join-Path $env:LOCALAPPDATA 'CommandCore\Agent'
+            $bin = Get-ChildItem -Path $agentRoot -Filter 'commandcore-agent.exe' -Recurse | Select-Object -First 1
+            if (-not $bin) { throw "Installed commandcore-agent.exe not found under $agentRoot" }
+            & $bin.FullName --version
+            if ($LASTEXITCODE -ne 0) { throw "commandcore-agent.exe --version exited with $LASTEXITCODE" }
+            Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri ($env:SERVER_ORIGIN + '/install/uninstall-windows') -OutFile $un
+            & $un -RemoveIdentity
+            if (Test-Path $agentRoot) { throw "Agent directory still exists after uninstall: $agentRoot" }
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $setup, $un
+          }
