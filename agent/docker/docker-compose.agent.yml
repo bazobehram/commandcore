@@ -1,0 +1,19 @@
+services:
+  commandcore-agent:
+    build:
+      context: ../..
+      dockerfile: agent/docker/Dockerfile.agent
+    container_name: commandcore-agent
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      COMMANDCORE_CONTROL_URL: "https://commandcore.app"
+      COMMANDCORE_DEVICE_NAME: "my-nas-or-pi"
+    volumes:
+      - commandcore-agent-state:/var/lib/commandcore-agent
+      # Optional: mount a directory you explicitly want the agent to access
+      # - ./shared-projects:/workspace:rw
+
+volumes:
+  commandcore-agent-state:

@@ -1,0 +1,35 @@
+name: Docker / NAS / Pi Agent candidate
+
+on:
+  pull_request:
+    paths:
+      - 'agent/docker/**'
+      - '.github/workflows/docker-agent-candidate.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'agent/docker/**'
+      - '.github/workflows/docker-agent-candidate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker-agent-smoke:
+    name: Docker Agent build & non-root smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker Agent image
+        run: docker build -f agent/docker/Dockerfile.agent -t commandcore-agent:ci .
+      - name: Verify non-root UID and capabilities output
+        run: |
+          UID_VAL="$(docker run --rm --entrypoint id commandcore-agent:ci -u)"
+          echo "Container UID: $UID_VAL"
+          test "$UID_VAL" = "10001"
+          docker run --rm commandcore-agent:ci --version
+          CAPS="$(docker run --rm commandcore-agent:ci capabilities)"
+          echo "$CAPS"
+          echo "$CAPS" | grep -q '"filesystem": true'
+          echo "$CAPS" | grep -q '"shell": true'
