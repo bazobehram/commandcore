@@ -452,7 +452,7 @@ html[data-theme="dark"] .account-popover>button,
 html[data-theme="dark"] .account-popover>a{color:#c9d8ee}
 html[data-theme="dark"] .account-popover .account-logout{color:#f29b9d}
 html[data-theme="dark"] .frame-footer-link:hover{color:#00e5be}
-html[data-theme="dark"] .brand-wordmark span,
+html[data-theme="dark"] .brand-wordmark span{color:#00e5be}
 html[data-theme="dark"] .welcome h1 em,
 html[data-theme="dark"] .login-surface h1 em,
 html[data-theme="dark"] .headline-period,
@@ -495,9 +495,20 @@ html[data-theme="dark"] .thin-track{background:#23314a}
 html[data-theme="dark"] .thin-fill{background:#7da5e0}
 html[data-theme="dark"] .permission-tag,
 html[data-theme="dark"] .update-pill,
-html[data-theme="dark"] .tile-permission,
 html[data-theme="dark"] .badge,
 html[data-theme="dark"] .chip{background:#1b2840;border-color:#2f4264;color:#c9dbf5}
+html[data-theme="dark"] .tile-permission{background:transparent;border:0;color:#a7bddb}
+html[data-theme="dark"] .tile-permission:before{background:#5d88b8}
+html[data-theme="dark"] .tile-hardware-glyph,
+html[data-theme="dark"] .tile-hardware-glyph[data-role="server"],
+html[data-theme="dark"] .tile-hardware-glyph[data-role="workstation"],
+html[data-theme="dark"] .tile-hardware-glyph[data-role="laptop"],
+html[data-theme="dark"] .tile-hardware-glyph[data-role="desktop"],
+html[data-theme="dark"] .tile-hardware-glyph[data-role="computer"],
+html[data-theme="dark"] .frame-device-icon,
+html[data-theme="dark"] .frame-hardware-glyph{background:#1a2740;border-color:#2e4266;color:#8cb8f0}
+html[data-theme="dark"] .tile-hardware-glyph[data-role="workstation"]{color:#a5b4fc}
+html[data-theme="dark"] .tile-hardware-glyph[data-role="laptop"]{color:#4fd4be}
 html[data-theme="dark"] input,
 html[data-theme="dark"] select,
 html[data-theme="dark"] textarea,
@@ -564,15 +575,16 @@ html[data-theme="dark"] .layer-card strong,
 html[data-theme="dark"] .spec-card strong,
 html[data-theme="dark"] .effective-banner strong{color:#f2f6ff!important;border-color:#26354f!important}
 html[data-theme="dark"] .subtle-action,
-html[data-theme="dark"] .side-foot,
 html[data-theme="dark"] .pending-link,
 html[data-theme="dark"] .platform-picker button,
 html[data-theme="dark"] .pending-actions button:first-child{background:#1b2840!important;border-color:#324566!important;color:#e6effd!important}
+html[data-theme="dark"] .side-foot{background:transparent!important;border:0!important;color:#85aae0!important}
+html[data-theme="dark"] .side-foot:hover{background:transparent!important;color:#b2d0fa!important}
 html[data-theme="dark"] .subtle-action:hover,
-html[data-theme="dark"] .side-foot:hover,
 html[data-theme="dark"] .pending-link:hover,
 html[data-theme="dark"] .platform-picker button:hover{background:#243554!important;border-color:#5b83bd!important;color:#ffffff!important}
-html[data-theme="dark"] .platform-picker button.active{background:#2d456b!important;border-color:#7da5e0!important;color:#ffffff!important}
+html[data-theme="dark"] .platform-picker button.active,
+html[data-theme="dark"] .platform-picker button.selected{background:#2d456b!important;border-color:#7da5e0!important;color:#ffffff!important}
 html[data-theme="dark"] .pill-online{background:rgba(62,196,150,.16);color:#5be0b3}
 html[data-theme="dark"] .pill-online.is-offline{background:#1c273b;color:#93a5bf}
 html[data-theme="dark"] .sync-state{background:#182336;border-color:#2a3954;color:#bfd0e8}

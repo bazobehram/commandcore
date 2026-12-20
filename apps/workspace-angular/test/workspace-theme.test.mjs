@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 
 const css = readFileSync(new URL('../src/styles.scss', import.meta.url), 'utf8');
 const template = readFileSync(new URL('../src/app/app.html', import.meta.url), 'utf8');
-const fixture = `<app-root><div class="app-shell"><div class="brand"><span class="brand-wordmark">Command<span>Core</span></span></div><div class="welcome"><h1>Your devices, <em>in flow.</em></h1></div><div class="device-tile"><div class="tile-bottom"><strong>Example</strong></div></div><div class="work-main"><h2>Machine overview</h2></div><div class="detail-pane"><h2>Machine details</h2></div><div class="sheet"><h2>Add device</h2></div><div class="account-meta"><strong>Account</strong></div><div class="fleet-hub"><div class="hub-head"><img class="logo-light"><img class="logo-dark"></div></div></div></app-root>`;
+const fixture = `<app-root><div class="app-shell"><div class="brand"><span class="brand-wordmark">Command<span>Core</span></span></div><div class="welcome"><h1>Your devices, <em>in flow.</em></h1></div><div class="device-tile"><span class="tile-hardware-glyph" data-role="server"></span><div class="tile-bottom"><strong>Example</strong><span class="tile-permission">Access</span></div></div><div class="work-main"><h2>Machine overview</h2></div><div class="work-aside"><button class="side-foot">Full specifications</button></div><div class="detail-pane"><h2>Machine details</h2></div><div class="sheet"><h2>Add device</h2></div><div class="account-meta"><strong>Account</strong></div><div class="fleet-hub"><div class="hub-head"><img class="logo-light"><img class="logo-dark"></div></div></div></app-root>`;
 
 test('dark workspace text has high contrast without account-card background or border', () => {
   const dom = new JSDOM(`<html data-theme="dark"><head><style>${css}</style></head><body>${fixture}</body></html>`);
@@ -19,6 +19,12 @@ test('dark workspace text has high contrast without account-card background or b
     const account = dom.window.getComputedStyle(dom.window.document.querySelector('.account-meta'));
     assert.equal(account.backgroundColor, 'rgb(18, 27, 45)');
     assert.equal(account.borderTopWidth, '1px');
+    const glyph = dom.window.getComputedStyle(dom.window.document.querySelector('.tile-hardware-glyph'));
+    assert.equal(glyph.backgroundColor, 'rgb(26, 39, 64)');
+    const perm = dom.window.getComputedStyle(dom.window.document.querySelector('.tile-permission'));
+    assert.equal(perm.backgroundColor, 'rgba(0, 0, 0, 0)');
+    const foot = dom.window.getComputedStyle(dom.window.document.querySelector('.side-foot'));
+    assert.equal(foot.backgroundColor, 'rgba(0, 0, 0, 0)');
   } finally { dom.window.close(); }
 });
 
