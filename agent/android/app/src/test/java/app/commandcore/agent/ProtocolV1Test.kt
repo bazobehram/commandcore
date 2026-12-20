@@ -132,9 +132,55 @@ class ProtocolV1Test {
                 .put("execution_id", "exec-3")
                 .put("tool", "shell.exec")
                 .put("permission_profile", "FULL_CONTROL")
+                .put("arguments", JSONObject().put("command", "id"))
         )
         assertEquals("error", shellDenied.getString("status"))
-        assertTrue(shellDenied.getString("error").contains("unsupported_capability"))
+        assertTrue(shellDenied.getString("error").contains("permission_denied"))
+
+        // FULL_CONTROL client advertises privileged_helper & screen control when enabled
+        val fakeController = object : DeviceControlProvider {
+            override fun isAccessibilityEnabled() = true
+            override fun isSharedStorageGranted() = true
+            override fun clipboardRead() = JSONObject().put("text", "hello")
+            override fun clipboardWrite(text: String) = JSONObject().put("written", true)
+            override fun listProcessesOrApps() = JSONObject().put("count", 1)
+            override fun shellExec(command: String, cwd: String?, timeoutMs: Long) =
+                JSONObject().put("exit_code", 0).put("stdout", "ok")
+            override fun desktopStatus() = JSONObject().put("accessibility_connected", true)
+            override fun mouseClick(x: Float, y: Float) = JSONObject().put("clicked", true)
+            override fun keyboardType(text: String) = JSONObject().put("typed", true)
+            override fun keyboardPress(key: String) = JSONObject().put("pressed", true)
+        }
+        val fullClient = AgentSocketClient(
+            identity = DeviceIdentity(
+                deviceId = "dev-android-full",
+                deviceToken = "tok-2",
+                privateSeedB64 = kp.privateSeedB64,
+                publicKeyB64 = kp.publicKeyB64,
+                agentWsUrl = "wss://commandcore.app/agent",
+                localMaxProfile = "FULL_CONTROL",
+            ),
+            sandboxFs = fs,
+            telemetry = telemetry,
+            controller = fakeController,
+        )
+        val fullCaps = fullClient.capabilities()
+        assertEquals("FULL_CONTROL", fullCaps.getString("local_max_permission_profile"))
+        assertTrue(fullCaps.getBoolean("privileged_helper"))
+        assertTrue(fullCaps.getBoolean("shell"))
+        assertTrue(fullCaps.getBoolean("clipboard"))
+        assertTrue(fullCaps.getBoolean("desktop"))
+        assertTrue(fullCaps.getBoolean("shared_storage"))
+
+        val clickOk = fullClient.executeJob(
+            JSONObject()
+                .put("execution_id", "exec-4")
+                .put("tool", "mouse.click")
+                .put("permission_profile", "FULL_CONTROL")
+                .put("arguments", JSONObject().put("x", 100).put("y", 200))
+        )
+        assertEquals("ok", clickOk.getString("status"))
+        assertTrue(clickOk.getJSONObject("result").getBoolean("clicked"))
     }
 
     @Test

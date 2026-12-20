@@ -36,6 +36,7 @@ class AgentSocketClient(
     private val identity: DeviceIdentity,
     private val sandboxFs: SandboxFs,
     private val telemetry: DeviceTelemetryProvider,
+    private val controller: DeviceControlProvider? = null,
     private val onStatus: (String) -> Unit = {},
 ) {
     private val client = OkHttpClient.Builder()
@@ -52,16 +53,33 @@ class AgentSocketClient(
     @Volatile
     private var socket: WebSocket? = null
 
-    fun capabilities(): JSONObject = defaultCapabilities(identity.localMaxProfile)
+    fun capabilities(): JSONObject = defaultCapabilities(
+        localMaxProfile = identity.localMaxProfile,
+        accessibilityEnabled = controller?.isAccessibilityEnabled() == true,
+        sharedStorageEnabled = controller?.isSharedStorageGranted() == true,
+    )
 
     companion object {
-        fun defaultCapabilities(localMaxProfile: String = "STANDARD"): JSONObject {
-            val ceiling = if (localMaxProfile == "READ_ONLY") "READ_ONLY" else "STANDARD"
+        fun normalizeCeiling(localMaxProfile: String): String = when (localMaxProfile) {
+            "READ_ONLY" -> "READ_ONLY"
+            "FULL_CONTROL" -> "FULL_CONTROL"
+            else -> "STANDARD"
+        }
+
+        fun defaultCapabilities(
+            localMaxProfile: String = "STANDARD",
+            accessibilityEnabled: Boolean = false,
+            sharedStorageEnabled: Boolean = false,
+        ): JSONObject {
+            val ceiling = normalizeCeiling(localMaxProfile)
+            val isStandardOrFull = ceiling == "STANDARD" || ceiling == "FULL_CONTROL"
+            val isFull = ceiling == "FULL_CONTROL"
+            val desktopReady = isFull && accessibilityEnabled
             return JSONObject()
                 .put("agent_implementation", ProtocolV1.AGENT_IMPLEMENTATION)
                 .put("filesystem", true)
-                .put("shell", false)
-                .put("process", false)
+                .put("shell", isStandardOrFull)
+                .put("process", true)
                 .put("system", true)
                 .put("transfer", false)
                 .put("git", false)
@@ -69,12 +87,13 @@ class AgentSocketClient(
                 .put("services", false)
                 .put("packages", false)
                 .put("system_power", false)
-                .put("desktop", false)
-                .put("screen", false)
-                .put("keyboard", false)
-                .put("mouse", false)
-                .put("clipboard", false)
-                .put("privileged_helper", false)
+                .put("desktop", desktopReady)
+                .put("screen", desktopReady)
+                .put("keyboard", desktopReady)
+                .put("mouse", desktopReady)
+                .put("clipboard", isStandardOrFull)
+                .put("shared_storage", isFull && sharedStorageEnabled)
+                .put("privileged_helper", isFull)
                 .put("agent_update", false)
                 .put("configured_max_permission_profile", ceiling)
                 .put("local_max_permission_profile", ceiling)
@@ -213,8 +232,10 @@ class AgentSocketClient(
         val args = request.optJSONObject("arguments") ?: JSONObject()
 
         return try {
-            val allowWrite = identity.localMaxProfile != "READ_ONLY" &&
+            val localCeiling = normalizeCeiling(identity.localMaxProfile)
+            val allowStandard = localCeiling != "READ_ONLY" &&
                 (profile == "STANDARD" || profile == "FULL_CONTROL")
+            val allowFull = localCeiling == "FULL_CONTROL" && profile == "FULL_CONTROL"
 
             val result: JSONObject = when (tool) {
                 "system.info" -> telemetry.systemInfo()
@@ -222,10 +243,69 @@ class AgentSocketClient(
                 "fs.list" -> sandboxFs.list(args.optString("path", "."))
                 "fs.read" -> sandboxFs.read(args.optString("path", ""))
                 "fs.write" -> {
-                    if (!allowWrite) {
-                        return jobError(executionId, "permission_denied", "fs.write requires STANDARD permission")
+                    if (!allowStandard) {
+                        return jobError(executionId, "permission_denied", "fs.write requires STANDARD or FULL_CONTROL permission")
                     }
                     sandboxFs.write(args.optString("path", ""), args.optString("data", ""))
+                }
+                "process.list" -> {
+                    val ctrl = controller ?: return jobError(executionId, "unsupported_capability", "process.list unavailable")
+                    ctrl.listProcessesOrApps()
+                }
+                "shell.exec" -> {
+                    if (!allowStandard) {
+                        return jobError(executionId, "permission_denied", "shell.exec requires STANDARD or FULL_CONTROL permission")
+                    }
+                    val ctrl = controller ?: return jobError(executionId, "unsupported_capability", "shell.exec unavailable")
+                    val cmd = args.optString("command", "")
+                    if (cmd.isBlank()) {
+                        return jobError(executionId, "invalid_argument", "command is required")
+                    }
+                    val cwd = args.optString("cwd", "").ifBlank { null }
+                    val timeoutMs = args.optLong("timeout_ms", 15_000L)
+                    ctrl.shellExec(cmd, cwd, timeoutMs)
+                }
+                "clipboard.read" -> {
+                    if (!allowStandard) {
+                        return jobError(executionId, "permission_denied", "clipboard.read requires STANDARD or FULL_CONTROL permission")
+                    }
+                    val ctrl = controller ?: return jobError(executionId, "unsupported_capability", "clipboard unavailable")
+                    ctrl.clipboardRead()
+                }
+                "clipboard.write" -> {
+                    if (!allowStandard) {
+                        return jobError(executionId, "permission_denied", "clipboard.write requires STANDARD or FULL_CONTROL permission")
+                    }
+                    val ctrl = controller ?: return jobError(executionId, "unsupported_capability", "clipboard unavailable")
+                    ctrl.clipboardWrite(args.optString("text", ""))
+                }
+                "desktop.status" -> {
+                    if (!allowFull) {
+                        return jobError(executionId, "permission_denied", "desktop.status requires FULL_CONTROL permission on Android")
+                    }
+                    val ctrl = controller ?: return jobError(executionId, "unsupported_capability", "desktop control unavailable")
+                    ctrl.desktopStatus()
+                }
+                "mouse.click" -> {
+                    if (!allowFull) {
+                        return jobError(executionId, "permission_denied", "mouse.click requires FULL_CONTROL permission on Android")
+                    }
+                    val ctrl = controller ?: return jobError(executionId, "unsupported_capability", "mouse control unavailable")
+                    ctrl.mouseClick(args.optDouble("x", 0.0).toFloat(), args.optDouble("y", 0.0).toFloat())
+                }
+                "keyboard.type" -> {
+                    if (!allowFull) {
+                        return jobError(executionId, "permission_denied", "keyboard.type requires FULL_CONTROL permission on Android")
+                    }
+                    val ctrl = controller ?: return jobError(executionId, "unsupported_capability", "keyboard control unavailable")
+                    ctrl.keyboardType(args.optString("text", ""))
+                }
+                "keyboard.press" -> {
+                    if (!allowFull) {
+                        return jobError(executionId, "permission_denied", "keyboard.press requires FULL_CONTROL permission on Android")
+                    }
+                    val ctrl = controller ?: return jobError(executionId, "unsupported_capability", "keyboard control unavailable")
+                    ctrl.keyboardPress(args.optString("key", ""))
                 }
                 else -> return jobError(
                     executionId,

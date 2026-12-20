@@ -1,5 +1,6 @@
 package app.commandcore.agent
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -10,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -22,6 +24,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,8 +40,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var serverInput: EditText
     private lateinit var nameInput: EditText
     private lateinit var ceilingGroup: RadioGroup
+    private lateinit var fullControlRadio: RadioButton
     private lateinit var standardRadio: RadioButton
     private lateinit var readOnlyRadio: RadioButton
+    private lateinit var storagePermButton: Button
+    private lateinit var accessibilityPermButton: Button
+    private val deviceController by lazy { AndroidDeviceController(applicationContext) }
     private lateinit var enrollButton: Button
     private lateinit var verificationCard: LinearLayout
     private lateinit var codeView: TextView
@@ -247,27 +254,59 @@ class MainActivity : AppCompatActivity() {
         serverInput = styledInput(prefs.getString("server_origin", "https://commandcore.app").orEmpty())
         nameInput = styledInput(prefs.getString("display_name", defaultName).orEmpty())
 
+        fullControlRadio = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "FULL_CONTROL (shared storage + shell + clipboard + screen control)"
+            setTextColor(Color.parseColor("#00E5BE"))
+            textSize = 13f
+        }
         standardRadio = RadioButton(this).apply {
             id = View.generateViewId()
-            text = "STANDARD (telemetry + sandboxed files R/W)"
+            text = "STANDARD (telemetry + sandbox files + shell + clipboard)"
             setTextColor(Color.parseColor("#E2E8F0"))
             textSize = 13f
         }
         readOnlyRadio = RadioButton(this).apply {
             id = View.generateViewId()
-            text = "READ_ONLY (telemetry + sandboxed files read)"
+            text = "READ_ONLY (telemetry + read-only files)"
             setTextColor(Color.parseColor("#E2E8F0"))
             textSize = 13f
         }
         ceilingGroup = RadioGroup(this).apply {
+            addView(fullControlRadio)
             addView(standardRadio)
             addView(readOnlyRadio)
-            if (prefs.getString("ceiling", "STANDARD") == "READ_ONLY") {
-                check(readOnlyRadio.id)
-            } else {
-                check(standardRadio.id)
+            when (prefs.getString("ceiling", "STANDARD")) {
+                "READ_ONLY" -> check(readOnlyRadio.id)
+                "FULL_CONTROL" -> check(fullControlRadio.id)
+                else -> check(standardRadio.id)
+            }
+            setOnCheckedChangeListener { _, _ ->
+                prefs.edit().putString("ceiling", selectedCeiling()).apply()
+                if (isEnrolled()) {
+                    startAgentFromPrefs()
+                }
             }
         }
+
+        val permButtonsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        storagePermButton = styledButton("Storage Access", "#1E293B", "#F1F5F9", "#334155").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener { requestSharedStoragePermission() }
+        }
+        accessibilityPermButton = styledButton("Screen Control", "#1E293B", "#F1F5F9", "#334155").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+        permButtonsRow.addView(storagePermButton)
+        permButtonsRow.addView(accessibilityPermButton)
 
         configCard.addView(fieldLabel("Control plane URL"))
         configCard.addView(serverInput)
@@ -275,6 +314,8 @@ class MainActivity : AppCompatActivity() {
         configCard.addView(nameInput)
         configCard.addView(fieldLabel("Local permission ceiling", topMarginDp = 14))
         configCard.addView(ceilingGroup)
+        configCard.addView(fieldLabel("Optional Full Control permissions", topMarginDp = 12))
+        configCard.addView(permButtonsRow)
         root.addView(configCard)
 
         // Primary Actions
@@ -321,10 +362,45 @@ class MainActivity : AppCompatActivity() {
         refreshUiState()
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshPermissionButtons()
+        refreshUiState()
+    }
+
     override fun onDestroy() {
         polling.set(false)
         worker.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun refreshPermissionButtons() {
+        val storageOk = deviceController.isSharedStorageGranted()
+        val a11yOk = deviceController.isAccessibilityEnabled()
+        storagePermButton.text = if (storageOk) "Storage: Granted ✓" else "Grant Storage"
+        accessibilityPermButton.text = if (a11yOk) "Screen: Enabled ✓" else "Enable Screen Control"
+    }
+
+    private fun requestSharedStoragePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ),
+                101,
+            )
+        }
     }
 
     private fun copyVerificationCode() {
@@ -357,8 +433,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun selectedCeiling(): String =
-        if (ceilingGroup.checkedRadioButtonId == readOnlyRadio.id) "READ_ONLY" else "STANDARD"
+    private fun selectedCeiling(): String = when (ceilingGroup.checkedRadioButtonId) {
+        readOnlyRadio.id -> "READ_ONLY"
+        fullControlRadio.id -> "FULL_CONTROL"
+        else -> "STANDARD"
+    }
 
     private fun isEnrolled(): Boolean =
         !prefs.getString("device_id", null).isNullOrBlank() &&
@@ -369,9 +448,19 @@ class MainActivity : AppCompatActivity() {
         if (enrolled) {
             val id = prefs.getString("device_id", "").orEmpty()
             val ceiling = prefs.getString("ceiling", "STANDARD").orEmpty()
-            statusBadge.text = "ENROLLED · $ceiling"
-            statusBadge.setTextColor(Color.parseColor("#00E5BE"))
-            statusView.text = "Device ID: $id\nSupports system telemetry and sandboxed files (no root)."
+            val running = CommandCoreAgentService.isRunning
+            if (running) {
+                statusBadge.text = "RUNNING · ${CommandCoreAgentService.lastStatus.uppercase()} · $ceiling"
+                statusBadge.setTextColor(Color.parseColor("#00E5BE"))
+                startButton.visibility = View.GONE
+                stopButton.visibility = View.VISIBLE
+            } else {
+                statusBadge.text = "STOPPED · $ceiling"
+                statusBadge.setTextColor(Color.parseColor("#94A3B8"))
+                startButton.visibility = View.VISIBLE
+                stopButton.visibility = View.GONE
+            }
+            statusView.text = "Device ID: $id\nLive status: ${CommandCoreAgentService.lastStatus}"
             enrollButton.visibility = View.GONE
             serviceActionsRow.visibility = View.VISIBLE
             resetButton.visibility = View.VISIBLE
@@ -406,14 +495,19 @@ class MainActivity : AppCompatActivity() {
                     .apply()
 
                 val arch = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+                val enrollCeiling = if (ceiling == "READ_ONLY") "READ_ONLY" else "STANDARD"
                 val session = enrollmentClient.startEnrollment(
                     serverOrigin = normalized,
                     displayName = displayName,
                     hostname = displayName.replace(" ", "-"),
                     architecture = arch,
-                    localCeiling = ceiling,
+                    localCeiling = enrollCeiling,
                     keyPair = keyPair,
-                    capabilities = AgentSocketClient.defaultCapabilities(ceiling),
+                    capabilities = AgentSocketClient.defaultCapabilities(
+                        localMaxProfile = ceiling,
+                        accessibilityEnabled = deviceController.isAccessibilityEnabled(),
+                        sharedStorageEnabled = deviceController.isSharedStorageGranted(),
+                    ),
                 )
 
                 activeVerificationUri = session.verificationUri
@@ -482,6 +576,8 @@ class MainActivity : AppCompatActivity() {
             putExtra(CommandCoreAgentService.EXTRA_CEILING, prefs.getString("ceiling", "STANDARD"))
         }
         ContextCompat.startForegroundService(this, intent)
+        startButton.visibility = View.GONE
+        stopButton.visibility = View.VISIBLE
         statusBadge.text = "CONNECTED · FOREGROUND SERVICE"
         statusBadge.setTextColor(Color.parseColor("#00E5BE"))
         statusView.text = "Target: $wsUrl\nDevice ID: ${prefs.getString("device_id", "")}"
@@ -492,6 +588,8 @@ class MainActivity : AppCompatActivity() {
             action = CommandCoreAgentService.ACTION_STOP
         }
         startService(intent)
+        startButton.visibility = View.VISIBLE
+        stopButton.visibility = View.GONE
         statusBadge.text = "STOPPED"
         statusBadge.setTextColor(Color.parseColor("#94A3B8"))
         statusView.text = "Agent service stopped."
