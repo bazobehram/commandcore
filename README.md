@@ -291,16 +291,20 @@ Client guides:
 Client product capabilities change independently of CommandCore. Each guide
 distinguishes protocol support from live acceptance evidence.
 
-## Platform status
+## Platform status & device controls
 
-| Platform | Status | Notes |
-|---|---|---|
-| Linux x86_64 | Supported release candidate | Signed native Rust agent (`agent/rust/`) + privileged helper |
-| Linux ARM64 | Supported release candidate | Signed native Rust agent (`agent/rust/`) + privileged helper |
-| Windows x86_64 | Release candidate | Native Rust agent + single-command PowerShell installer; interactive UAC acceptance gated for V1 |
-| macOS | Planned | Scheduled post-V1 (Phase 11 in `ROADMAP.md`) |
-| Android / iOS / iPadOS | Planned | Companion app & mobile capabilities scheduled post-V1 (Phase 12 in `ROADMAP.md`) |
-| Interactive desktop | Supported where GUI session exists | Explicit capability reporting; headless hosts report desktop tools unavailable |
+Every CommandCore agent advertises its exact runtime capabilities so AI clients only see tools the device actually supports:
+
+| Platform | Status | Supported device controls | Max ceiling |
+|---|---|---|---|
+| **Linux (x86_64 & ARM64)** | Supported release candidate | System telemetry, filesystem, shell & processes, Git, Docker, systemd services, packages, optional GUI desktop | `FULL_CONTROL` |
+| **Windows (x86_64)** | Release candidate | System telemetry, filesystem, PowerShell & processes, Git, services, optional GUI desktop (single-command PowerShell installer) | `STANDARD` / `FULL_CONTROL`* |
+| **macOS (Apple Silicon & Intel)** | Preview (CI candidate) | System telemetry, filesystem, shell & processes, Git via user-level `LaunchAgent` (`install/macos.sh`) | `STANDARD` |
+| **Docker / NAS / Raspberry Pi** | Preview (CI candidate) | Non-root container (`agent/docker/`) for Synology, QNAP, TrueNAS, Unraid & Pi: telemetry, mounted workspace files, shell & Git | `STANDARD` |
+| **Android (8.0+)** | Preview (live verified) | Native Kotlin APK (`agent/android/`): system & battery telemetry, app-sandboxed file read/write, no root required | `STANDARD` |
+| **iOS / iPadOS (15+)** | Preview (CI candidate) | Native Swift / SwiftUI companion (`agent/ios/`): CryptoKit Ed25519, telemetry, app-sandboxed file read/write | `STANDARD` |
+
+*\*Full capability and acceptance evidence is tracked in [docs/PLATFORM_SUPPORT.md](docs/PLATFORM_SUPPORT.md).*
 
 ## CommandCore and Desktop Commander
 
