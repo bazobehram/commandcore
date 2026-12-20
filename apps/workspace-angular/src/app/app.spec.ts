@@ -516,6 +516,21 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.destroy();
   });
 
+  it('shows Android Preview enrollment steps in the Add device modal', async () => {
+    stubApi(loggedInApi);
+    const fixture = await mountWorkspace();
+    const component = fixture.componentInstance;
+
+    component.openAdd('android');
+    fixture.detectChanges();
+    expect(component.installPlatform()).toBe('android');
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.textContent).toContain('Install the Android Agent APK');
+    expect(host.textContent).toContain('Enroll & Connect');
+    expect(host.querySelector('.command-copy code')?.textContent).toBe(component.serverOrigin());
+    fixture.destroy();
+  });
+
   it('offers the Windows command and download only after the reviewed Standard readiness gate passes', async () => {
     const routes: Record<string, Reply> = {...loggedInApi, 'HEAD /install/windows-standard-ready': {status: 200}};
     stubApi(routes);
