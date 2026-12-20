@@ -141,9 +141,11 @@ class ProtocolV1Test {
     fun canonicalJsonMatchesSortedCompactPythonFormat() {
         val nested = JSONObject()
             .put("z", 1)
-            .put("a", JSONObject().put("d", true).put("b", "ok"))
-        val expected = """{"a":{"b":"ok","d":true},"z":1}"""
+            .put("public_key_b64", "ab/cd+ef/gh==")
+            .put("a", JSONObject().put("d", true).put("b", "ok/path"))
+        val expected = """{"a":{"b":"ok/path","d":true},"public_key_b64":"ab/cd+ef/gh==","z":1}"""
         assertEquals(expected, ProtocolV1.canonicalJson(nested))
+        assertFalse("Forward slashes must not be escaped", ProtocolV1.canonicalJson(nested).contains("\\/"))
         assertEquals(
             "commandcore-enroll-init-v1\n$expected",
             ProtocolV1.enrollInitMessage(ProtocolV1.canonicalJson(nested)),

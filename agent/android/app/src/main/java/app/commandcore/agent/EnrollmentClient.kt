@@ -92,10 +92,12 @@ class EnrollmentClient(
                 throw IllegalStateException("Enrollment start failed (${resp.code}): $raw")
             }
             val data = JSONObject(raw)
+            val enrollmentId = data.optString("id").ifEmpty { data.getString("enrollment_id") }
+            val verificationCode = data.optString("verification_code").ifEmpty { data.getString("code") }
             return EnrollmentSession(
-                enrollmentId = data.getString("enrollment_id"),
+                enrollmentId = enrollmentId,
                 pollToken = data.getString("poll_token"),
-                verificationCode = data.getString("code"),
+                verificationCode = verificationCode,
                 verificationUri = data.getString("verification_uri"),
                 expiresAtEpochSec = data.optDouble("expires_at", 0.0),
             )

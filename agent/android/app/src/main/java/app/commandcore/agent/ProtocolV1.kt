@@ -64,17 +64,46 @@ object ProtocolV1 {
         "commandcore-enroll-claim-v1\n$enrollmentId\n$pollToken"
 
     /**
+     * Deterministic JSON string encoder matching Python's
+     * `json.dumps(s, ensure_ascii=False)`. Unlike Android's `org.json.JSONObject.quote`,
+     * forward slashes (`/`) are NOT escaped as `\/`, which is required for Base64
+     * public keys and paths to verify identically against the Python server.
+     */
+    fun quoteJsonString(value: String): String {
+        val sb = StringBuilder(value.length + 2)
+        sb.append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> if (ch.code < 0x20) {
+                    sb.append(String.format("\\u%04x", ch.code))
+                } else {
+                    sb.append(ch)
+                }
+            }
+        }
+        sb.append('"')
+        return sb.toString()
+    }
+
+    /**
      * Deterministic JSON serialization matching Python's
      * `json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`.
      */
     fun canonicalJson(value: Any?): String = when (value) {
         null, JSONObject.NULL -> "null"
         is Boolean, is Number -> value.toString()
-        is String -> JSONObject.quote(value)
+        is String -> quoteJsonString(value)
         is JSONObject -> {
             val keys = value.keys().asSequence().toList().sorted()
             keys.joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
-                "${JSONObject.quote(key)}:${canonicalJson(value.opt(key))}"
+                "${quoteJsonString(key)}:${canonicalJson(value.opt(key))}"
             }
         }
         is JSONArray -> {
@@ -82,7 +111,7 @@ object ProtocolV1 {
                 canonicalJson(value.opt(idx))
             }
         }
-        else -> JSONObject.quote(value.toString())
+        else -> quoteJsonString(value.toString())
     }
 
     fun signB64(privateSeedB64: String, messageUtf8: String): String {
