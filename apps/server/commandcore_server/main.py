@@ -370,7 +370,7 @@ async def lifespan(app: FastAPI):
                 await task
             except asyncio.CancelledError:
                 pass
-        await gateway.close_all_for_restart()
+        await agents.close_all_for_restart()
 
 
 app = FastAPI(title="CommandCore", version=__version__, lifespan=lifespan)
