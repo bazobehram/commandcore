@@ -51,7 +51,16 @@ public struct CommandCoreAgentView: View {
                             .buttonStyle(.borderedProminent)
                         }
                         if let uri = verificationUri {
-                            Link("Open Approval Link", destination: uri)
+                            HStack {
+                                Button("Copy Approval Link") {
+                                    #if canImport(UIKit)
+                                    UIPasteboard.general.string = uri.absoluteString
+                                    #endif
+                                }
+                                .buttonStyle(.bordered)
+                                Spacer()
+                                Link("Open Approval Link", destination: uri)
+                            }
                         }
                     }
                 }
