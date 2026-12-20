@@ -379,7 +379,7 @@ export class App implements OnInit, OnDestroy {
  async checkInstall(){this.installChecked.set(false);this.helperAvailable.set(false);this.standardAvailable.set(false);const available=async(path:string)=>{try{return (await fetch(path,{method:'HEAD',credentials:'same-origin',cache:'no-store'})).ok;}catch{return false;}};const [full,standard]=await Promise.all([available('/install/linux-ready'),available('/install/linux-standard-ready')]);this.helperAvailable.set(full);this.standardAvailable.set(standard);this.installChecked.set(true);}
  openAdd(platform?:'linux'|'windows'|'macos'|'android'|'ios'|'docker'){const ua=typeof navigator!=='undefined'?navigator.userAgent:'';const visitor=/Android/i.test(ua)?'android':/iPhone|iPad|iPod/i.test(ua)?'ios':/Windows/i.test(ua)?'windows':/Mac/i.test(ua)?'macos':'linux';this.installPlatform.set(platform||visitor);this.migratePrivate.set(false);this.windowsStandardOnly.set(false);this.overlay.set('add');if(this.installPlatform()==='linux')void this.checkInstall();else if(this.installPlatform()==='windows')void this.checkWindowsInstall();}
  serverOrigin():string{return typeof location!=='undefined'&&location.origin?location.origin:'https://commandcore.app';}
- dockerAgentCmd():string{return 'docker compose -f agent/docker/docker-compose.agent.yml up -d --build';}
+ dockerAgentCmd():string{return 'docker run -d --name commandcore-agent --restart unless-stopped --security-opt no-new-privileges:true -e COMMANDCORE_CONTROL_URL='+this.serverOrigin()+' -v commandcore-agent-state:/var/lib/commandcore-agent ghcr.io/bazobehram/commandcore-agent:latest';}
  async checkWindowsInstall(){
   const serial=++this.windowsInstallSerial;
   this.windowsInstallChecked.set(false);this.windowsAvailable.set(false);

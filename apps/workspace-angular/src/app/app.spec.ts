@@ -538,7 +538,7 @@ describe('Workspace component: authenticated session lifecycle', () => {
     component.openAdd('docker');
     fixture.detectChanges();
     expect(component.installPlatform()).toBe('docker');
-    expect(host.querySelector('.command-copy code')?.textContent).toContain('docker-compose.agent.yml');
+    expect(host.querySelector('.command-copy code')?.textContent).toContain('ghcr.io/bazobehram/commandcore-agent:latest');
     fixture.destroy();
   });
 

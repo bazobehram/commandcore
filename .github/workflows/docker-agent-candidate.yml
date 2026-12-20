@@ -10,6 +10,10 @@ on:
     paths:
       - 'agent/docker/**'
       - '.github/workflows/docker-agent-candidate.yml'
+      - 'VERSION'
+      - 'agent/rust/Cargo.toml'
+      - 'agent/rust/Cargo.lock'
+      - 'agent/rust/src/**'
   workflow_dispatch:
 
 permissions:
@@ -21,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Build Docker Agent image
         run: docker build -f agent/docker/Dockerfile.agent -t commandcore-agent:ci .
       - name: Verify non-root UID and capabilities output
@@ -33,3 +39,96 @@ jobs:
           echo "$CAPS"
           echo "$CAPS" | grep -q '"filesystem": true'
           echo "$CAPS" | grep -q '"shell": true'
+
+  publish-docker-agent-arch:
+    name: Build & push Docker Agent (${{ matrix.arch }})
+    needs: docker-agent-smoke
+    if: github.repository == 'bazobehram/commandcore' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-22.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push architecture digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: agent/docker/Dockerfile.agent
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/bazobehram/commandcore-agent,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=CommandCore Agent
+            org.opencontainers.image.description=Lightweight non-root CommandCore Agent for Docker, NAS, and Raspberry Pi
+      - name: Export digest
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/agent-digests
+          printf '%s\n' "${{ steps.build.outputs.digest }}" > "/tmp/agent-digests/${{ matrix.arch }}.digest"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: docker-agent-digest-${{ matrix.arch }}
+          path: /tmp/agent-digests/${{ matrix.arch }}.digest
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-docker-agent-manifest:
+    name: Publish multi-arch GHCR manifest
+    needs: publish-docker-agent-arch
+    if: github.repository == 'bazobehram/commandcore' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: docker-agent-digest-*
+          path: /tmp/agent-digests
+          merge-multiple: true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create and inspect multi-arch manifest list
+        run: |
+          set -euo pipefail
+          AMD64_DIGEST="$(tr -d '[:space:]' < /tmp/agent-digests/amd64.digest)"
+          ARM64_DIGEST="$(tr -d '[:space:]' < /tmp/agent-digests/arm64.digest)"
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          IMAGE="ghcr.io/bazobehram/commandcore-agent"
+          docker buildx imagetools create \
+            -t "${IMAGE}:latest" \
+            -t "${IMAGE}:${VERSION}" \
+            -t "${IMAGE}:sha-${SHORT_SHA}" \
+            "${IMAGE}@${AMD64_DIGEST}" \
+            "${IMAGE}@${ARM64_DIGEST}"
+          docker buildx imagetools inspect "${IMAGE}:latest"
