@@ -71,7 +71,7 @@
       </section>
       <div class="fleet-heading">
         <div class="fleet-title"><span>YOUR MACHINES</span><span class="fleet-count">{{devices().length}} {{devices().length===1?'device':'devices'}} <span class="soft-divider">·</span> {{onlineCount()}} online</span></div>
-        <div class="fleet-operations">@if(pending().length>0){<button type="button" (click)="openPending()" class="pending-link">● {{pending().length}} pending {{pending().length===1?'approval':'approvals'}} ↗</button>}@if(devices().length>1){<button type="button" (click)="move(-1)" class="round-nav" aria-label="Previous device">←</button><button type="button" (click)="move(1)" class="round-nav" aria-label="Next device">→</button>}@if(devices().length>0){<button type="button" (click)="openAdd()" class="add-link">＋ Add device</button>}</div>
+        <div class="fleet-operations">@if(outdatedCount()>0){<button type="button" (click)="openNextOutdated()" class="fleet-update-link" title="Review devices with Agent updates available">↑ {{outdatedCount()}} {{outdatedCount()===1?'update':'updates'}} ↗</button>}@if(pending().length>0){<button type="button" (click)="openPending()" class="pending-link">● {{pending().length}} pending {{pending().length===1?'approval':'approvals'}} ↗</button>}@if(devices().length>1){<button type="button" (click)="move(-1)" class="round-nav" aria-label="Previous device">←</button><button type="button" (click)="move(1)" class="round-nav" aria-label="Next device">→</button>}@if(devices().length>0){<button type="button" (click)="openAdd()" class="add-link">＋ Add device</button>}</div>
       </div>
       <section class="device-rail" aria-label="Connected devices">
         <div class="fleet-hub" [class.hub-working]="anyWorking()" [class.hub-connected]="onlineCount()>0" aria-hidden="true"><div class="hub-head"><img class="logo-light" src="/brand/commandcore-mark-light.png?v=cc-logo-v3" alt=""/><img class="logo-dark" src="/brand/commandcore-mark-dark.png?v=cc-logo-v3" alt=""/></div><span>YOUR CORE</span><i></i></div>
@@ -94,7 +94,7 @@
               </span>
               <span class="device-status" [class.is-offline]="!deviceOnline(d)"><i [class.offline]="!deviceOnline(d)"></i>{{deviceWorking(d)?'Working':deviceOnline(d)?'Connected':'Offline'}}</span>
             </div>
-            <div class="tile-bottom"><div class="tile-category">{{deviceType(d)}}</div><strong>{{d.display_name}}</strong><small><span class="device-os-symbol">{{osSymbol(d)}}</span> {{deviceOS(d)}} <span>·</span> {{d.architecture||'Unknown architecture'}}</small><span class="tile-permission">Access · {{devicePermission(d)}}</span></div>
+            <div class="tile-bottom"><div class="tile-category">{{deviceType(d)}}</div><strong>{{d.display_name}}</strong><small><span class="device-os-symbol">{{osSymbol(d)}}</span> {{deviceOS(d)}} <span>·</span> {{d.architecture||'Unknown architecture'}}</small><span class="tile-permission">Access · {{devicePermission(d)}}</span>@if(d.agent_update_available){<span class="tile-update-badge" [attr.title]="'Update available: '+(d.recommended_agent_version||'new release')">↑ {{d.recommended_agent_version||'Update'}}</span>}</div>
             <div class="tile-corner">↗</div>
           </button>
         }
@@ -181,8 +181,17 @@
                   <div>Signed Agent update available: <strong>{{d.agent_version}}</strong> → <strong>{{d.recommended_agent_version||'Unknown'}}</strong>. Device identity and permissions are preserved.</div>
                   @if(d.agent_update?.can_start){
                     <button type="button" class="primary-small" [disabled]="updateBusy()" (click)="startAgentUpdate()">{{updateBusy()?'Updating…':'Update Agent'}}</button>
-                  } @else if(d.agent_update?.blockers?.length){
-                    <div class="update-blockers">Blocked: @for(b of d.agent_update?.blockers||[];track b;let last=$last){<span>{{updateBlockerLabel(b)}}{{last?'':'; '}}</span>}</div>
+                  } @else {
+                    @if(d.agent_update?.blockers?.length){
+                      <div class="update-blockers">Blocked: @for(b of d.agent_update?.blockers||[];track b;let last=$last){<span>{{updateBlockerLabel(b)}}{{last?'':'; '}}</span>}</div>
+                    }
+                    @if(manualUpdateGuide(d);as guide){
+                      <div class="manual-update-box">
+                        <div class="manual-update-head"><strong>{{guide.label}}</strong>@if(guide.command){<button type="button" class="subtle-action" (click)="copy(guide.command)">Copy update command</button>}</div>
+                        @if(guide.command){<code class="manual-update-cmd">{{guide.command}}</code>}
+                        <div class="manual-update-note">{{guide.note}}</div>
+                      </div>
+                    }
                   }
                   @if(updateStatus()){<div class="update-status">{{updateStatus()}}</div>}
                   @if(updateError()){<div class="inline-error">{{updateError()}}</div>}
