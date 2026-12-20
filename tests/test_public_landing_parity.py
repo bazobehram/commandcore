@@ -33,7 +33,20 @@ def test_public_home_is_the_approved_workspace_landing():
     assert refs.refs.count("/brand/commandcore-mark.png?v=clean-teal-v2") == 1
     assert refs.refs.count("/brand/commandcore-mark-light.png?v=cc-logo-v4") == 4
     assert refs.refs.count("/brand/commandcore-mark-dark.png?v=cc-logo-v4") == 4
-    for label in ("Linux", "Windows", "macOS", "Docker / NAS / Pi", "Android", "iOS / iPadOS", "Cursor", "VS Code", "Claude", "ChatGPT", "Gemini", "Codex"):
+    for label in (
+        "Linux",
+        "Windows",
+        "macOS",
+        "Docker / NAS / Pi",
+        "Android",
+        "iOS / iPadOS",
+        "Cursor",
+        "VS Code",
+        "Claude",
+        "ChatGPT",
+        "Gemini",
+        "Codex",
+    ):
         assert label in html
     assert 'href="/app/"' not in html
     assert "your server" in html and "AI workstation" in html
