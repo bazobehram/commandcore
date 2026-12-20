@@ -637,3 +637,109 @@ def test_invalid_issuer_audience_expired_and_bad_signature_rejected_with_401(
         )
         assert resp.status_code == 401
         assert 'error="invalid_token"' in resp.headers["www-authenticate"]
+
+
+def test_whoami_and_devices_list_surface_oauth_scope_limitation_on_full_control_device(
+    signed_mcp_env,
+):
+    """Standard-scoped tokens on FULL_CONTROL devices must explicitly report oauth_scope_limited."""
+    env = signed_mcp_env
+    std_token = env.sign("alice", scopes=(READ_SCOPE, STANDARD_SCOPE))
+    full_token = env.sign("alice", scopes=(READ_SCOPE, STANDARD_SCOPE, FULL_SCOPE))
+
+    # 1. STANDARD token: FULL_CONTROL device is capped to STANDARD and flagged as oauth_scope_limited
+    who_std = env.client.post(
+        "/mcp/core",
+        json={
+            "jsonrpc": "2.0",
+            "id": 40,
+            "method": "tools/call",
+            "params": {"name": "auth.whoami", "arguments": {}},
+        },
+        headers={
+            "Authorization": f"Bearer {std_token}",
+            "Mcp-Protocol-Version": "2025-11-25",
+        },
+    )
+    assert who_std.status_code == 200
+    body_std = who_std.json()["result"]["structuredContent"]
+    assert body_std["oauth_permission_ceiling"] == "STANDARD"
+    grants_std = {g["device_id"]: g for g in body_std["device_grants"]}
+    full_dev = grants_std[env.devices["alice-full"]]
+    assert full_dev["device_policy"] == "FULL_CONTROL"
+    assert full_dev["grant_ceiling"] == "FULL_CONTROL"
+    assert full_dev["local_ceiling"] == "FULL_CONTROL"
+    assert full_dev["effective_permission"] == "STANDARD"
+    assert full_dev["oauth_scope_limited"] is True
+    assert full_dev["missing_oauth_scope"] == FULL_SCOPE
+    assert "commandcore:full" in full_dev["reauth_hint"]
+
+    # STANDARD and READ_ONLY devices are NOT flagged as oauth_scope_limited under a STANDARD token
+    assert grants_std[env.devices["alice-std"]]["oauth_scope_limited"] is False
+    assert grants_std[env.devices["alice-ro"]]["oauth_scope_limited"] is False
+
+    # devices.list also surfaces effective_permission + oauth_scope_limited
+    list_std = env.client.post(
+        "/mcp/core",
+        json={
+            "jsonrpc": "2.0",
+            "id": 41,
+            "method": "tools/call",
+            "params": {"name": "devices.list", "arguments": {}},
+        },
+        headers={
+            "Authorization": f"Bearer {std_token}",
+            "Mcp-Protocol-Version": "2025-11-25",
+        },
+    )
+    assert list_std.status_code == 200
+    devs_std = {
+        d["id"]: d for d in list_std.json()["result"]["structuredContent"]["devices"]
+    }
+    assert devs_std[env.devices["alice-full"]]["permission_profile"] == "FULL_CONTROL"
+    assert devs_std[env.devices["alice-full"]]["effective_permission"] == "STANDARD"
+    assert devs_std[env.devices["alice-full"]]["oauth_scope_limited"] is True
+    assert devs_std[env.devices["alice-full"]]["missing_oauth_scope"] == FULL_SCOPE
+
+    # 2. FULL_CONTROL token: FULL_CONTROL device operates at FULL_CONTROL; STANDARD/READ_ONLY stay capped
+    who_full = env.client.post(
+        "/mcp/core",
+        json={
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": {"name": "auth.whoami", "arguments": {}},
+        },
+        headers={
+            "Authorization": f"Bearer {full_token}",
+            "Mcp-Protocol-Version": "2025-11-25",
+        },
+    )
+    assert who_full.status_code == 200
+    body_full = who_full.json()["result"]["structuredContent"]
+    assert body_full["oauth_permission_ceiling"] == "FULL_CONTROL"
+    grants_full = {g["device_id"]: g for g in body_full["device_grants"]}
+    assert (
+        grants_full[env.devices["alice-full"]]["effective_permission"] == "FULL_CONTROL"
+    )
+    assert grants_full[env.devices["alice-full"]]["oauth_scope_limited"] is False
+    assert grants_full[env.devices["alice-std"]]["effective_permission"] == "STANDARD"
+    assert grants_full[env.devices["alice-std"]]["oauth_scope_limited"] is False
+    assert grants_full[env.devices["alice-ro"]]["effective_permission"] == "READ_ONLY"
+    assert grants_full[env.devices["alice-ro"]]["oauth_scope_limited"] is False
+
+
+def test_live_views_widget_has_no_retired_browser_tab_or_legacy_logo():
+    from pathlib import Path
+
+    html = (
+        Path(__file__).resolve().parents[1] / "apps/web/commandcore-widget.html"
+    ).read_text(encoding="utf-8")
+    for legacy in (
+        "browser-tab",
+        "browser-pane",
+        "browser-runtime",
+        "CommandCore Live Browser",
+        "iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAUj0lEQVR42u2be5DcVZXH",
+    ):
+        assert legacy not in html, f"Retired legacy fragment still in widget: {legacy}"
