@@ -624,3 +624,17 @@ html[data-theme="dark"] .fleet-hub .hub-head{background:transparent;border-color
 
 html[data-theme="dark"] .sheet-heading:before{background-image:url('/brand/commandcore-mark-dark.png?v=cc-logo-v3')}
 .login-octopus,.exec-octopus,.activity-octopus,.support-octopus,.toast-octopus{object-fit:contain;filter:none}
+
+.fleet-update-link{border:1px solid #b9d4f7;background:#ebf4ff;color:#2c5e9e;border-radius:999px;padding:6px 12px;font-size:11px;font-weight:650;cursor:pointer;transition:background .2s,border-color .2s}
+.fleet-update-link:hover{background:#dcebff;border-color:#93bce8}
+.fleet-update-link:focus-visible{outline:3px solid #517fb9;outline-offset:2px}
+.tile-update-badge{display:inline-flex;align-items:center;margin-top:6px;margin-left:6px;padding:2px 7px;border-radius:999px;border:1px solid #b9d4f7;background:#ebf4ff;color:#2c5e9e;font-size:9.5px;font-weight:700;white-space:nowrap}
+.manual-update-box{width:100%;display:flex;flex-direction:column;gap:8px;background:#fff;border:1px solid #d5e4f7;border-radius:8px;padding:10px 12px;color:#334a66}
+.manual-update-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:11px}
+.manual-update-cmd{display:block;width:100%;padding:8px 10px;border-radius:6px;background:#f4f8fd;border:1px solid #dde8f6;color:#1e3654;font-size:10.5px;word-break:break-all;white-space:pre-wrap}
+.manual-update-note{font-size:10.5px;color:#5d7491}
+html[data-theme="dark"] .fleet-update-link,html[data-theme="dark"] .tile-update-badge{background:#16283d;border-color:#2b4f78;color:#9bc5f8}
+html[data-theme="dark"] .fleet-update-link:hover{background:#1d3550;border-color:#3b6aa0}
+html[data-theme="dark"] .manual-update-box{background:#111c2b;border-color:#253a54;color:#d2e0f0}
+html[data-theme="dark"] .manual-update-cmd{background:#0b131e;border-color:#1f334a;color:#b8d4f4}
+html[data-theme="dark"] .manual-update-note{color:#8fa6c2}

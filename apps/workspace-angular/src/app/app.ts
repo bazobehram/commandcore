@@ -168,6 +168,32 @@ export class App implements OnInit, OnDestroy {
  canStandard=computed(()=>this.localCeiling()!=='READ_ONLY');
  myGrantNeedsRestore=computed(()=>!!this.selectedDevice()?.managed_by_me&&!this.ownGrant());
  updateAvailable=computed(()=>this.selectedDevice()?.agent_update_available===true);
+ outdatedDevices=computed(()=>this.devices().filter(d=>d.agent_update_available===true));
+ outdatedCount=computed(()=>this.outdatedDevices().length);
+ openNextOutdated(){
+  const idx=this.devices().findIndex(d=>d.agent_update_available===true);
+  if(idx<0)return;
+  this.select(idx);
+  this.show('hardware');
+ }
+ manualUpdateGuide(d:Device):{label:string;command?:string;note:string}{
+  const plat=String(d.platform||'').toLowerCase();
+  const impl=String(d.capabilities?.['agent_implementation']||'').toLowerCase();
+  if(plat.includes('android')||impl.includes('android')){
+   return {label:'Android app update',note:'Download and install the latest CommandCore Android APK from GitHub Releases over the existing app.'};
+  }
+  if(plat.includes('ios')){
+   return {label:'iOS Xcode preview',note:'Pull the latest CommandCore repository and rebuild the iOS companion app in Xcode.'};
+  }
+  if(plat.includes('darwin')||plat.includes('mac')){
+   return {label:'macOS preview update',command:'curl -fsSL https://github.com/bazobehram/commandcore/releases/download/macos-preview/macos.sh | bash -s -- --preview',note:'Run in Terminal to replace the binary in place while keeping your enrolled device identity.'};
+  }
+  if(plat.includes('win')){
+   return {label:'Windows installer update',command:'irm '+location.origin+'/install/windows-standard-ready | iex',note:'Run in PowerShell to update the Windows Agent in place.'};
+  }
+  const kind=d.capabilities?.['local_max_permission_profile']==='FULL_CONTROL'?'full':'standard';
+  return {label:'Linux manual update',command:this.cmd(kind),note:'Re-run the official installer on this host (or pull ghcr.io/bazobehram/commandcore-agent:latest if running in Docker).'};
+ }
  tabs:{key:View;label:string;icon:string}[]=[
   {key:'workspace',label:'Workspace',icon:'◈'}, {key:'hardware',label:'Hardware',icon:'▤'},
   {key:'activity',label:'Activity',icon:'≋'},

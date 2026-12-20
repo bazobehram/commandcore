@@ -1106,4 +1106,75 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(meta.textContent).not.toContain('Not applicable session');
     fixture.destroy();
   });
+
+  it('shows fleet-wide update indicator, tile badges, and jumps to the outdated device hardware tab', async () => {
+    const devA = {
+      id: 'dev-current',
+      display_name: 'Current Box',
+      hostname: 'current.local',
+      platform: 'linux',
+      architecture: 'x86_64',
+      status: 'online',
+      connected: true,
+      permission_profile: 'STANDARD',
+      agent_version: '0.9.6',
+      recommended_agent_version: '0.9.6',
+      agent_update_available: false,
+      capabilities: { agent_implementation: 'rust' },
+    };
+    const devB = {
+      id: 'dev-old-mac',
+      display_name: 'Studio Mac',
+      hostname: 'studio-mac.local',
+      platform: 'darwin',
+      architecture: 'arm64',
+      status: 'online',
+      connected: true,
+      permission_profile: 'STANDARD',
+      agent_version: '0.9.5',
+      recommended_agent_version: '0.9.6',
+      agent_update_available: true,
+      agent_update: {
+        state: 'update_available',
+        installed_version: '0.9.5',
+        recommended_version: '0.9.6',
+        available: true,
+        can_start: false,
+        blockers: ['agent_update_not_supported'],
+      },
+      capabilities: { agent_implementation: 'rust' },
+    };
+    stubApi({
+      ...loggedInApi,
+      'GET /api/devices': { body: { devices: [devA, devB] } },
+      'GET /api/devices/dev-current': { body: { device: devA } },
+      'GET /api/devices/dev-old-mac': { body: { device: devB } },
+    });
+    const fixture = await mountWorkspace();
+    const host = fixture.nativeElement as HTMLElement;
+    const fleetBtn = host.querySelector('.fleet-update-link') as HTMLButtonElement | null;
+    expect(fleetBtn?.textContent).toContain('1 update');
+    const badges = host.querySelectorAll('.tile-update-badge');
+    expect(badges).toHaveLength(1);
+    expect(badges[0].textContent).toContain('0.9.6');
+
+    fleetBtn!.click();
+    fixture.detectChanges(); await Promise.resolve(); fixture.detectChanges();
+    const manualBox = host.querySelector('.manual-update-box') as HTMLElement | null;
+    expect(manualBox?.textContent).toContain('macOS preview update');
+    expect(manualBox?.querySelector('.manual-update-cmd')?.textContent).toContain('macos-preview/macos.sh');
+    fixture.destroy();
+  });
+
+  it('returns platform-appropriate manual update guides across Windows, Linux, and Android', async () => {
+    stubApi(loggedInApi);
+    const fixture = await mountWorkspace();
+    const cmp = fixture.componentInstance;
+    expect(cmp.manualUpdateGuide({ id: 'w', display_name: 'Win', platform: 'windows' }).command).toContain('/install/windows-standard-ready');
+    expect(cmp.manualUpdateGuide({ id: 'l', display_name: 'Lin', platform: 'linux' }).command).toContain('/install/linux-standard-ready');
+    const androidGuide = cmp.manualUpdateGuide({ id: 'a', display_name: 'Phone', platform: 'android' });
+    expect(androidGuide.label).toContain('Android');
+    expect(androidGuide.command).toBeUndefined();
+    fixture.destroy();
+  });
 });
