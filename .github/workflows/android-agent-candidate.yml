@@ -92,14 +92,16 @@ jobs:
           sha256sum dist/android-preview/commandcore-agent-android.apk > dist/android-preview/SHA256SUMS.txt
           TAG="android-preview"
           NOTES="Rolling Android Agent Preview APK built from main (${GITHUB_SHA:0:7}). Supports Android 8.0+, telemetry + battery, and app-sandboxed file access (no root required)."
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "$TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
               dist/android-preview/commandcore-agent-android.apk \
               dist/android-preview/SHA256SUMS.txt \
               --clobber
-            gh release edit "$TAG" --notes "$NOTES" --target "${GITHUB_SHA}"
+            gh release edit "$TAG" --repo "${GITHUB_REPOSITORY}" --notes "$NOTES" --target "${GITHUB_SHA}"
           else
             gh release create "$TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
               dist/android-preview/commandcore-agent-android.apk \
               dist/android-preview/SHA256SUMS.txt \
               --prerelease \

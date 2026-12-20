@@ -54,7 +54,13 @@ class CommandCoreAgentService : Service() {
 
         if (deviceId.isNotBlank() && token.isNotBlank() && seed.isNotBlank() && wsUrl.isNotBlank()) {
             socketClient?.disconnect()
-            val sandbox = SandboxFs(File(filesDir, "sandbox"))
+            val controller = AndroidDeviceController(applicationContext)
+            val rootDir = if (ceiling == "FULL_CONTROL" && controller.isSharedStorageGranted()) {
+                android.os.Environment.getExternalStorageDirectory()
+            } else {
+                File(filesDir, "sandbox")
+            }
+            val sandbox = SandboxFs(rootDir)
             val client = AgentSocketClient(
                 identity = DeviceIdentity(
                     deviceId = deviceId,
@@ -66,6 +72,7 @@ class CommandCoreAgentService : Service() {
                 ),
                 sandboxFs = sandbox,
                 telemetry = AndroidTelemetry(applicationContext),
+                controller = controller,
             )
             socketClient = client
             client.connect()
