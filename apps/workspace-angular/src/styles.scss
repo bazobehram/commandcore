@@ -373,9 +373,16 @@ button,[role="button"],a[href],select{touch-action:manipulation}
   .brand-wordmark{font-size:16px}
 }
 
-/* Match the landing mark, including its dark contrast surface, in light workspace views. */
-.brand-octopus,.hub-head img{background:#09151e;border-radius:50%;padding:3px;box-sizing:border-box;object-fit:contain;filter:none}
-.hub-head img{padding:5px}
+/* Theme-aware logo: dark-green mark on light surfaces, bright-teal mark on dark surfaces.
+   Flat on purpose: no backing disc and no drop shadows (large shadows get clipped by the
+   scrolling device rail and render as a hard-edged grey block). */
+.logo-dark{display:none}
+html[data-theme="dark"] .logo-light{display:none}
+html[data-theme="dark"] .logo-dark{display:block}
+.brand-octopus,.hub-head img{background:none;border-radius:0;padding:0;box-sizing:border-box;object-fit:contain;filter:none;box-shadow:none}
+.brand-octopus.logo-dark{display:none}
+html[data-theme="dark"] .brand-octopus.logo-dark{display:block}
+.hub-head{background:#fff;border:1px solid #dbe5f1;box-shadow:none}
 
 /* Phase 4 UI/UX: update controls, pending approvals pill, and keyboard focus clarity */
 .frame-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
@@ -575,3 +582,6 @@ html[data-theme="dark"] .health-warning{background:rgba(217,154,43,.16);border-c
 .lifecycle-cmd-group label{font-size:12px;font-weight:600;color:var(--muted)}
 :root[data-theme="dark"] .revoked-lifecycle-banner{background:rgba(15,23,42,.85);border-color:rgba(148,163,184,.25)}
 :root[data-theme="dark"] .lifecycle-card{background:rgba(30,41,59,.65);border-color:rgba(148,163,184,.22)}
+
+/* Keep the dark core tile flat; must stay last so the grouped dark-surface shadow above cannot win. */
+html[data-theme="dark"] .fleet-hub .hub-head{box-shadow:none;border-color:#2d4a55}
