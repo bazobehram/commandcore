@@ -1,8 +1,10 @@
 services:
   commandcore-agent:
-    build:
-      context: ../..
-      dockerfile: agent/docker/Dockerfile.agent
+    image: ghcr.io/bazobehram/commandcore-agent:latest
+    # Uncomment to build locally from source instead of pulling the pre-built multi-arch image:
+    # build:
+    #   context: ../..
+    #   dockerfile: agent/docker/Dockerfile.agent
     container_name: commandcore-agent
     restart: unless-stopped
     security_opt:
