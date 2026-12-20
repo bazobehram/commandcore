@@ -35,7 +35,12 @@ jobs:
           gradle-version: 8.11.1
       - name: Run Protocol v1 conformance & sandbox unit tests
         working-directory: agent/android
-        run: gradle testDebugUnitTest --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if ! gradle testDebugUnitTest --no-daemon 2>&1 | tee /tmp/android-test.log; then
+            echo "::error::$(grep -E 'FAILED|Exception|Error:|AssertionError|e: file' /tmp/android-test.log | tail -n 15 | tr '\n' ' ')"
+            exit 1
+          fi
       - name: Build unsigned debug APK candidate
         working-directory: agent/android
         run: gradle assembleDebug --no-daemon --stacktrace
