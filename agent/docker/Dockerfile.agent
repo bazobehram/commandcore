@@ -2,7 +2,7 @@
 # Lightweight multi-arch CommandCore Agent container for Docker hosts,
 # Raspberry Pi (ARM64 / ARMv7), Synology, QNAP, TrueNAS, and Unraid.
 
-FROM rust:1.83-slim-bookworm AS builder
+FROM rust:1-slim-bookworm AS builder
 WORKDIR /src
 
 RUN apt-get update \
