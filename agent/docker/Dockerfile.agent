@@ -9,6 +9,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
+COPY agent/commandcore_agent/activity_policy.json /src/agent/commandcore_agent/activity_policy.json
 COPY agent/rust /src/agent/rust
 WORKDIR /src/agent/rust
 RUN cargo build --release --locked
