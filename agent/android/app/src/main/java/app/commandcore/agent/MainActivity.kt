@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var verificationCard: LinearLayout
     private lateinit var codeView: TextView
     private lateinit var copyCodeButton: Button
+    private lateinit var copyLinkButton: Button
     private lateinit var openLinkButton: Button
     private lateinit var serviceActionsRow: LinearLayout
     private lateinit var startButton: Button
@@ -192,19 +193,28 @@ class MainActivity : AppCompatActivity() {
             }
             setOnClickListener { copyVerificationCode() }
         }
-        openLinkButton = styledButton("Open Approval Link", "#1E293B", "#F1F5F9", "#334155").apply {
+        copyLinkButton = styledButton("Copy Link", "#1E293B", "#F1F5F9", "#334155").apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { copyVerificationLink() }
+        }
+        verifyActions.addView(copyCodeButton)
+        verifyActions.addView(copyLinkButton)
+
+        openLinkButton = styledButton("Open Approval Link in Browser", "#1E293B", "#00E5BE", "#2B4C59").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
             setOnClickListener {
                 activeVerificationUri?.let { uri ->
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
                 }
             }
         }
-        verifyActions.addView(copyCodeButton)
-        verifyActions.addView(openLinkButton)
         verificationCard.addView(verifyLabel)
         verificationCard.addView(codeView)
         verificationCard.addView(verifyActions)
+        verificationCard.addView(openLinkButton)
         root.addView(verificationCard)
 
         // Configuration Card
@@ -323,6 +333,14 @@ class MainActivity : AppCompatActivity() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("CommandCore Verification Code", code))
         Toast.makeText(this, "Verification code copied: $code", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun copyVerificationLink() {
+        val uri = activeVerificationUri?.trim().orEmpty()
+        if (uri.isEmpty()) return
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("CommandCore Approval Link", uri))
+        Toast.makeText(this, "Approval link copied to clipboard", Toast.LENGTH_SHORT).show()
     }
 
     private fun ensureKeyPair(): ProtocolV1.KeyPair {
