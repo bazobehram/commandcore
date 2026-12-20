@@ -539,6 +539,11 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.detectChanges();
     expect(component.installPlatform()).toBe('docker');
     expect(host.querySelector('.command-copy code')?.textContent).toContain('ghcr.io/bazobehram/commandcore-agent:latest');
+
+    component.openAdd('macos');
+    fixture.detectChanges();
+    expect(component.installPlatform()).toBe('macos');
+    expect(host.querySelector('.command-copy code')?.textContent).toContain('macos-preview/macos.sh');
     fixture.destroy();
   });
 

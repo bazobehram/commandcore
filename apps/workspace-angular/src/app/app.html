@@ -361,8 +361,8 @@
          <button type="button" [class.selected]="installPlatform()==='linux'" [attr.aria-pressed]="installPlatform()==='linux'" (click)="installPlatform.set('linux');checkInstall()">Linux <small>{{!installChecked()?'Check availability':helperAvailable()||standardAvailable()?'Available':'Not published'}}</small></button>
          <button type="button" [class.selected]="installPlatform()==='windows'" [attr.aria-pressed]="installPlatform()==='windows'" (click)="installPlatform.set('windows');checkWindowsInstall()">Windows <small>{{!windowsInstallChecked()?'Check availability':windowsAvailable()?'Available':'Preview'}}</small></button>
          <button type="button" [class.selected]="installPlatform()==='macos'" [attr.aria-pressed]="installPlatform()==='macos'" (click)="installPlatform.set('macos')">macOS <small>Preview</small></button>
-         <button type="button" [class.selected]="installPlatform()==='android'" [attr.aria-pressed]="installPlatform()==='android'" (click)="installPlatform.set('android')">Android <small>Preview</small></button>
-         <button type="button" [class.selected]="installPlatform()==='ios'" [attr.aria-pressed]="installPlatform()==='ios'" (click)="installPlatform.set('ios')">iOS / iPadOS <small>Preview</small></button>
+         <button type="button" [class.selected]="installPlatform()==='android'" [attr.aria-pressed]="installPlatform()==='android'" (click)="installPlatform.set('android')">Android <small>Available</small></button>
+         <button type="button" [class.selected]="installPlatform()==='ios'" [attr.aria-pressed]="installPlatform()==='ios'" (click)="installPlatform.set('ios')">iOS / iPadOS <small>Xcode Preview</small></button>
          <button type="button" [class.selected]="installPlatform()==='docker'" [attr.aria-pressed]="installPlatform()==='docker'" (click)="installPlatform.set('docker')">Docker / NAS <small>Pi · Containers</small></button>
        </div>
        @if(installPlatform()==='linux'){
@@ -385,12 +385,10 @@
          <div class="setup-step"><span class="step-index">03</span><div><strong>Confirm connection</strong><p>When the device shows Online here, its Agent is connected. Approval alone is not proof of connectivity.</p></div></div>
        } @else if(installPlatform()==='macos'){
          <div class="platform-caps" aria-label="Supported device controls"><strong>Supported controls:</strong> System telemetry · Filesystem · Shell &amp; processes · Git · Standard ceiling (LaunchAgent)</div>
-         <div class="platform-preview" role="status">
-           <strong>macOS installation is in Preview (ARM64 &amp; Intel)</strong>
-           <p>The native Rust Agent builds, passes tests, and validates its user-level <code>LaunchAgent</code> installer on both Apple Silicon and Intel macOS CI runners with a <code>STANDARD</code> permission ceiling.</p>
-           <p>Signed release downloads, Apple notarization, and interactive screen/accessibility permissions are still being completed before general availability.</p>
-           <div class="platform-preview-actions"><button type="button" class="subtle-action" (click)="installPlatform.set('linux');checkInstall()">Show Linux instructions</button><a href="https://github.com/bazobehram/commandcore/blob/main/docs/PLATFORM_SUPPORT.md" target="_blank" rel="noopener noreferrer">Platform support ↗</a></div>
-         </div>
+         <p class="platform-intro">Install the native Rust CommandCore Agent on <strong>Apple Silicon (M1–M4)</strong> or <strong>Intel</strong> macOS as a regular user — no <code>sudo</code> required. <em>(Unsigned preview build; SHA-256 verified during install.)</em></p>
+         <div class="setup-step"><span class="step-index">01</span><div><strong>Install &amp; enroll in Terminal</strong><p>Run this single command in macOS Terminal. It verifies the binary hash, installs a user-level <code>LaunchAgent</code>, and prints your approval link.</p><div class="command-copy"><code>{{macosAgentCmd()}}</code><button type="button" (click)="copy(macosAgentCmd())">Copy</button></div></div></div>
+         <div class="setup-step"><span class="step-index">02</span><div><strong>Approve enrollment</strong><p>Open the enrollment link printed in Terminal, compare the verification code, and approve your Mac below.</p><button type="button" class="subtle-action" (click)="overlay.set('none');openPending()">Review pending requests ({{pending().length}}) ↗</button></div></div>
+         <div class="setup-step"><span class="step-index">03</span><div><strong>Confirm connection</strong><p>Once approved, the LaunchAgent starts automatically and reconnects on login. Apple notarization and GUI controls are tracked in platform support.</p><div class="platform-preview-actions"><a href="https://github.com/bazobehram/commandcore/releases/tag/macos-preview" target="_blank" rel="noopener noreferrer">macOS preview release ↗</a><a href="https://github.com/bazobehram/commandcore/blob/main/docs/PLATFORM_SUPPORT.md" target="_blank" rel="noopener noreferrer">Platform support ↗</a></div></div></div>
        } @else if(installPlatform()==='android'){
          <div class="platform-caps" aria-label="Supported device controls"><strong>Supported controls:</strong> System &amp; battery telemetry · Sandboxed files (read/write) · Standard / Read-Only ceiling · No root required</div>
          <p class="platform-intro">Connect your Android 8.0+ phone or tablet in three quick steps — no computer or root required.</p>
