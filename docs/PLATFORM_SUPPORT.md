@@ -191,9 +191,24 @@ revocation and external-VM acceptance are still pending.
 | Windows Python Agent | Preview | Enrollment and core runtime work exists; complete release lifecycle remains gated |
 | Windows Rust Agent/helper | Preview / incomplete | Do not advertise FULL_CONTROL until real privileged-helper acceptance passes |
 | macOS Rust Agent (arm64 & x86_64) | Preview (CI candidate) | User-level `LaunchAgent` installer (`install/macos.sh`), `STANDARD` ceiling only; unsigned GitHub Actions ARM64/Intel CI candidate (no signed feed, notarization, or `LaunchDaemon` helper yet) |
-| Android Agent (Kotlin APK) | Preview (CI candidate) | Ed25519 Agent Protocol v1 conformance, sandboxed `fs.*` + `system.info`/`system.metrics` telemetry, `STANDARD` ceiling (`shell` disabled); unsigned GitHub Actions debug APK candidate |
+| Android Agent (Kotlin APK) | Preview (verified live on Android 9+) | Ed25519 Agent Protocol v1 conformance, device-initiated enrollment, sandboxed `fs.*` + `system.info`/`system.metrics` (including battery), `STANDARD` / `READ_ONLY` ceiling (`shell` disabled, no root) |
+| iOS / iPadOS Agent (SwiftPM / SwiftUI) | Preview (CI candidate) | Pure-Swift `CryptoKit` Ed25519 Agent Protocol v1 verified on `macos-latest` CI, sandboxed `fs.*` + `system.info`/`system.metrics`, `STANDARD` / `READ_ONLY` ceiling (foreground companion; TestFlight/App Store requires Apple Developer signing) |
+| Docker / NAS / Raspberry Pi Agent | Preview (CI candidate) | Non-root (`UID 10001`) multi-stage Rust container (`agent/docker/`) for Synology, QNAP, TrueNAS, Unraid, Raspberry Pi, and homelab hosts; `STANDARD` ceiling inside mounted workspace |
 | Interactive desktop control | Experimental | Requires a real interactive user session; disabled by default |
 | Managed Browser | Linux deployment candidate | Provisioned isolated workers; public research and private human control; see Browser guide (retired pre-V1) |
+
+## Device control & capability matrix
+
+| Platform | Telemetry & metrics | Filesystem | Shell & processes | Git | Docker / services | Desktop GUI | Max ceiling |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Linux (x86_64 / ARM64)** | Yes | Full (user/scoped) | Yes | Yes | Yes (with helper) | When GUI active | `FULL_CONTROL` |
+| **Windows (x64)** | Yes | Full (user/scoped) | PowerShell & processes | Yes | Services (when prepared) | When GUI active | `STANDARD` / `FULL_CONTROL`* |
+| **macOS (ARM64 / Intel)** | Yes | Full (user) | Yes | Yes | No (`LaunchAgent` only) | Planned | `STANDARD` |
+| **Docker / NAS / Raspberry Pi** | Yes | Mounted `/workspace` | Scoped in container | Yes | Disabled by default | No | `STANDARD` |
+| **Android (8.0+)** | Yes (+ battery) | App sandbox (`fs.*`) | No (no root) | No | No | No | `STANDARD` |
+| **iOS / iPadOS (15+)** | Yes (+ battery) | App sandbox (`fs.*`) | No | No | No | No | `STANDARD` |
+
+*\*Windows `FULL_CONTROL` remains gated on interactive VM acceptance.*
 
 ## Capability advertisement
 
