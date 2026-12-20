@@ -30,7 +30,8 @@ test('dark workspace text has high contrast without account-card background or b
 
 test('workspace branding has exactly three light/dark pairs and switches with the theme', () => {
   for (const theme of ['light', 'dark']) {
-    assert.equal((template.match(new RegExp(`commandcore-mark-${theme}\\.png`, 'g')) || []).length, 3);
+    assert.equal((template.match(new RegExp(`commandcore-mark-${theme}\\.png`, 'g')) || []).length, 9);
+    assert.equal(template.includes('/brand/octopus-'), false);
     const image = readFileSync(new URL(`../public/brand/commandcore-mark-${theme}.png`, import.meta.url));
     assert.equal(image.readUInt32BE(16), 512);
     assert.equal(image.readUInt32BE(20), 512);

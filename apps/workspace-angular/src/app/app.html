@@ -34,9 +34,9 @@
   </header>
   @if(accountMenu()){<button class="account-dismiss" (click)="accountMenu.set(false)" aria-label="Close account menu" tabindex="-1"></button>}
   @if(loading()){
-    <section class="central-state"><img class="octopus-loading" src="/brand/octopus-loading.svg?v=20261029-v8" alt="Connecting"/><h2>Connecting to CommandCore</h2><p>Checking your authorized devices…</p></section>
+    <section class="central-state"><img class="octopus-loading logo-light" src="/brand/commandcore-mark-light.png?v=cc-logo-v3" alt="Connecting"/><img class="octopus-loading logo-dark" src="/brand/commandcore-mark-dark.png?v=cc-logo-v3" alt="Connecting"/><h2>Connecting to CommandCore</h2><p>Checking your authorized devices…</p></section>
   } @else if(!loggedIn()){
-    <section class="login-surface"><img src="/brand/octopus-idle.svg?v=20261029-v8" class="login-octopus" alt="CommandCore octopus"/><div class="mini-eyebrow">YOUR INFRASTRUCTURE, CONNECTED.</div><h1>All your machines.<br><em>One quiet workspace.</em></h1><p>Sign in with your CommandCore account to securely control connected devices.</p><a href="/auth/login" class="primary-button">Sign in to CommandCore <span>↗</span></a><a class="text-link" href="/admin">Administrator recovery</a>@if(error()){<div class="form-error" role="alert">{{error()}}</div>}</section>
+    <section class="login-surface"><img class="login-octopus logo-light" src="/brand/commandcore-mark-light.png?v=cc-logo-v3" alt="CommandCore"/><img class="login-octopus logo-dark" src="/brand/commandcore-mark-dark.png?v=cc-logo-v3" alt="CommandCore"/><div class="mini-eyebrow">YOUR INFRASTRUCTURE, CONNECTED.</div><h1>All your machines.<br><em>One quiet workspace.</em></h1><p>Sign in with your CommandCore account to securely control connected devices.</p><a href="/auth/login" class="primary-button">Sign in to CommandCore <span>↗</span></a><a class="text-link" href="/admin">Administrator recovery</a>@if(error()){<div class="form-error" role="alert">{{error()}}</div>}</section>
   } @else {
     <main>
     @if(lastRevokedDevice(); as rev){
@@ -138,7 +138,7 @@
               </aside>
             </div>
             <section class="execution-dock" aria-label="Recent MCP tool executions">
-              <div class="execution-dock-head"><span><img class="exec-octopus" [src]="logoFor(activeOperations()>0?'working':'idle')" alt="" aria-hidden="true"/> RECENT EXECUTIONS <span class="exec-slash">/</span> {{d.display_name}}</span><button (click)="show('activity')">View full activity ↗</button></div>
+              <div class="execution-dock-head"><span><img class="exec-octopus logo-light" src="/brand/commandcore-mark-light.png?v=cc-logo-v3" alt="" aria-hidden="true"/><img class="exec-octopus logo-dark" src="/brand/commandcore-mark-dark.png?v=cc-logo-v3" alt="" aria-hidden="true"/> RECENT EXECUTIONS <span class="exec-slash">/</span> {{d.display_name}}</span><button (click)="show('activity')">View full activity ↗</button></div>
               <div class="execution-dock-body">
                 @for(item of activity().slice(0,4);track $index){<div class="execution-line"><span class="exec-seq">{{($index+1).toString().padStart(2,'0')}}</span><span class="exec-tool">{{dataItem(item)}}</span><span class="exec-detail">{{dataDetail(item)}}</span><span class="exec-state">{{item.status||'recorded'}}</span></div>}
                 @empty {<div class="exec-empty"><span>›</span> No recent executions for this account. Use CommandCore MCP from your connected AI client to start.</div>}
@@ -213,7 +213,7 @@
                 <label class="activity-search-label"><span>⌕</span><input type="search" placeholder="Filter by tool or status" [ngModel]="activityFilter()" (ngModelChange)="activitySearch($event)" aria-label="Filter operations"/></label>
                 <span class="activity-count">{{filteredActivity().length}} {{filteredActivity().length===1?'operation':'operations'}} · {{activity().length}} loaded</span>
               </div>
-              @if(activityLoading()&&!activityLoaded()){<div class="activity-pending"><img src="/brand/octopus-loading.svg?v=20261029-v8" alt="" aria-hidden="true"/> Loading activity…</div>}
+              @if(activityLoading()&&!activityLoaded()){<div class="activity-pending"><img class="activity-octopus logo-light" src="/brand/commandcore-mark-light.png?v=cc-logo-v3" alt="" aria-hidden="true"/><img class="activity-octopus logo-dark" src="/brand/commandcore-mark-dark.png?v=cc-logo-v3" alt="" aria-hidden="true"/> Loading activity…</div>}
               @if(activityError()){<div class="form-error" role="alert">Could not load activity: {{activityError()}} <button class="subtle-action" (click)="loadActivity()">Retry</button></div>}
               <div class="operation-list activity-scroll" role="region" tabindex="0" aria-label="Scrollable device activity">@for(row of pagedActivity();track $index;let i=$index){<details class="operation-detail"><summary class="operation"><span class="operation-index">{{((activityPage()-1)*activityPageSize+i+1).toString().padStart(2,'0')}}</span><span class="operation-mark">↳</span><div><strong>{{dataItem(row)}}</strong><small>{{dataDetail(row)}}</small></div><span class="operation-end">{{row.status||'recorded'}} · {{row.duration_ms??'—'}} ms</span></summary><pre>{{json(row)}}</pre></details>}@empty{@if(!activityLoading()&&!activityError()){<div class="empty-state"><span>⌁</span><strong>{{activityFilter()?'No matching operations':'No recent operations to display'}}</strong><p>Operations recorded for this account appear here when an authorized AI client uses the device.</p></div>}}</div>
               @if(filteredActivity().length>activityPageSize){<div class="activity-pagination"><span>Page {{activityPage()}} / {{pageCount()}}</span><div><button (click)="activityPage.set(activityPage()-1)" [disabled]="activityPage()<=1">← Previous</button><button (click)="activityPage.set(activityPage()+1)" [disabled]="activityPage()>=pageCount()">Next →</button></div></div>}
@@ -324,7 +324,7 @@
             </div>
           } @else if(view()==='files'){
             <div class="detail-pane"><div class="section-eyebrow">DEVICE / FILE CAPABILITIES</div><h2>Filesystem access<span class="headline-period">.</span></h2><p class="view-description">Real filesystem capabilities and recent file operations from this device. File contents stay in your authorized MCP client.</p>
-              <div class="file-support-panel"><img [src]="logoFor(deviceOnline(d)?'online':'offline')" alt="" aria-hidden="true"/><div><strong>{{d.capabilities?.['filesystem']===true?'Filesystem MCP supported':'Filesystem MCP not reported'}}</strong><p>{{d.capabilities?.['filesystem']===true?'The device supports permission-scoped fs.* tools.':'This agent has not advertised filesystem capability.'}} {{deviceOnline(d)?'Agent is connected.':'Agent is offline.'}}</p></div><button (click)="show('access')" class="toolbar-button">Check access ↗</button></div>
+              <div class="file-support-panel"><img class="support-octopus logo-light" src="/brand/commandcore-mark-light.png?v=cc-logo-v3" alt="" aria-hidden="true"/><img class="support-octopus logo-dark" src="/brand/commandcore-mark-dark.png?v=cc-logo-v3" alt="" aria-hidden="true"/><div><strong>{{d.capabilities?.['filesystem']===true?'Filesystem MCP supported':'Filesystem MCP not reported'}}</strong><p>{{d.capabilities?.['filesystem']===true?'The device supports permission-scoped fs.* tools.':'This agent has not advertised filesystem capability.'}} {{deviceOnline(d)?'Agent is connected.':'Agent is offline.'}}</p></div><button (click)="show('access')" class="toolbar-button">Check access ↗</button></div>
               <div class="pane-heading file-history-heading"><div><div class="section-eyebrow">RECENT FILE TOOL EXECUTIONS</div><p class="view-description">Only operations visible to your account are listed.</p></div><button (click)="loadActivity()" class="toolbar-button">↻ Refresh</button></div>
               <div class="file-operation-list">
                 @for(row of fileActivity();track $index){<div class="file-operation"><span>▦</span><div><strong>{{dataItem(row)}}</strong><small>{{dataDetail(row)}}</small></div><span>{{row.status||'recorded'}}</span></div>}
@@ -345,7 +345,7 @@
     </nav>
     <footer class="global-footer"><span>✳ <strong>CommandCore</strong> · Private infrastructure, open possibilities.</span><span>@if(releaseLabel()){<span class="release-version" aria-label="Application version">{{releaseLabel()}}</span> · }Built for people and their AI agents <span class="footer-mark">↗</span></span></footer>
   }
-  @if(notice()){<div class="toast" role="status"><img src="/brand/octopus-completed.svg?v=20261029-v8" alt="" aria-hidden="true"/><span>{{notice()}}</span><button (click)="notice.set('')" aria-label="Dismiss">×</button></div>}
+  @if(notice()){<div class="toast" role="status"><img class="toast-octopus logo-light" src="/brand/commandcore-mark-light.png?v=cc-logo-v3" alt="" aria-hidden="true"/><img class="toast-octopus logo-dark" src="/brand/commandcore-mark-dark.png?v=cc-logo-v3" alt="" aria-hidden="true"/><span>{{notice()}}</span><button (click)="notice.set('')" aria-label="Dismiss">×</button></div>}
   @if(overlay()!=='none'){
    <div class="modal-backdrop" (click)="overlay.set('none')"></div>
    @if(overlay()==='palette'){

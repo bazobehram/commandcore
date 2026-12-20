@@ -162,7 +162,7 @@ main{max-width:1512px;margin:0 auto;padding:0 clamp(20px,5.3vw,86px) 60px}
 .brand-wordmark span{color:#b9855f}
 .tiny-octopus{width:18px;height:18px;vertical-align:-4px;margin-right:7px}
 .login-octopus{width:94px;height:94px;margin-bottom:13px}
-.octopus-loading{width:84px;height:84px;display:block;margin-bottom:13px;filter:drop-shadow(0 10px 22px #5278a322)}
+.octopus-loading{width:84px;height:84px;object-fit:contain;margin-bottom:13px;filter:none}
 .tile-brand-mark{width:39px;height:39px;display:block;object-fit:contain;opacity:.88;transition:transform .36s,opacity .3s}
 .device-tile:hover .tile-brand-mark{transform:translateY(-2px) rotate(-2deg);opacity:1}
 .tile-brand-mark.is-working{filter:drop-shadow(0 0 6px #dfab7770)}
@@ -193,7 +193,7 @@ main{max-width:1512px;margin:0 auto;padding:0 clamp(20px,5.3vw,86px) 60px}
 .activity-pending{display:flex;align-items:center;gap:10px;padding:23px 0;color:#829bb9;font-size:12px}
 .activity-pending img{height:30px;width:30px}
 .toast{z-index:130!important;bottom:max(24px,env(safe-area-inset-bottom,0px));width:max-content;max-width:min(500px,90vw);box-shadow:0 15px 55px #2b456a57}
-.toast img{width:24px;height:24px;flex:none;filter:brightness(0) invert(1)}
+.toast img{width:24px;height:24px;flex:none;object-fit:contain;filter:none}
 .toast span{flex:1;overflow-wrap:anywhere}
 .modal-backdrop{z-index:70}
 .sheet,.command-palette{z-index:90}
@@ -220,7 +220,7 @@ main{max-width:1512px;margin:0 auto;padding:0 clamp(20px,5.3vw,86px) 60px}
 .file-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:18px}.file-footer p{font-size:11px;color:#90a3b8;line-height:1.5}
 @media(max-width:720px){.file-support-panel{flex-wrap:wrap}.file-support-panel>button{width:100%}.file-footer{align-items:stretch;flex-direction:column}}
 
-.sheet-heading:before{content:'';display:inline-block;flex:none;width:23px;height:23px;background:url('/brand/octopus-idle.svg?v=20261029-v8') center/contain no-repeat;margin-right:8px}
+.sheet-heading:before{content:'';display:inline-block;flex:none;width:23px;height:23px;background:url('/brand/commandcore-mark-light.png?v=cc-logo-v3') center/contain no-repeat;margin-right:8px}
 .sheet-heading>.mini-eyebrow{flex:1}
 
 /* Prevent accidental background scrolling while a modal is active. */
@@ -255,15 +255,15 @@ body:has(.modal-backdrop){overflow:hidden;overscroll-behavior:none}
 .account-separator{border-top:1px solid #eaf0f7;margin:7px 3px}
 .account-popover .account-logout{color:#a45e60}.account-popover .account-logout span{color:#c08c89}
 .device-rail{position:relative;isolation:isolate;align-items:stretch;gap:14px}
-.device-rail:before{content:'';position:absolute;left:70px;right:10px;top:53px;height:1px;pointer-events:none;background:linear-gradient(90deg,#b9cbe2 0%,#cad9eec6 56%,transparent);z-index:-1}
+.device-rail:before{content:'';position:absolute;left:87px;right:10px;top:56px;height:1px;pointer-events:none;background:linear-gradient(90deg,#b9cbe2 0%,#cad9eec6 56%,transparent);z-index:-1}
 .fleet-hub{position:relative;flex:0 0 93px;max-width:93px;min-height:176px;display:flex;align-items:center;flex-direction:column;justify-content:flex-start;padding-top:11px;gap:13px;scroll-snap-align:start;pointer-events:none}
 .hub-head{display:grid;place-items:center;width:77px;height:77px;border-radius:22px;border:1px solid rgba(0,229,190,.28);background:linear-gradient(145deg,#162430,#1f3342);box-shadow:none;position:relative}
-.hub-head:after{content:'';position:absolute;top:50%;right:-18px;width:18px;height:1px;background:#b4c8e2}
+.hub-head:after{display:none}
 .hub-head img{height:50px;width:50px;object-fit:contain;filter:none}
 .fleet-hub>span{font-size:9px;font-weight:730;letter-spacing:1.25px;color:#9aaabf;text-align:center}
 .fleet-hub>i{width:5px;height:5px;background:#b9855f;border-radius:50%;box-shadow:0 0 0 4px #b9855f18}
 .device-rail>.device-tile{flex:1 0 222px;min-width:222px;max-width:310px}
-.device-rail>.device-tile:after{content:'';position:absolute;top:47px;left:-7px;width:6px;height:6px;border-radius:50%;background:#a7b8ce;border:2px solid #f7f9fd}
+.device-rail>.device-tile:after{content:'';position:absolute;top:44px;left:-7px;width:6px;height:6px;border-radius:50%;background:#a7b8ce;border:2px solid #f7f9fd}
 .device-rail>.device-tile.active:after{background:#b9855f;box-shadow:0 0 0 4px #b9855f17}
 .device-rail>.add-tile{flex:0 0 160px;min-width:160px;max-width:200px}
 .tile-hardware-glyph{width:46px;height:46px;display:flex;align-items:center;justify-content:center;border:1px solid #dbe5f1;background:#eff4fb;border-radius:13px;color:#607ea7}
@@ -288,14 +288,14 @@ body:has(.modal-backdrop){overflow:hidden;overscroll-behavior:none}
  .sync-state{font-size:0;gap:0}.sync-state i{width:7px;height:7px}
  .account-trigger{min-height:36px;border-radius:10px;padding:6px 7px;gap:2px}.account-caret{font-size:12px}
  .device-rail{gap:12px;padding-bottom:17px}
- .device-rail:before{left:30px;top:39px}
+ .device-rail:before{left:77px;top:45px}
  .fleet-hub{flex:0 0 60px;min-height:180px;max-width:60px;padding-top:9px}
  .hub-head{width:58px;height:58px;border-radius:17px}
  .hub-head img{height:38px;width:38px}
- .hub-head:after{right:-13px;width:13px}
+ .hub-head:after{display:none}
  .fleet-hub>span{font-size:7px;letter-spacing:.6px}
  .device-rail>.device-tile{flex:0 0 min(72vw,295px);min-width:min(72vw,245px);height:197px}
- .device-rail>.device-tile:after{top:34px}
+ .device-rail>.device-tile:after{top:33px}
  .device-rail>.add-tile{flex:0 0 175px;min-width:175px}
  .tile-hardware-glyph{width:42px;height:42px}
  .tile-hardware-glyph svg{width:29px;height:29px}
@@ -621,3 +621,6 @@ html[data-theme="dark"] .health-warning{background:rgba(217,154,43,.16);border-c
 :root[data-theme="dark"] .lifecycle-card{background:rgba(30,41,59,.65);border-color:rgba(148,163,184,.22)}
 
 html[data-theme="dark"] .fleet-hub .hub-head{background:transparent;border-color:#2d4a55;box-shadow:none}
+
+html[data-theme="dark"] .sheet-heading:before{background-image:url('/brand/commandcore-mark-dark.png?v=cc-logo-v3')}
+.login-octopus,.exec-octopus,.activity-octopus,.support-octopus,.toast-octopus{object-fit:contain;filter:none}
