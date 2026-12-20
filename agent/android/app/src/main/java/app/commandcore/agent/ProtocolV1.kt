@@ -3,6 +3,8 @@ package app.commandcore.agent
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -57,6 +59,31 @@ object ProtocolV1 {
 
     fun enrollInitMessage(metadataJson: String): String =
         "commandcore-enroll-init-v1\n$metadataJson"
+
+    fun enrollClaimMessage(enrollmentId: String, pollToken: String): String =
+        "commandcore-enroll-claim-v1\n$enrollmentId\n$pollToken"
+
+    /**
+     * Deterministic JSON serialization matching Python's
+     * `json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`.
+     */
+    fun canonicalJson(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> "null"
+        is Boolean, is Number -> value.toString()
+        is String -> JSONObject.quote(value)
+        is JSONObject -> {
+            val keys = value.keys().asSequence().toList().sorted()
+            keys.joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
+                "${JSONObject.quote(key)}:${canonicalJson(value.opt(key))}"
+            }
+        }
+        is JSONArray -> {
+            (0 until value.length()).joinToString(prefix = "[", postfix = "]", separator = ",") { idx ->
+                canonicalJson(value.opt(idx))
+            }
+        }
+        else -> JSONObject.quote(value.toString())
+    }
 
     fun signB64(privateSeedB64: String, messageUtf8: String): String {
         val seed = Base64.getDecoder().decode(privateSeedB64)

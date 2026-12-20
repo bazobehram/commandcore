@@ -136,4 +136,29 @@ class ProtocolV1Test {
         assertEquals("error", shellDenied.getString("status"))
         assertTrue(shellDenied.getString("error").contains("unsupported_capability"))
     }
+
+    @Test
+    fun canonicalJsonMatchesSortedCompactPythonFormat() {
+        val nested = JSONObject()
+            .put("z", 1)
+            .put("a", JSONObject().put("d", true).put("b", "ok"))
+        val expected = """{"a":{"b":"ok","d":true},"z":1}"""
+        assertEquals(expected, ProtocolV1.canonicalJson(nested))
+        assertEquals(
+            "commandcore-enroll-init-v1\n$expected",
+            ProtocolV1.enrollInitMessage(ProtocolV1.canonicalJson(nested)),
+        )
+        assertEquals(
+            "commandcore-enroll-claim-v1\nenr-1\npoll-1",
+            ProtocolV1.enrollClaimMessage("enr-1", "poll-1"),
+        )
+    }
+
+    @Test
+    fun enrollmentClientNormalizesOriginAndBuildsWsUrl() {
+        val ec = EnrollmentClient()
+        assertEquals("https://commandcore.app", ec.normalizeOrigin(" https://commandcore.app/ "))
+        assertEquals("wss://commandcore.app/agent", ec.toWebSocketUrl("https://commandcore.app"))
+        assertEquals("ws://127.0.0.1:8787/agent", ec.toWebSocketUrl("http://127.0.0.1:8787"))
+    }
 }

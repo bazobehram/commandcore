@@ -6,8 +6,12 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class DeviceIdentity(
     val deviceId: String,
@@ -40,37 +44,51 @@ class AgentSocketClient(
         .build()
 
     private val running = AtomicBoolean(false)
+    private val shouldReconnect = AtomicBoolean(false)
+    private val reconnectAttempt = AtomicInteger(0)
+    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    @Volatile
+    private var heartbeatTask: ScheduledFuture<*>? = null
     @Volatile
     private var socket: WebSocket? = null
 
-    fun capabilities(): JSONObject {
-        val ceiling = if (identity.localMaxProfile == "READ_ONLY") "READ_ONLY" else "STANDARD"
-        return JSONObject()
-            .put("agent_implementation", ProtocolV1.AGENT_IMPLEMENTATION)
-            .put("filesystem", true)
-            .put("shell", false)
-            .put("process", false)
-            .put("system", true)
-            .put("transfer", false)
-            .put("git", false)
-            .put("docker", false)
-            .put("services", false)
-            .put("packages", false)
-            .put("system_power", false)
-            .put("desktop", false)
-            .put("screen", false)
-            .put("keyboard", false)
-            .put("mouse", false)
-            .put("clipboard", false)
-            .put("privileged_helper", false)
-            .put("agent_update", false)
-            .put("configured_max_permission_profile", ceiling)
-            .put("local_max_permission_profile", ceiling)
-            .put("remote_jobs_enabled", true)
+    fun capabilities(): JSONObject = defaultCapabilities(identity.localMaxProfile)
+
+    companion object {
+        fun defaultCapabilities(localMaxProfile: String = "STANDARD"): JSONObject {
+            val ceiling = if (localMaxProfile == "READ_ONLY") "READ_ONLY" else "STANDARD"
+            return JSONObject()
+                .put("agent_implementation", ProtocolV1.AGENT_IMPLEMENTATION)
+                .put("filesystem", true)
+                .put("shell", false)
+                .put("process", false)
+                .put("system", true)
+                .put("transfer", false)
+                .put("git", false)
+                .put("docker", false)
+                .put("services", false)
+                .put("packages", false)
+                .put("system_power", false)
+                .put("desktop", false)
+                .put("screen", false)
+                .put("keyboard", false)
+                .put("mouse", false)
+                .put("clipboard", false)
+                .put("privileged_helper", false)
+                .put("agent_update", false)
+                .put("configured_max_permission_profile", ceiling)
+                .put("local_max_permission_profile", ceiling)
+                .put("remote_jobs_enabled", true)
+        }
     }
 
     fun connect() {
-        if (!running.compareAndSet(false, true)) return
+        shouldReconnect.set(true)
+        openSocket()
+    }
+
+    private fun openSocket() {
+        if (!shouldReconnect.get() || !running.compareAndSet(false, true)) return
         onStatus("Connecting…")
         val request = Request.Builder()
             .url(identity.agentWsUrl)
@@ -89,19 +107,59 @@ class AgentSocketClient(
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    stopHeartbeat()
                     running.set(false)
                     onStatus("Disconnected ($code)")
+                    if (code != 4403 && shouldReconnect.get()) {
+                        scheduleReconnect()
+                    }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    stopHeartbeat()
                     running.set(false)
                     onStatus("Connection error: ${t.message ?: "unreachable"}")
+                    if (shouldReconnect.get()) {
+                        scheduleReconnect()
+                    }
                 }
             }
         )
     }
 
+    private fun startHeartbeat(webSocket: WebSocket) {
+        stopHeartbeat()
+        heartbeatTask = scheduler.scheduleAtFixedRate({
+            try {
+                val hb = JSONObject()
+                    .put("type", "heartbeat")
+                    .put("capabilities", capabilities())
+                webSocket.send(hb.toString())
+            } catch (_: Exception) {
+                // Socket close/failure callback will trigger reconnect.
+            }
+        }, 20, 20, TimeUnit.SECONDS)
+    }
+
+    private fun stopHeartbeat() {
+        heartbeatTask?.cancel(false)
+        heartbeatTask = null
+    }
+
+    private fun scheduleReconnect() {
+        val attempt = reconnectAttempt.incrementAndGet().coerceAtMost(5)
+        val delaySec = (1L shl attempt).coerceAtMost(30L)
+        onStatus("Reconnecting in ${delaySec}s…")
+        try {
+            scheduler.schedule({ openSocket() }, delaySec, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            // Executor shut down.
+        }
+    }
+
     fun disconnect() {
+        shouldReconnect.set(false)
+        stopHeartbeat()
         running.set(false)
         socket?.close(1000, "user_disconnect")
         socket = null
@@ -130,10 +188,13 @@ class AgentSocketClient(
             }
 
             "hello.ack" -> {
+                reconnectAttempt.set(0)
+                startHeartbeat(webSocket)
                 onStatus("Connected (Online)")
             }
 
             "revoked" -> {
+                shouldReconnect.set(false)
                 onStatus("Device revoked by control plane")
                 disconnect()
             }
