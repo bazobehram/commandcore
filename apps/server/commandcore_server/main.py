@@ -190,6 +190,12 @@ def _resource_metadata_url() -> str:
     )
 
 
+def _public_discovery_scopes() -> tuple[str, ...]:
+    if settings.oauth_discovery_scopes is not None:
+        return settings.oauth_discovery_scopes
+    return tuple(scope for scope in ALL_SCOPES if scope != ADMIN_SCOPE)
+
+
 def _www_authenticate(
     scope: str = "commandcore:read",
     *,
@@ -422,11 +428,7 @@ async def oauth_protected_resource() -> JSONResponse:
             "authorization_servers": list(
                 settings.oauth_authorization_servers or (settings.oauth_issuer,)
             ),
-            "scopes_supported": list(
-                settings.oauth_discovery_scopes
-                if settings.oauth_discovery_scopes is not None
-                else tuple(scope for scope in ALL_SCOPES if scope != ADMIN_SCOPE)
-            ),
+            "scopes_supported": list(_public_discovery_scopes()),
             "bearer_methods_supported": ["header"],
             "resource_name": "CommandCore MCP",
         }
@@ -1406,6 +1408,7 @@ async def mcp_endpoint(request: Request) -> JSONResponse:
             status_code=401,
             headers={
                 "WWW-Authenticate": _www_authenticate(
+                    " ".join(_public_discovery_scopes()),
                     error="invalid_token" if token is not None else None,
                     error_description=(
                         "The access token is invalid or expired"
