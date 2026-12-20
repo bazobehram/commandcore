@@ -365,6 +365,35 @@ def _extract_host_session(request: Request, call_meta: dict[str, Any]) -> str | 
     return None
 
 
+def _step_up_scope_string(granted_scopes: Any, required: str) -> str:
+    """Build cumulative non-admin OAuth scope union per MCP 2025-11-25 step-up guidance."""
+    from .auth import ADMIN_SCOPE, ALL_SCOPES
+
+    granted = set(granted_scopes or ())
+    ordered = [
+        scope
+        for scope in ALL_SCOPES
+        if scope != ADMIN_SCOPE and (scope in granted or scope == required)
+    ]
+    if ordered:
+        return " ".join(ordered)
+    return required
+
+
+def _uses_http_scope_challenge(
+    version_header: str | None, modern: bool, call_meta: dict[str, Any]
+) -> bool:
+    """Use RFC 6750 / MCP 2025-11-25 HTTP 403 step-up for standard 2025-11-25 clients.
+
+    Preserve HTTP 200 tool-level `_meta["mcp/www_authenticate"]` for modern
+    (2026-07-28) clients, explicit OpenAI Apps SDK metadata callers, and
+    pre-2025-11-25 legacy protocol clients.
+    """
+    if modern or version_header != "2025-11-25":
+        return False
+    return not any(isinstance(k, str) and k.startswith("openai/") for k in call_meta)
+
+
 def _valid_session_header(value: Any) -> str | None:
     if (
         isinstance(value, str)
@@ -1312,6 +1341,40 @@ class MCPHandler:
                 params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
             )
             host_session = _extract_host_session(request, call_meta)
+            use_http_403_step_up = (
+                principal.auth_kind == "oauth2"
+                and self.scope_challenge is not None
+                and _uses_http_scope_challenge(version_header, modern, call_meta)
+            )
+            if use_http_403_step_up:
+                from .auth import STANDARD_SCOPE, scope_allows
+
+                granted_scopes = getattr(principal, "scopes", frozenset())
+                required = self.tools._required_scope(name)
+                if (
+                    name == "activity.feed"
+                    and bool(args.get("include_details"))
+                    and not scope_allows(granted_scopes, STANDARD_SCOPE)
+                ):
+                    required = STANDARD_SCOPE
+                if not scope_allows(granted_scopes, required):
+                    challenge = self.scope_challenge(
+                        _step_up_scope_string(granted_scopes, required)
+                    )
+                    if challenge:
+                        self.metrics.inc("commandcore_mcp_errors_total")
+                        response = _rpc_error(
+                            req_id,
+                            -32003,
+                            f"{name} requires OAuth scope {required}",
+                            {
+                                "error": "insufficient_scope",
+                                "required_scope": required,
+                            },
+                            status_code=403,
+                        )
+                        response.headers["WWW-Authenticate"] = challenge
+                        return response
             progress_token = (
                 (params.get("_meta") or {}).get("progressToken")
                 if isinstance(params.get("_meta"), dict)
@@ -1361,7 +1424,11 @@ class MCPHandler:
                     # Preserve operation receipts and other tool metadata when
                     # asking MCP clients to request a narrower missing scope.
                     result.setdefault("_meta", {})["mcp/www_authenticate"] = [
-                        self.scope_challenge(required)
+                        self.scope_challenge(
+                            _step_up_scope_string(
+                                getattr(principal, "scopes", frozenset()), required
+                            )
+                        )
                     ]
                 if name in RECEIPT_TOOLS:
                     meta = dict(result.get("_meta") or {})
@@ -1801,7 +1868,12 @@ class MCPHandler:
                             and self.scope_challenge
                         ):
                             result.setdefault("_meta", {})["mcp/www_authenticate"] = [
-                                self.scope_challenge(self.tools._required_scope(name))
+                                self.scope_challenge(
+                                    _step_up_scope_string(
+                                        principal.scopes,
+                                        self.tools._required_scope(name),
+                                    )
+                                )
                             ]
                         if name in RECEIPT_TOOLS:
                             meta = dict(result.get("_meta") or {})

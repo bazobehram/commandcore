@@ -248,7 +248,7 @@ def main():
             scope_result = scope_denied.json()["result"]
             assert scope_result["structuredContent"]["error"] == "insufficient_scope"
             assert (
-                'scope="commandcore:standard"'
+                'scope="commandcore:read commandcore:standard"'
                 in scope_result["_meta"]["mcp/www_authenticate"][0]
             )
             listed = mcp(base, token, "devices.list", {}, 1)
