@@ -70,3 +70,40 @@ jobs:
           path: dist/unsigned-android-candidate/
           if-no-files-found: error
           retention-days: 14
+
+  publish-android-preview:
+    needs: unsigned-android-candidate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: unsigned-android-agent-debug-candidate
+          path: dist/android-preview
+      - name: Publish rolling android-preview GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp dist/android-preview/commandcore-agent-android-debug.apk dist/android-preview/commandcore-agent-android.apk
+          sha256sum dist/android-preview/commandcore-agent-android.apk > dist/android-preview/SHA256SUMS.txt
+          TAG="android-preview"
+          NOTES="Rolling Android Agent Preview APK built from main (${GITHUB_SHA:0:7}). Supports Android 8.0+, telemetry + battery, and app-sandboxed file access (no root required)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/android-preview/commandcore-agent-android.apk \
+              dist/android-preview/SHA256SUMS.txt \
+              --clobber
+            gh release edit "$TAG" --notes "$NOTES" --target "${GITHUB_SHA}"
+          else
+            gh release create "$TAG" \
+              dist/android-preview/commandcore-agent-android.apk \
+              dist/android-preview/SHA256SUMS.txt \
+              --prerelease \
+              --title "CommandCore Android Agent (Preview)" \
+              --notes "$NOTES" \
+              --target "${GITHUB_SHA}"
+          fi

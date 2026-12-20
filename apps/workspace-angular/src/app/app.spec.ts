@@ -525,7 +525,8 @@ describe('Workspace component: authenticated session lifecycle', () => {
     fixture.detectChanges();
     expect(component.installPlatform()).toBe('android');
     const host: HTMLElement = fixture.nativeElement;
-    expect(host.textContent).toContain('Install the Android Agent APK');
+    expect(host.textContent).toContain('Download & install the Android app');
+    expect(host.textContent).toContain('Download Android App (.apk)');
     expect(host.textContent).toContain('Enroll & Connect');
     expect(host.querySelector('.command-copy code')?.textContent).toBe(component.serverOrigin());
 
