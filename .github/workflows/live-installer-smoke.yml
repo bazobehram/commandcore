@@ -136,8 +136,8 @@ jobs:
             $proc = Start-Process -FilePath 'pwsh.exe' `
               -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner) `
               -Credential $cred `
+              -WorkingDirectory $workDir `
               -LoadUserProfile `
-              -WindowStyle Hidden `
               -RedirectStandardOutput $stdoutLog `
               -RedirectStandardError $stderrLog `
               -PassThru -Wait
