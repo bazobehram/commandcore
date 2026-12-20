@@ -112,3 +112,8 @@ def test_new_brand_version_is_used_in_site_workspace_and_identity():
     landing = (ROOT / "deploy/public/site/site/landing.css").read_text()
     assert "background:#f7f9fc" in landing
     assert "color:#2a3b54" in landing
+    landing_html = (ROOT / "deploy/public/site/index.html").read_text()
+    assert "commandcore-mark-light.png?v=cc-logo-v4" in landing_html
+    assert "commandcore-mark-dark.png?v=cc-logo-v4" in landing_html
+    assert "octopus-online.svg" not in landing_html
+    assert "octopus-loading.svg" not in landing_html
