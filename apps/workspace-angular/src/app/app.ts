@@ -91,7 +91,7 @@ export class App implements OnInit, OnDestroy {
  pageCount=computed(()=>Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize)));
  pagedActivity=computed(()=>this.filteredActivity().slice((this.activityPage()-1)*this.activityPageSize,this.activityPage()*this.activityPageSize));
  activeOperations=computed(()=>this.jobsById()[this.selectedDevice()?.id||'']||0);
- logoFor(status:'online'|'offline'|'loading'|'working'|'attention'|'completed'|'idle'){return '/brand/octopus-'+status+'.svg?v=20261029-v8';}
+ logoFor(_status:'online'|'offline'|'loading'|'working'|'attention'|'completed'|'idle'){return '/brand/commandcore-mark-'+this.theme()+'.png?v=cc-logo-v3';}
  deviceOnline(d:Device){return typeof d.connected==='boolean'?d.connected:d.status==='online';}
  deviceWorking(d:Device){return this.deviceOnline(d)&&(this.jobsById()[d.id]||0)>0;}
  devicePermission(d:Device){return this.levelName(d.permission_profile||null);}
