@@ -77,13 +77,32 @@ three user-facing scopes `commandcore:read`, `commandcore:standard`, and
 `commandcore:full`. The privileged `commandcore:admin` scope is **not** included
 in public discovery by default.
 
+Initial unauthenticated `401 Unauthorized` `WWW-Authenticate` challenges on both
+`/mcp` and `/mcp/core` advertise the same public discovery scope set so MCP
+clients that prioritize the `401` challenge `scope` parameter over
+`scopes_supported` (per the MCP Authorization specification) request the
+complete user-facing scope set during consent rather than getting stuck on
+`commandcore:read`.
+
+For runtime step-up authorization when a caller holds a narrower token than a
+tool requires:
+
+- Generic MCP `2025-11-25` clients receive an HTTP `403 Forbidden` response with
+  `WWW-Authenticate: Bearer ..., error="insufficient_scope", scope="<cumulative scopes>"`
+  before SSE streaming or tool dispatch starts.
+- ChatGPT Apps SDK requests (`openai/*` metadata) and modern `2026-07-28` or
+  pre-`2025-11-25` legacy protocol clients continue to receive an HTTP `200`
+  JSON-RPC tool error with `_meta["mcp/www_authenticate"]` carrying the
+  cumulative scope challenge.
+
 Operators may explicitly override the advertised set using, for example:
 
 ~~~env
 COMMANDCORE_OAUTH_DISCOVERY_SCOPES=commandcore:read,commandcore:standard,commandcore:full
 ~~~
 
-This optional setting changes **only** protected-resource discovery metadata.
+This optional setting changes **only** protected-resource discovery metadata and
+the initial `401` `WWW-Authenticate` challenge scope list.
 Startup rejects unknown, duplicate or empty configured values. It never changes
 JWT scope checks, management API authorization, device ownership, grants or
 device-local FULL_CONTROL. An operator must explicitly configure admin to
