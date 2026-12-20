@@ -13,7 +13,7 @@ operation_ui_context = ContextVar("operation_ui_context", default=None)
 
 from .activity import argument_summary, source
 from .agent_gateway import AgentManager
-from .auth import FULL_SCOPE, STANDARD_SCOPE, scope_allows
+from .auth import FULL_SCOPE, READ_SCOPE, STANDARD_SCOPE, scope_allows
 from .db import Database
 from .execution_timeline import LiveExecutionTimeline
 from .live_activity import LiveActivity
@@ -1134,9 +1134,7 @@ class ToolService:
         return "READ_ONLY"
 
     @classmethod
-    def _effective_device_profile(
-        cls, principal: Principal, device: dict[str, Any]
-    ) -> str:
+    def _non_oauth_device_profile(cls, device: dict[str, Any]) -> str:
         access_max = str(
             device.get(
                 "access_max_permission_profile",
@@ -1151,8 +1149,42 @@ class ToolService:
                     "local_max_permission_profile", "STANDARD"
                 )
             ),
+        )
+
+    @staticmethod
+    def _scope_for_profile(profile: str) -> str:
+        if profile == "FULL_CONTROL":
+            return FULL_SCOPE
+        if profile == "STANDARD":
+            return STANDARD_SCOPE
+        return READ_SCOPE
+
+    @classmethod
+    def _effective_device_profile(
+        cls, principal: Principal, device: dict[str, Any]
+    ) -> str:
+        return cls._min_profile(
+            cls._non_oauth_device_profile(device),
             cls._oauth_permission_ceiling(principal),
         )
+
+    @classmethod
+    def _with_effective_access(
+        cls, principal: Principal, device: dict[str, Any]
+    ) -> dict[str, Any]:
+        enriched = dict(device)
+        non_oauth = cls._non_oauth_device_profile(device)
+        effective = cls._effective_device_profile(principal, device)
+        limited = non_oauth != effective
+        enriched["effective_permission"] = effective
+        enriched["oauth_scope_limited"] = limited
+        if limited:
+            missing = cls._scope_for_profile(non_oauth)
+            enriched["missing_oauth_scope"] = missing
+            enriched["reauth_hint"] = (
+                f"Reconnect this MCP client to grant {missing} so this device can operate at {non_oauth}."
+            )
+        return enriched
 
     def _resolve_device(
         self, principal: Principal, args: dict[str, Any]
@@ -1369,23 +1401,39 @@ class ToolService:
                     ui_sink["operation_id"] = live_key
             if name == "auth.whoami":
                 devices = self.db.list_accessible_devices(principal.subject)
+                oauth_ceiling = self._oauth_permission_ceiling(principal)
                 grants = []
                 for d in devices:
                     if d["revoked_at"]:
                         continue
+                    non_oauth = self._non_oauth_device_profile(d)
                     effective = self._effective_device_profile(principal, d)
-                    grants.append(
-                        {
-                            "device_id": d["id"],
-                            "display_name": d["display_name"],
-                            "grant_ceiling": d["access_max_permission_profile"],
-                            "effective_permission": effective,
-                        }
-                    )
+                    oauth_limited = non_oauth != effective
+                    entry: dict[str, Any] = {
+                        "device_id": d["id"],
+                        "display_name": d["display_name"],
+                        "device_policy": str(d["permission_profile"]),
+                        "grant_ceiling": d["access_max_permission_profile"],
+                        "local_ceiling": str(
+                            d.get("capabilities", {}).get(
+                                "local_max_permission_profile", "STANDARD"
+                            )
+                        ),
+                        "effective_permission": effective,
+                        "oauth_scope_limited": oauth_limited,
+                    }
+                    if oauth_limited:
+                        missing = self._scope_for_profile(non_oauth)
+                        entry["missing_oauth_scope"] = missing
+                        entry["reauth_hint"] = (
+                            f"Reconnect this MCP client to grant {missing} so this device can operate at {non_oauth}."
+                        )
+                    grants.append(entry)
                 return {
                     "subject": principal.subject,
                     "issuer": principal.issuer or None,
                     "oauth_scopes": list(principal.scopes),
+                    "oauth_permission_ceiling": oauth_ceiling,
                     "device_grants": grants,
                 }
             if name == "agents.approval.inbox":
@@ -1411,7 +1459,7 @@ class ToolService:
             if name == "devices.list":
                 return {
                     "devices": [
-                        d
+                        self._with_effective_access(principal, d)
                         for d in self.db.list_accessible_devices(principal.subject)
                         if not d["revoked_at"]
                     ]
@@ -1431,19 +1479,22 @@ class ToolService:
                 sel = self.db.create_selection(
                     principal.subject, device["id"], self.selection_ttl_seconds
                 )
-                return {**sel, "device": device}
+                return {**sel, "device": self._with_effective_access(principal, device)}
             if name == "devices.info":
                 if args.get("device_ref"):
                     try:
                         return {
-                            "device": self.db.resolve_accessible_device(
-                                principal.subject, str(args["device_ref"])
+                            "device": self._with_effective_access(
+                                principal,
+                                self.db.resolve_accessible_device(
+                                    principal.subject, str(args["device_ref"])
+                                ),
                             )
                         }
                     except (KeyError, ValueError, PermissionError) as exc:
                         raise ToolError(str(exc).strip("'")) from exc
                 device = self._resolve_device(principal, args)
-                return {"device": device}
+                return {"device": self._with_effective_access(principal, device)}
 
             if name not in DEVICE_TOOLS:
                 raise ToolError("unknown_tool")
