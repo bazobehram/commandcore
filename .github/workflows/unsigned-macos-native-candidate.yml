@@ -110,6 +110,7 @@ jobs:
             --complete
           test ! -e "$TMP_ROOT/app"
           test ! -e "$TMP_ROOT/app.commandcore.agent.test.plist"
+          bash install/macos.sh --preview --enroll --dry-run | grep -q "USE_PREVIEW=1"
           echo "MACOS_INSTALLER_SMOKE_OK"
       - name: Native macOS Agent black-box core acceptance (ephemeral localhost)
         shell: bash
@@ -152,3 +153,61 @@ jobs:
           path: dist/unsigned-macos-${{ matrix.arch }}-candidate/
           if-no-files-found: error
           retention-days: 14
+
+  publish-macos-preview:
+    needs: unsigned-macos-candidate
+    if: github.repository == 'bazobehram/commandcore' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: unsigned-macos-arm64-agent-review-candidate
+          path: dist/macos-arm64
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: unsigned-macos-x86_64-agent-review-candidate
+          path: dist/macos-x86_64
+      - name: Publish rolling macos-preview GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OUT="dist/macos-preview"
+          mkdir -p "$OUT"
+          cp dist/macos-arm64/commandcore-agent-darwin-arm64 "$OUT/"
+          cp dist/macos-x86_64/commandcore-agent-darwin-x86_64 "$OUT/"
+          cp dist/macos-arm64/macos.sh "$OUT/"
+          cp dist/macos-arm64/uninstall-macos.sh "$OUT/"
+          chmod 0755 "$OUT/commandcore-agent-darwin-arm64" "$OUT/commandcore-agent-darwin-x86_64" "$OUT/macos.sh" "$OUT/uninstall-macos.sh"
+          (
+            cd "$OUT"
+            sha256sum commandcore-agent-darwin-arm64 commandcore-agent-darwin-x86_64 > SHA256SUMS.txt
+          )
+          TAG="macos-preview"
+          NOTES="Rolling unsigned macOS Agent Preview (Apple Silicon arm64 & Intel x86_64) built from main (${GITHUB_SHA:0:7}). Installs a user-level LaunchAgent with STANDARD permission ceiling (no sudo)."
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
+              "$OUT/commandcore-agent-darwin-arm64" \
+              "$OUT/commandcore-agent-darwin-x86_64" \
+              "$OUT/macos.sh" \
+              "$OUT/uninstall-macos.sh" \
+              "$OUT/SHA256SUMS.txt" \
+              --clobber
+            gh release edit "$TAG" --repo "${GITHUB_REPOSITORY}" --notes "$NOTES" --target "${GITHUB_SHA}"
+          else
+            gh release create "$TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
+              "$OUT/commandcore-agent-darwin-arm64" \
+              "$OUT/commandcore-agent-darwin-x86_64" \
+              "$OUT/macos.sh" \
+              "$OUT/uninstall-macos.sh" \
+              "$OUT/SHA256SUMS.txt" \
+              --prerelease \
+              --title "CommandCore macOS Agent (Preview)" \
+              --notes "$NOTES" \
+              --target "${GITHUB_SHA}"
+          fi
