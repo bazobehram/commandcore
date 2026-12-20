@@ -94,23 +94,62 @@ jobs:
     env:
       SERVER_ORIGIN: ${{ inputs.server_origin || 'https://commandcore.app' }}
     steps:
-      - name: Download, install, execute, and uninstall live Windows agent
+      - name: Download, install, execute, and uninstall live Windows agent (non-admin user)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = Join-Path $env:TEMP ('commandcore-smoke-install-' + [Guid]::NewGuid().ToString('N') + '.ps1')
-          $un = Join-Path $env:TEMP ('commandcore-smoke-uninstall-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+          $workDir = 'C:\cc-smoke'
+          New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+          & icacls $workDir /grant 'Users:(OI)(CI)F' | Out-Null
+
+          $setup = Join-Path $workDir 'install.ps1'
+          $un = Join-Path $workDir 'uninstall.ps1'
+          $runner = Join-Path $workDir 'run.ps1'
+          $stdoutLog = Join-Path $workDir 'stdout.txt'
+          $stderrLog = Join-Path $workDir 'stderr.txt'
+
+          Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri ($env:SERVER_ORIGIN + '/install/windows-standard-ready') -OutFile $setup
+          Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri ($env:SERVER_ORIGIN + '/install/uninstall-windows') -OutFile $un
+
+          $lines = @(
+            '$ErrorActionPreference = "Stop"',
+            '& "C:\cc-smoke\install.ps1" -NoEnroll -NoTask -NoFullControlPreparation',
+            '$agentRoot = Join-Path $env:LOCALAPPDATA "CommandCore\Agent"',
+            '$bin = Get-ChildItem -Path $agentRoot -Filter "commandcore-agent.exe" -Recurse | Select-Object -First 1',
+            'if (-not $bin) { throw "Installed commandcore-agent.exe not found under $agentRoot" }',
+            '& $bin.FullName --version',
+            'if ($LASTEXITCODE -ne 0) { throw "commandcore-agent.exe --version exited with $LASTEXITCODE" }',
+            '& "C:\cc-smoke\uninstall.ps1" -RemoveIdentity',
+            'if (Test-Path $agentRoot) { throw "Agent directory still exists after uninstall: $agentRoot" }',
+            'Write-Output "WINDOWS_LIVE_SMOKE_OK"'
+          )
+          Set-Content -Path $runner -Value $lines -Encoding UTF8
+
+          $userName = 'ccsmoke'
+          $rawPass = ([Guid]::NewGuid().ToString('N')) + 'Aa1!'
+          $secPass = ConvertTo-SecureString $rawPass -AsPlainText -Force
+          New-LocalUser -Name $userName -Password $secPass -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group 'Users' -Member $userName
+          $cred = New-Object System.Management.Automation.PSCredential (".\$userName", $secPass)
+
           try {
-            Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri ($env:SERVER_ORIGIN + '/install/windows-standard-ready') -OutFile $setup
-            & $setup -NoEnroll -NoTask
-            $agentRoot = Join-Path $env:LOCALAPPDATA 'CommandCore\Agent'
-            $bin = Get-ChildItem -Path $agentRoot -Filter 'commandcore-agent.exe' -Recurse | Select-Object -First 1
-            if (-not $bin) { throw "Installed commandcore-agent.exe not found under $agentRoot" }
-            & $bin.FullName --version
-            if ($LASTEXITCODE -ne 0) { throw "commandcore-agent.exe --version exited with $LASTEXITCODE" }
-            Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri ($env:SERVER_ORIGIN + '/install/uninstall-windows') -OutFile $un
-            & $un -RemoveIdentity
-            if (Test-Path $agentRoot) { throw "Agent directory still exists after uninstall: $agentRoot" }
+            $proc = Start-Process -FilePath 'pwsh.exe' `
+              -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner) `
+              -Credential $cred `
+              -LoadUserProfile `
+              -WindowStyle Hidden `
+              -RedirectStandardOutput $stdoutLog `
+              -RedirectStandardError $stderrLog `
+              -PassThru -Wait
+            if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+            if (Test-Path $stderrLog) {
+              $err = Get-Content $stderrLog -Raw
+              if ($err) { Write-Host $err }
+            }
+            if ($proc.ExitCode -ne 0) {
+              throw "Non-admin Windows smoke test failed with exit code $($proc.ExitCode)"
+            }
           } finally {
-            Remove-Item -Force -ErrorAction SilentlyContinue $setup, $un
+            Remove-LocalUser -Name $userName -ErrorAction SilentlyContinue
+            Remove-Item -Path $workDir -Recurse -Force -ErrorAction SilentlyContinue
           }
