@@ -41,9 +41,16 @@ final class ProtocolV1Tests: XCTestCase {
         let auth = vectors["auth"] as! [String: Any]
         let authMsg = ProtocolV1.authMessage(deviceId: deviceId, nonce: auth["nonce"] as! String)
         XCTAssertEqual(auth["message_utf8"] as? String, authMsg)
+        // Verify reference deterministic Ed25519 signature from vector
+        XCTAssertTrue(ProtocolV1.verifyB64(
+            publicKeyB64: currentPair.publicKeyB64,
+            signatureB64: auth["signature_b64"] as! String,
+            messageUtf8: authMsg
+        ))
+        // CryptoKit may emit hedged RFC 8032 Ed25519 signatures; verify newly generated signature
         let authSig = try ProtocolV1.signB64(privateSeedB64: currentPair.privateSeedB64, messageUtf8: authMsg)
-        XCTAssertEqual(auth["signature_b64"] as? String, authSig)
         XCTAssertTrue(ProtocolV1.verifyB64(publicKeyB64: currentPair.publicKeyB64, signatureB64: authSig, messageUtf8: authMsg))
+        XCTAssertFalse(ProtocolV1.verifyB64(publicKeyB64: currentPair.publicKeyB64, signatureB64: authSig, messageUtf8: authMsg + "x"))
 
         let prepare = vectors["key_rotation_prepare"] as! [String: Any]
         let prepareMsg = ProtocolV1.keyRotationPrepareMessage(
@@ -52,14 +59,20 @@ final class ProtocolV1Tests: XCTestCase {
             newPublicKeyB64: nextPair.publicKeyB64
         )
         XCTAssertEqual(prepare["message_utf8"] as? String, prepareMsg)
-        XCTAssertEqual(
-            prepare["old_signature_b64"] as? String,
-            try ProtocolV1.signB64(privateSeedB64: currentPair.privateSeedB64, messageUtf8: prepareMsg)
-        )
-        XCTAssertEqual(
-            prepare["new_signature_b64"] as? String,
-            try ProtocolV1.signB64(privateSeedB64: nextPair.privateSeedB64, messageUtf8: prepareMsg)
-        )
+        XCTAssertTrue(ProtocolV1.verifyB64(
+            publicKeyB64: currentPair.publicKeyB64,
+            signatureB64: prepare["old_signature_b64"] as! String,
+            messageUtf8: prepareMsg
+        ))
+        XCTAssertTrue(ProtocolV1.verifyB64(
+            publicKeyB64: nextPair.publicKeyB64,
+            signatureB64: prepare["new_signature_b64"] as! String,
+            messageUtf8: prepareMsg
+        ))
+        let prepOldSig = try ProtocolV1.signB64(privateSeedB64: currentPair.privateSeedB64, messageUtf8: prepareMsg)
+        let prepNewSig = try ProtocolV1.signB64(privateSeedB64: nextPair.privateSeedB64, messageUtf8: prepareMsg)
+        XCTAssertTrue(ProtocolV1.verifyB64(publicKeyB64: currentPair.publicKeyB64, signatureB64: prepOldSig, messageUtf8: prepareMsg))
+        XCTAssertTrue(ProtocolV1.verifyB64(publicKeyB64: nextPair.publicKeyB64, signatureB64: prepNewSig, messageUtf8: prepareMsg))
 
         let confirm = vectors["key_rotation_confirm"] as! [String: Any]
         let confirmMsg = ProtocolV1.keyRotationConfirmMessage(
@@ -67,10 +80,13 @@ final class ProtocolV1Tests: XCTestCase {
             rotationId: confirm["rotation_id"] as! String
         )
         XCTAssertEqual(confirm["message_utf8"] as? String, confirmMsg)
-        XCTAssertEqual(
-            confirm["new_signature_b64"] as? String,
-            try ProtocolV1.signB64(privateSeedB64: nextPair.privateSeedB64, messageUtf8: confirmMsg)
-        )
+        XCTAssertTrue(ProtocolV1.verifyB64(
+            publicKeyB64: nextPair.publicKeyB64,
+            signatureB64: confirm["new_signature_b64"] as! String,
+            messageUtf8: confirmMsg
+        ))
+        let confirmSig = try ProtocolV1.signB64(privateSeedB64: nextPair.privateSeedB64, messageUtf8: confirmMsg)
+        XCTAssertTrue(ProtocolV1.verifyB64(publicKeyB64: nextPair.publicKeyB64, signatureB64: confirmSig, messageUtf8: confirmMsg))
     }
 
     func testCanonicalJsonMatchesPythonWithoutEscapingSlashes() {
