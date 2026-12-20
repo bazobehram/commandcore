@@ -365,6 +365,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissionButtons()
+        refreshUiState()
     }
 
     override fun onDestroy() {
@@ -447,9 +448,19 @@ class MainActivity : AppCompatActivity() {
         if (enrolled) {
             val id = prefs.getString("device_id", "").orEmpty()
             val ceiling = prefs.getString("ceiling", "STANDARD").orEmpty()
-            statusBadge.text = "ENROLLED · $ceiling"
-            statusBadge.setTextColor(Color.parseColor("#00E5BE"))
-            statusView.text = "Device ID: $id\nSupports system telemetry and sandboxed files (no root)."
+            val running = CommandCoreAgentService.isRunning
+            if (running) {
+                statusBadge.text = "RUNNING · ${CommandCoreAgentService.lastStatus.uppercase()} · $ceiling"
+                statusBadge.setTextColor(Color.parseColor("#00E5BE"))
+                startButton.visibility = View.GONE
+                stopButton.visibility = View.VISIBLE
+            } else {
+                statusBadge.text = "STOPPED · $ceiling"
+                statusBadge.setTextColor(Color.parseColor("#94A3B8"))
+                startButton.visibility = View.VISIBLE
+                stopButton.visibility = View.GONE
+            }
+            statusView.text = "Device ID: $id\nLive status: ${CommandCoreAgentService.lastStatus}"
             enrollButton.visibility = View.GONE
             serviceActionsRow.visibility = View.VISIBLE
             resetButton.visibility = View.VISIBLE
@@ -565,6 +576,8 @@ class MainActivity : AppCompatActivity() {
             putExtra(CommandCoreAgentService.EXTRA_CEILING, prefs.getString("ceiling", "STANDARD"))
         }
         ContextCompat.startForegroundService(this, intent)
+        startButton.visibility = View.GONE
+        stopButton.visibility = View.VISIBLE
         statusBadge.text = "CONNECTED · FOREGROUND SERVICE"
         statusBadge.setTextColor(Color.parseColor("#00E5BE"))
         statusView.text = "Target: $wsUrl\nDevice ID: ${prefs.getString("device_id", "")}"
@@ -575,6 +588,8 @@ class MainActivity : AppCompatActivity() {
             action = CommandCoreAgentService.ACTION_STOP
         }
         startService(intent)
+        startButton.visibility = View.VISIBLE
+        stopButton.visibility = View.GONE
         statusBadge.text = "STOPPED"
         statusBadge.setTextColor(Color.parseColor("#94A3B8"))
         statusView.text = "Agent service stopped."

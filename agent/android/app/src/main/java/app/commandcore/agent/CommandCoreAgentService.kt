@@ -21,6 +21,14 @@ class CommandCoreAgentService : Service() {
         const val EXTRA_PUBLIC_KEY = "public_key"
         const val EXTRA_WS_URL = "ws_url"
         const val EXTRA_CEILING = "ceiling"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        @Volatile
+        var lastStatus: String = "Stopped"
+            private set
     }
 
     private var socketClient: AgentSocketClient? = null
@@ -31,6 +39,8 @@ class CommandCoreAgentService : Service() {
         if (intent?.action == ACTION_STOP) {
             socketClient?.disconnect()
             socketClient = null
+            isRunning = false
+            lastStatus = "Stopped"
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -73,14 +83,19 @@ class CommandCoreAgentService : Service() {
                 sandboxFs = sandbox,
                 telemetry = AndroidTelemetry(applicationContext),
                 controller = controller,
+                onStatus = { status -> lastStatus = status },
             )
             socketClient = client
+            isRunning = true
+            lastStatus = "Connecting…"
             client.connect()
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        isRunning = false
+        lastStatus = "Stopped"
         socketClient?.disconnect()
         socketClient = null
         super.onDestroy()
