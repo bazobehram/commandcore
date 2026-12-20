@@ -528,6 +528,16 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(host.textContent).toContain('Install the Android Agent APK');
     expect(host.textContent).toContain('Enroll & Connect');
     expect(host.querySelector('.command-copy code')?.textContent).toBe(component.serverOrigin());
+
+    component.openAdd('ios');
+    fixture.detectChanges();
+    expect(component.installPlatform()).toBe('ios');
+    expect(host.textContent).toContain('Build or sideload the Swift companion');
+
+    component.openAdd('docker');
+    fixture.detectChanges();
+    expect(component.installPlatform()).toBe('docker');
+    expect(host.querySelector('.command-copy code')?.textContent).toContain('docker-compose.agent.yml');
     fixture.destroy();
   });
 

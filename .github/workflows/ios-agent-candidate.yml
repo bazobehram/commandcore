@@ -1,0 +1,28 @@
+name: iOS Agent candidate (SwiftPM)
+
+on:
+  pull_request:
+    paths:
+      - 'agent/ios/**'
+      - 'packages/protocol/agent-protocol-v1-vectors.json'
+      - '.github/workflows/ios-agent-candidate.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'agent/ios/**'
+      - 'packages/protocol/agent-protocol-v1-vectors.json'
+      - '.github/workflows/ios-agent-candidate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  swift-core-tests:
+    name: iOS Agent Protocol v1 SwiftPM tests (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Run SwiftPM unit and protocol vector tests
+        working-directory: agent/ios
+        run: swift test --verbose

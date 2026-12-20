@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1.7
+# Lightweight multi-arch CommandCore Agent container for Docker hosts,
+# Raspberry Pi (ARM64 / ARMv7), Synology, QNAP, TrueNAS, and Unraid.
+
+FROM rust:1-slim-bookworm AS builder
+WORKDIR /src
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends pkg-config libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY agent/commandcore_agent/activity_policy.json /src/agent/commandcore_agent/activity_policy.json
+COPY agent/rust /src/agent/rust
+WORKDIR /src/agent/rust
+RUN cargo build --release --locked
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git procps \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 --shell /bin/bash commandcore \
+    && mkdir -p /var/lib/commandcore-agent /workspace \
+    && chown -R commandcore:commandcore /var/lib/commandcore-agent /workspace
+
+COPY --from=builder /src/agent/rust/target/release/commandcore-agent-rust /usr/local/bin/commandcore-agent-rust
+COPY agent/docker/entrypoint.sh /usr/local/bin/commandcore-docker-entrypoint
+RUN chmod 0755 /usr/local/bin/commandcore-agent-rust /usr/local/bin/commandcore-docker-entrypoint
+
+USER commandcore
+WORKDIR /workspace
+
+ENV COMMANDCORE_CONTROL_URL="https://commandcore.app" \
+    COMMANDCORE_AGENT_STATE="/var/lib/commandcore-agent/state.json"
+
+VOLUME ["/var/lib/commandcore-agent"]
+
+ENTRYPOINT ["/usr/local/bin/commandcore-docker-entrypoint"]
