@@ -31,13 +31,12 @@ final class ProtocolV1Tests: XCTestCase {
         let vectors = try loadVectors()
         let deviceId = vectors["device_id"] as! String
 
-        let current = vectors["current_key"] as! [String: Any]
-        let currentPair = try ProtocolV1.keyPairFromSeedB64(current["private_seed_b64"] as! String)
-        XCTAssertEqual(current["public_key_b64"] as? String, currentPair.publicKeyB64)
+        let keys = vectors["keys"] as! [String: Any]
+        let currentPair = try ProtocolV1.keyPairFromSeedB64(keys["old_private_seed_b64"] as! String)
+        XCTAssertEqual(keys["old_public_key_b64"] as? String, currentPair.publicKeyB64)
 
-        let nextKey = vectors["new_key"] as! [String: Any]
-        let nextPair = try ProtocolV1.keyPairFromSeedB64(nextKey["private_seed_b64"] as! String)
-        XCTAssertEqual(nextKey["public_key_b64"] as? String, nextPair.publicKeyB64)
+        let nextPair = try ProtocolV1.keyPairFromSeedB64(keys["new_private_seed_b64"] as! String)
+        XCTAssertEqual(keys["new_public_key_b64"] as? String, nextPair.publicKeyB64)
 
         let auth = vectors["auth"] as! [String: Any]
         let authMsg = ProtocolV1.authMessage(deviceId: deviceId, nonce: auth["nonce"] as! String)
@@ -54,7 +53,7 @@ final class ProtocolV1Tests: XCTestCase {
         )
         XCTAssertEqual(prepare["message_utf8"] as? String, prepareMsg)
         XCTAssertEqual(
-            prepare["current_signature_b64"] as? String,
+            prepare["old_signature_b64"] as? String,
             try ProtocolV1.signB64(privateSeedB64: currentPair.privateSeedB64, messageUtf8: prepareMsg)
         )
         XCTAssertEqual(
