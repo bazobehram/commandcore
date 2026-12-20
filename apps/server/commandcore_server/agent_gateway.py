@@ -199,6 +199,27 @@ class AgentManager:
             if device_id not in self.connections:
                 self.db.mark_offline(device_id)
 
+    async def close_all_for_restart(self) -> int:
+        """Close all connected agent WebSockets with RFC 6455 1012 (Service Restart)
+        so Uvicorn drains cleanly on SIGTERM and agents reconnect immediately."""
+        async with self._lock:
+            items = list(self.connections.items())
+            self.connections.clear()
+        for device_id, conn in items:
+            self._fail_connection_jobs(
+                conn,
+                "server restarting; command outcome is unverified, retry after reconnect",
+            )
+            try:
+                try:
+                    await conn.websocket.close(code=1012, reason="server_restarting")
+                except TypeError:
+                    await conn.websocket.close(code=1012)
+            except Exception:  # noqa: BLE001, S110 - best-effort shutdown close
+                pass
+            self.db.mark_offline(device_id)
+        return len(items)
+
     async def handle_websocket(self, websocket: WebSocket) -> None:
         auth = websocket.headers.get("authorization", "")
         if not auth.startswith("Device ") or ":" not in auth[7:]:
