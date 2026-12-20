@@ -98,7 +98,6 @@ def test_new_brand_version_is_used_in_site_workspace_and_identity():
     for relative in (
         "deploy/public/site/index.html",
         "apps/workspace-angular/src/index.html",
-        "apps/workspace-angular/src/app/app.html",
         "apps/identity/ui/login.html",
         "apps/identity/ui/consent.html",
         "apps/identity/ui/complete.html",
@@ -106,6 +105,10 @@ def test_new_brand_version_is_used_in_site_workspace_and_identity():
         source = (ROOT / relative).read_text()
         assert "clean-teal-v2" in source
         assert "turquoise-v1" not in source
+    workspace_html = (ROOT / "apps/workspace-angular/src/app/app.html").read_text()
+    assert "commandcore-mark-light.png?v=cc-logo-v3" in workspace_html
+    assert "commandcore-mark-dark.png?v=cc-logo-v3" in workspace_html
+    assert "turquoise-v1" not in workspace_html
     landing = (ROOT / "deploy/public/site/site/landing.css").read_text()
     assert "background:#f7f9fc" in landing
     assert "color:#2a3b54" in landing
