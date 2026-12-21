@@ -132,21 +132,25 @@ jobs:
           Add-LocalGroupMember -Group 'Users' -Member $userName
           $cred = New-Object System.Management.Automation.PSCredential (".\$userName", $secPass)
 
+          $pwshPath = (Get-Command pwsh.exe -ErrorAction Stop).Source
           try {
-            $proc = Start-Process -FilePath 'pwsh.exe' `
+            $proc = Start-Process -FilePath $pwshPath `
               -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner) `
               -Credential $cred `
               -WorkingDirectory $workDir `
               -LoadUserProfile `
+              -UseNewEnvironment `
               -RedirectStandardOutput $stdoutLog `
               -RedirectStandardError $stderrLog `
               -PassThru -Wait
-            if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
-            if (Test-Path $stderrLog) {
-              $err = Get-Content $stderrLog -Raw
-              if ($err) { Write-Host $err }
-            }
+            $outText = if (Test-Path $stdoutLog) { Get-Content $stdoutLog -Raw } else { '' }
+            $errText = if (Test-Path $stderrLog) { Get-Content $stderrLog -Raw } else { '' }
+            if ($outText) { Write-Host $outText }
+            if ($errText) { Write-Host $errText }
             if ($proc.ExitCode -ne 0) {
+              $summary = (($errText + "`n" + $outText) -replace '[\r\n]+', ' | ').Trim()
+              if ($summary.Length -gt 400) { $summary = $summary.Substring(0, 400) }
+              Write-Host "::error::Non-admin Windows smoke failed (exit $($proc.ExitCode)): $summary"
               throw "Non-admin Windows smoke test failed with exit code $($proc.ExitCode)"
             }
           } finally {
