@@ -7,8 +7,8 @@
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--cc-bg:#1e2226;--cc-surface:#252a2f;--cc-text:#eef2f1;--cc-muted:#98a3a0;--cc-border:#31383f;--cc-brand:#00e5be}}
 :root[data-theme=dark]{color-scheme:dark;--cc-bg:#1e2226;--cc-surface:#252a2f;--cc-text:#eef2f1;--cc-muted:#98a3a0;--cc-border:#31383f;--cc-brand:#00e5be}
 :root[data-theme=light]{color-scheme:light}
-*{box-sizing:border-box}body{margin:0;padding:10px;background:var(--cc-bg);color:var(--cc-text);-webkit-font-smoothing:antialiased}
-#shell{border:1px solid var(--color-border-primary,var(--cc-border));border-radius:14px;overflow:hidden;max-width:100%}
+*{box-sizing:border-box}body{margin:0;padding:0;background:var(--cc-bg);color:var(--cc-text);-webkit-font-smoothing:antialiased}
+#shell{border:0;border-radius:0;overflow:hidden;max-width:100%}
 #bar{padding:13px 14px;display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--color-border-primary,var(--cc-border))}
 #heading{font-size:14px;font-weight:720;letter-spacing:-.2px}.subtle{color:var(--color-text-secondary,var(--cc-muted));font-size:11px}
 #state{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.dot{width:7px;height:7px;background:#888;border-radius:50%;display:inline-block}
@@ -52,7 +52,16 @@ const entries = new Map();
 const items = new Map();
 const pending = new Map();
 let sessionRef="",sequence=0,connection=null,busy=false,order=0,bridgeReady;
-let failures=0,suspended=false,idle=0;
+let failures=0,suspended=false,idle=0,renewed=false,lastHeight=0,bridgeInited=false;
+function reportHeight(){
+ if(document.hidden||suspended)return;
+ const h=Math.ceil(by("shell").getBoundingClientRect().height);
+ if(!h||h===lastHeight)return;
+ lastHeight=h;
+ if(bridgeInited)window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/size-changed",params:{height:h}},"*");
+ try{window.openai?.notifyIntrinsicHeight?.(h);}catch(_){}
+}
+if(typeof ResizeObserver==="function")new ResizeObserver(reportHeight).observe(by("shell"));
 const visible=()=>!document.hidden&&!suspended;
 const el=(tag,content,cls)=>{
  const node=document.createElement(tag);
@@ -108,7 +117,7 @@ const mcpHandshake=rpc("ui/initialize",{
  protocolVersion:"2026-01-26",
  appInfo:{name:"CommandCore Live Execution",version:"0.2.0"},
  appCapabilities:{availableDisplayModes:["inline"]}
-}).then(res=>{applyTheme(res?.hostContext);window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}},"*");}).catch(err=>{if(!native)throw err;});
+}).then(res=>{bridgeInited=true;applyTheme(res?.hostContext);window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}},"*");lastHeight=0;reportHeight();}).catch(err=>{if(!native)throw err;});
 bridgeReady=native?Promise.resolve():mcpHandshake;
 bridgeReady.catch(()=>setStatus("Host unavailable",false));
 async function callTool(name,args){await bridgeReady;return native?window.openai.callTool(name,args):rpc("tools/call",{name,arguments:args});}
@@ -125,7 +134,7 @@ function statusIcon(status){
 }
 function createEntry(event){
  const id=event.operation_id;
- const wrap=el("details",undefined,"entry");
+ const wrap=el("details",undefined,"entry");wrap.addEventListener("toggle",reportHeight);
  const summary=el("summary");wrap.append(summary);
  const icon=el("span",statusIcon(event.status||"running"),"icon");icon.setAttribute("aria-hidden","true");
  const badge=el("span","Running","badge");
@@ -144,7 +153,7 @@ function createEntry(event){
  const root=by("feed");
  const empty=by("empty");if(empty)empty.remove();
  root.append(wrap);
- items.set(id,{wrap,fields,icon,badge,device,detail,summary:null,stdout:"",stderr:"",device_id:event.device_id||"",stopping:false});
+ items.set(id,{wrap,fields,icon,badge,device,detail,summary:null,stdout:"",stderr:"",status:event.status||"running",device_id:event.device_id||"",stopping:false});
  entries.set(id,wrap);
  updateEntry(id,event);
  return items.get(id);
@@ -156,6 +165,7 @@ function updateEntry(id,event){
  const label=event.device||event.device_id;
  if(label)item.device.textContent=label;
  const status=event.status||"running";
+ item.status=status;
  item.icon.textContent=statusIcon(status);
  item.badge.textContent=status;
  const vals={operation_id:id,device_id:label||item.device.textContent,
@@ -188,7 +198,8 @@ function drawDetail(item){
  }
  if(summary.output_policy==="hidden")item.detail.append(el("div",
    "Command output withheld by the privacy policy.","hint"));
- if(summary.managed_process_id&&!summary.process_stopped){
+ const isTerminal=["ok","completed","failed","error","canceled","stopped","interrupted"].includes(item.status);
+ if(summary.managed_process_id&&!summary.process_stopped&&!isTerminal){
    const stop=el("button",item.stopping?"Stopping…":"⏹ Stop","stop-btn");
    stop.type="button";stop.disabled=item.stopping;
    stop.addEventListener("click",async()=>{
@@ -219,7 +230,7 @@ function apply(events){
   else updateEntry(event.operation_id,event);
   if(Number.isSafeInteger(event.seq))sequence=Math.max(sequence,event.seq);
  }
- by("counter").textContent=items.size+" operations";
+ by("counter").textContent=items.size+(items.size===1?" operation":" operations");reportHeight();
  const feed=by("feed");if(items.size&&feed.scrollHeight-feed.scrollTop-feed.clientHeight<180)feed.scrollTop=feed.scrollHeight;
 }
 async function poll(){
@@ -227,9 +238,20 @@ async function poll(){
  if(!visible()||!sessionRef||busy||failures>=3||idle>=50)return;
  busy=true;
  try{
-  const payload=await callTool("execution.timeline",{session_ref:sessionRef,after_seq:sequence,limit:100});
-  const data=payload?.structuredContent||payload?.result?.structuredContent||payload?.result||payload;
+  let payload=await callTool("execution.timeline",{session_ref:sessionRef,after_seq:sequence,limit:100});
+  let data=payload?.structuredContent||payload?.result?.structuredContent||payload?.result||payload;
+  if(!renewed&&data?.error==="invalid_session_view"){
+   renewed=true;
+   const fp=await callTool("commandcore.viewer",{});
+   const fd=fp?.structuredContent||fp?.result?.structuredContent||fp?.result||fp;
+   if(fd?.session_available===true&&typeof fd?.session_ref==="string"){
+    sessionRef=fd.session_ref;
+    payload=await callTool("execution.timeline",{session_ref:sessionRef,after_seq:sequence,limit:100});
+    data=payload?.structuredContent||payload?.result?.structuredContent||payload?.result||payload;
+   }
+  }
   if(!data||!Array.isArray(data.events))throw Error("Timeline unavailable");
+  renewed=false;
   if(!visible())return;
   idle=data.events.length?0:idle+1;
   failures=0;

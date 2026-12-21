@@ -44,7 +44,8 @@ ACTIVITY_UI_MIME = "text/html;profile=mcp-app"
 COMMANDCORE_UI_URI = WORKSPACE_UI_URI
 COMMANDCORE_UI_MIME = "text/html;profile=mcp-app"
 OPERATION_UI_URI = "ui://commandcore/operation-0.12.0-b1.html"
-TASK_UI_URI = "ui://commandcore/task-0.12.0-b23.html"
+TASK_UI_BUILD = "0.12.0+b24"
+TASK_UI_URI = "ui://commandcore/task-0.12.0-b24.html"
 RECEIPT_V1_URI = "ui://commandcore/operation-receipt-v1-20261112.html"
 RECEIPT_V2_URI = "ui://commandcore/operation-receipt-v2-20261112.html"
 RECEIPT_V3_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
@@ -53,6 +54,7 @@ RECEIPT_V5_URI = "ui://commandcore/operation-receipt-v5-20261219.html"
 RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v6-20261219.html"
 TIMELINE_UI_URI = "ui://commandcore/live-execution-v02-20261219.html"
 TASK_UI_URIS = {
+    "ui://commandcore/task-0.12.0-b23.html",
     "ui://commandcore/task-0.12.0-b22.html",
     "ui://commandcore/task-0.12.0-b21.html",
     "ui://commandcore/task-0.12.0-b20.html",
@@ -291,17 +293,17 @@ LEGACY_UI_RESOURCES = {
     ),
     "ui://commandcore/workspace-v6.html": (
         ACTIVITY_UI_MIME,
-        "activity-widget.html",
+        "commandcore-widget.html",
         "CommandCore workspace (v6 compatibility)",
     ),
     "ui://commandcore/activity-view-v2.html": (
         ACTIVITY_UI_MIME,
-        "activity-widget.html",
+        "commandcore-widget.html",
         "CommandCore Activity (v2 compatibility)",
     ),
     "ui://commandcore/activity-view-v4.html": (
         ACTIVITY_UI_MIME,
-        "activity-widget.html",
+        "commandcore-widget.html",
         "CommandCore Activity (V5.2 compatibility)",
     ),
     "ui://commandcore/live-views-v3.html": (
@@ -311,12 +313,12 @@ LEGACY_UI_RESOURCES = {
     ),
     "ui://commandcore/activity-view-v1.html": (
         ACTIVITY_UI_MIME,
-        "activity-widget.html",
+        "commandcore-widget.html",
         "CommandCore Activity (legacy)",
     ),
     "ui://commandcore/activity-view-v3.html": (
         ACTIVITY_UI_MIME,
-        "activity-widget.html",
+        "commandcore-widget.html",
         "CommandCore Activity (v3 compatibility)",
     ),
     "ui://commandcore/live-views-v1.html": (
@@ -337,13 +339,6 @@ CARD_RUNTIME = "\n<script id=\"cc-operation-card-runtime\">\n(()=>{\n \"use stri
 
 
 def _operation_html(html: str) -> str:
-    html = html.replace(
-        "bounds.left-area.left+(bounds.width-width)/2+cursor.x*scale",
-        "bounds.left-area.left+stage.scrollLeft+(bounds.width-width)/2+cursor.x*scale",
-    ).replace(
-        "bounds.top-area.top+(bounds.height-height)/2+cursor.y*scale",
-        "bounds.top-area.top+stage.scrollTop+(bounds.height-height)/2+cursor.y*scale",
-    )
     return (
         html.replace("</head>", CARD_STYLE + "</head>", 1)
         .replace("<body>", '<body data-cc-operation-compact="true">' + CARD_BODY, 1)
@@ -404,21 +399,21 @@ def _valid_session_header(value: Any) -> str | None:
     return None
 
 
-TASK_STYLE = '<style id="cc-task-style">\n:root{--cc-ng-bg:#1e2226;--cc-ng-sf:#252a2f;--cc-ng-sh:#2d3339;--cc-ng-bd:#31383f;--cc-ng-tx:#eef2f1;--cc-ng-mt:#98a3a0;--cc-ng-ac:#00e5be;--cc-ng-ok:#5ae2a3;--cc-ng-run:#00e5be;--cc-ng-upd-bg:rgba(240,180,76,.14);--cc-ng-upd-fg:#f4c167;--cc-ng-upd-bd:rgba(240,180,76,.34);--cc-ng-err:#ff8a9b}\n@media(prefers-color-scheme:light){:root:not([data-theme=dark]){--cc-ng-bg:#f4f7f6;--cc-ng-sf:#e9efed;--cc-ng-sh:#dfe8e5;--cc-ng-bd:#cddad5;--cc-ng-tx:#161d1b;--cc-ng-mt:#51605c;--cc-ng-ac:#0a8a75;--cc-ng-ok:#11754a;--cc-ng-run:#0a8a75;--cc-ng-upd-bg:#fdf2dc;--cc-ng-upd-fg:#9c5d00;--cc-ng-upd-bd:#ebd09b;--cc-ng-err:#c4323b}}\n:root[data-theme=light]{--cc-ng-bg:#f4f7f6;--cc-ng-sf:#e9efed;--cc-ng-sh:#dfe8e5;--cc-ng-bd:#cddad5;--cc-ng-tx:#161d1b;--cc-ng-mt:#51605c;--cc-ng-ac:#0a8a75;--cc-ng-ok:#11754a;--cc-ng-run:#0a8a75;--cc-ng-upd-bg:#fdf2dc;--cc-ng-upd-fg:#9c5d00;--cc-ng-upd-bd:#ebd09b;--cc-ng-err:#c4323b}\n:root[data-theme=dark]{--cc-ng-bg:#1e2226;--cc-ng-sf:#252a2f;--cc-ng-sh:#2d3339;--cc-ng-bd:#31383f;--cc-ng-tx:#eef2f1;--cc-ng-mt:#98a3a0;--cc-ng-ac:#00e5be;--cc-ng-ok:#5ae2a3;--cc-ng-run:#00e5be;--cc-ng-upd-bg:rgba(240,180,76,.14);--cc-ng-upd-fg:#f4c167;--cc-ng-upd-bd:rgba(240,180,76,.34);--cc-ng-err:#ff8a9b}\nhtml:has(body[data-cc-task-compact=true]){background:var(--cc-ng-bg)!important}\nbody[data-cc-task-compact=true]{display:block!important;border:0!important;padding:0!important;height:auto!important;min-height:0!important;max-width:940px!important;background:var(--cc-ng-bg)!important;color:var(--cc-ng-tx)!important;border-radius:12px!important}\nbody[data-cc-task-compact=true]>:not(#cc-task):not(script):not(style){display:none!important}\n#cc-task{display:none;border:1px solid var(--cc-ng-bd);border-left:3px solid var(--cc-ng-ac);border-radius:12px;background:var(--cc-ng-bg);color:var(--cc-ng-tx);font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;overflow:hidden;transition:border-color .25s ease,box-shadow .25s ease}\n#cc-task.cc-flash{animation:cc-flash .9s cubic-bezier(.22,1,.36,1)}\nbody[data-cc-task-compact=true] #cc-task{display:block}\n#cc-task-rail{position:relative;height:2px;width:100%;overflow:hidden;background:transparent}\n#cc-task[data-state=running] #cc-task-rail::after{content:"";position:absolute;inset:0;width:35%;background:linear-gradient(90deg,transparent,var(--cc-ng-ac),transparent);animation:cc-rail 1.8s cubic-bezier(.4,0,.2,1) infinite}\n#cc-task[data-state=ok] #cc-task-rail{background:linear-gradient(90deg,var(--cc-ng-ac),transparent 70%);opacity:.35}\n#cc-task-head{display:flex;align-items:center;gap:8px;padding:8px 12px 4px;min-width:0}\n#cc-task-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--cc-ng-mt)}\n#cc-task[data-state=running] #cc-task-dot{background:var(--cc-ng-ac);animation:cc-sonar 1.6s ease-out infinite}\n#cc-task[data-state=ok] #cc-task-dot{background:var(--cc-ng-ok)}\n#cc-task[data-state=error] #cc-task-dot{background:var(--cc-ng-err)}\n@keyframes cc-sonar{0%{box-shadow:0 0 0 0 rgba(0,229,190,.6)}70%{box-shadow:0 0 0 6px rgba(0,229,190,0)}100%{box-shadow:0 0 0 0 rgba(0,229,190,0)}}\n@keyframes cc-rail{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}\n@keyframes cc-flash{0%{box-shadow:inset 0 0 0 2px var(--cc-ng-ac);border-color:var(--cc-ng-ac)}100%{box-shadow:inset 0 0 0 0 transparent}}\n@keyframes cc-pop{0%{opacity:0;transform:scale(.88)}65%{opacity:1;transform:scale(1.04)}100%{opacity:1;transform:scale(1)}}\n@keyframes cc-in{0%{opacity:0;transform:translateY(-4px)}100%{opacity:1;transform:translateY(0)}}\n@media(prefers-reduced-motion:reduce){#cc-task *,#cc-task *::before,#cc-task *::after,#cc-task{animation:none!important;transition:none!important}}\n#cc-task-title{font-size:13px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}\n#cc-task-updated{font-size:10px;font-weight:600;padding:1px 6px;border-radius:99px;background:var(--cc-ng-upd-bg);color:var(--cc-ng-upd-fg);border:1px solid var(--cc-ng-upd-bd);white-space:nowrap;flex:none;animation:cc-pop .26s cubic-bezier(.22,1,.36,1)}\n#cc-task-elapsed{font:11px/1.4 ui-monospace,monospace;color:var(--cc-ng-mt);white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}\n#cc-task-elapsed:empty{display:none}\n#cc-task-device{padding:2px 6px;border:1px solid var(--cc-ng-bd);border-radius:6px;max-width:30%;background:var(--cc-ng-sf);color:var(--cc-ng-mt);font:10.5px/1.4 ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n#cc-task-device:empty{display:none}\n#cc-task-expand{min-height:32px!important;min-width:32px!important;padding:2px 6px!important;font-size:15px;flex:none;background:var(--cc-ng-sf)!important;border:1px solid var(--cc-ng-bd)!important;color:var(--cc-ng-tx)!important;border-radius:8px!important}\n#cc-task-summary{padding:0 12px 8px;color:var(--cc-ng-mt);font-size:11.5px;overflow-wrap:anywhere}\n#cc-task-steps{padding:0;font-size:12px;border-top:1px solid var(--cc-ng-bd)}\n#cc-task-steps>summary{background:var(--cc-ng-sf);color:var(--cc-ng-mt);cursor:pointer;min-height:32px;padding:6px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;user-select:none;font-weight:550;transition:background .15s,color .15s}\n#cc-task-steps>summary:hover{background:var(--cc-ng-sh);color:var(--cc-ng-tx)}\n#cc-task-steps>summary::-webkit-details-marker{display:none}\n#cc-task-steps[open]>summary{color:var(--cc-ng-ac);border-bottom:1px solid var(--cc-ng-bd)}\n#cc-task-list{list-style:none;padding:6px 10px 8px;margin:0;max-height:360px;overflow-y:auto;display:grid;gap:5px;animation:cc-in .22s cubic-bezier(.22,1,.36,1)}\n#cc-task-list li{border:1px solid var(--cc-ng-bd);border-left:2px solid transparent;border-radius:8px;background:var(--cc-ng-sf);padding:2px 4px;overflow-wrap:anywhere;transition:border-color .18s}\n#cc-task-list li:hover{border-left-color:var(--cc-ng-ac)}\n#cc-task-list li.cc-op-flash{animation:cc-flash .9s cubic-bezier(.22,1,.36,1),cc-in .24s cubic-bezier(.22,1,.36,1)}\n.cc-op{display:block}\n.cc-op-toggle{width:100%;display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 5px;min-height:28px;border:0!important;background:transparent!important;color:var(--cc-ng-tx)!important;text-align:left;border-radius:6px;font:inherit}\n.cc-op-toggle:hover{background:var(--cc-ng-sh)!important}\n.cc-op-icon{width:15px;flex:none;text-align:center;font-size:11px}\n.cc-op[data-status=ok] .cc-op-icon{color:var(--cc-ng-ok)}\n.cc-op[data-status=running] .cc-op-icon{color:var(--cc-ng-ac)}\n.cc-op[data-status=error] .cc-op-icon{color:var(--cc-ng-err)}\n.cc-op-name{font-weight:600;white-space:nowrap;flex:none}\n.cc-op-hint{color:var(--cc-ng-mt);font:11px/1.35 ui-monospace,monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cc-op-dur{color:var(--cc-ng-mt);font:10px/1.3 ui-monospace,monospace;white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}\n.cc-op-chev{color:var(--cc-ng-ac);font-size:10px;flex:none}\n.cc-op-body{margin:4px 5px 6px 21px;padding:7px 9px;border:1px solid var(--cc-ng-bd);border-radius:8px;background:var(--cc-ng-bg);display:grid;gap:6px;animation:cc-in .2s cubic-bezier(.22,1,.36,1)}\n.cc-op-meta{display:flex;flex-wrap:wrap;gap:6px 10px;font-size:10px;color:var(--cc-ng-mt)}\n.cc-op-term{background:#131619;color:#e8ecef;border:1px solid #2b3238;border-radius:7px;padding:7px 9px;overflow:auto;max-height:180px;font:11px/1.5 ui-monospace,Consolas,monospace}\n.cc-op-cmd{color:#2ef2ce;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc-op-out{margin:6px 0 0;padding-top:6px;border-top:1px solid #262e33;white-space:pre-wrap;word-break:break-word;font:inherit}\n.cc-op-err{margin:4px 0 0;color:#ff94a2;white-space:pre-wrap;word-break:break-word;font:inherit}\n.cc-op-diff{font:11px/1.45 ui-monospace,monospace;color:var(--cc-ng-tx);background:var(--cc-ng-sf);padding:5px 7px;border-radius:6px;overflow-wrap:anywhere}\n.cc-op-note{font-size:10px;color:var(--cc-ng-mt)}\n.cc-op-stop{justify-self:start;min-height:28px;padding:3px 10px;font-size:11px;border-color:var(--cc-ng-err)!important;color:var(--cc-ng-err)!important;background:transparent!important}\n#cc-task-preview{width:100%;max-height:260px;object-fit:contain;background:#131619;border-top:1px solid var(--cc-ng-bd)}\n#cc-task-caption{display:block;padding:5px 12px;color:var(--cc-ng-mt);font-size:10px}\n#cc-task-retry{margin:6px 10px 8px;min-height:34px;font-size:11px;background:var(--cc-ng-sf)!important;border:1px solid var(--cc-ng-bd)!important;color:var(--cc-ng-tx)!important}\n#cc-task-back{min-height:40px;min-width:36px;padding:3px 7px}\n#cc-task :is(button,summary):focus-visible{outline:2px solid var(--cc-ng-ac);outline-offset:-2px}\n#cc-task [hidden]{display:none!important}\n</style>'
+TASK_STYLE = '<style id="cc-task-style">\n:root{--cc-ng-bg:#1e2226;--cc-ng-sf:#252a2f;--cc-ng-sh:#2d3339;--cc-ng-bd:#31383f;--cc-ng-tx:#eef2f1;--cc-ng-mt:#98a3a0;--cc-ng-ac:#00e5be;--cc-ng-ok:#5ae2a3;--cc-ng-run:#00e5be;--cc-ng-upd-bg:rgba(240,180,76,.14);--cc-ng-upd-fg:#f4c167;--cc-ng-upd-bd:rgba(240,180,76,.34);--cc-ng-err:#ff8a9b}\n@media(prefers-color-scheme:light){:root:not([data-theme=dark]){--cc-ng-bg:#f4f7f6;--cc-ng-sf:#e9efed;--cc-ng-sh:#dfe8e5;--cc-ng-bd:#cddad5;--cc-ng-tx:#161d1b;--cc-ng-mt:#51605c;--cc-ng-ac:#0a8a75;--cc-ng-ok:#11754a;--cc-ng-run:#0a8a75;--cc-ng-upd-bg:#fdf2dc;--cc-ng-upd-fg:#9c5d00;--cc-ng-upd-bd:#ebd09b;--cc-ng-err:#c4323b}}\n:root[data-theme=light]{--cc-ng-bg:#f4f7f6;--cc-ng-sf:#e9efed;--cc-ng-sh:#dfe8e5;--cc-ng-bd:#cddad5;--cc-ng-tx:#161d1b;--cc-ng-mt:#51605c;--cc-ng-ac:#0a8a75;--cc-ng-ok:#11754a;--cc-ng-run:#0a8a75;--cc-ng-upd-bg:#fdf2dc;--cc-ng-upd-fg:#9c5d00;--cc-ng-upd-bd:#ebd09b;--cc-ng-err:#c4323b}\n:root[data-theme=dark]{--cc-ng-bg:#1e2226;--cc-ng-sf:#252a2f;--cc-ng-sh:#2d3339;--cc-ng-bd:#31383f;--cc-ng-tx:#eef2f1;--cc-ng-mt:#98a3a0;--cc-ng-ac:#00e5be;--cc-ng-ok:#5ae2a3;--cc-ng-run:#00e5be;--cc-ng-upd-bg:rgba(240,180,76,.14);--cc-ng-upd-fg:#f4c167;--cc-ng-upd-bd:rgba(240,180,76,.34);--cc-ng-err:#ff8a9b}\nhtml:has(body[data-cc-task-compact=true]){background:var(--cc-ng-bg)!important}\nbody[data-cc-task-compact=true]{display:block!important;border:0!important;padding:0!important;height:auto!important;min-height:0!important;max-width:940px!important;background:var(--cc-ng-bg)!important;color:var(--cc-ng-tx)!important;border-radius:12px!important}\nbody[data-cc-task-compact=true]>:not(#cc-task):not(script):not(style){display:none!important}\n#cc-task{display:none;border:1px solid var(--cc-ng-bd);border-left:3px solid var(--cc-ng-ac);border-radius:12px;background:var(--cc-ng-bg);color:var(--cc-ng-tx);font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;overflow:hidden;transition:border-color .25s ease,box-shadow .25s ease}\n#cc-task.cc-flash{animation:cc-flash .9s cubic-bezier(.22,1,.36,1)}\nbody[data-cc-task-compact=true] #cc-task{display:block}\n#cc-task-rail{position:relative;height:2px;width:100%;overflow:hidden;background:transparent}\n#cc-task[data-state=running] #cc-task-rail::after{content:"";position:absolute;inset:0;width:35%;background:linear-gradient(90deg,transparent,var(--cc-ng-ac),transparent);animation:cc-rail 1.8s cubic-bezier(.4,0,.2,1) infinite}\n#cc-task[data-state=ok] #cc-task-rail{background:linear-gradient(90deg,var(--cc-ng-ac),transparent 70%);opacity:.35}\n#cc-task-head{display:flex;align-items:center;gap:8px;padding:8px 12px 4px;min-width:0}\n#cc-task-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--cc-ng-mt)}\n#cc-task[data-state=running] #cc-task-dot{background:var(--cc-ng-ac);animation:cc-sonar 1.6s ease-out infinite}\n#cc-task[data-state=ok] #cc-task-dot{background:var(--cc-ng-ok)}\n#cc-task[data-state=error] #cc-task-dot{background:var(--cc-ng-err)}\n@keyframes cc-sonar{0%{box-shadow:0 0 0 0 rgba(0,229,190,.6)}70%{box-shadow:0 0 0 6px rgba(0,229,190,0)}100%{box-shadow:0 0 0 0 rgba(0,229,190,0)}}\n@keyframes cc-rail{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}\n@keyframes cc-flash{0%{box-shadow:inset 0 0 0 2px var(--cc-ng-ac);border-color:var(--cc-ng-ac)}100%{box-shadow:inset 0 0 0 0 transparent}}\n@keyframes cc-pop{0%{opacity:0;transform:scale(.88)}65%{opacity:1;transform:scale(1.04)}100%{opacity:1;transform:scale(1)}}\n@keyframes cc-in{0%{opacity:0;transform:translateY(-4px)}100%{opacity:1;transform:translateY(0)}}\n@media(prefers-reduced-motion:reduce){#cc-task *,#cc-task *::before,#cc-task *::after,#cc-task{animation:none!important;transition:none!important}}\n#cc-task-title{font-size:13px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:650}\n#cc-task-updated{font-size:10px;font-weight:600;padding:1px 6px;border-radius:99px;background:var(--cc-ng-upd-bg);color:var(--cc-ng-upd-fg);border:1px solid var(--cc-ng-upd-bd);white-space:nowrap;flex:none;animation:cc-pop .26s cubic-bezier(.22,1,.36,1)}\n#cc-task-elapsed{font:11px/1.4 ui-monospace,monospace;color:var(--cc-ng-mt);white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}\n#cc-task-elapsed:empty{display:none}\n#cc-task-device{padding:2px 6px;border:1px solid var(--cc-ng-bd);border-radius:6px;max-width:30%;background:var(--cc-ng-sf);color:var(--cc-ng-mt);font:10.5px/1.4 ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n#cc-task-device:empty{display:none}\n#cc-task-expand{min-height:32px!important;min-width:32px!important;padding:2px 6px!important;font-size:15px;flex:none;background:var(--cc-ng-sf)!important;border:1px solid var(--cc-ng-bd)!important;color:var(--cc-ng-tx)!important;border-radius:8px!important}\n#cc-task-summary{padding:0 12px 8px;color:var(--cc-ng-mt);font-size:11.5px;overflow-wrap:anywhere}\n#cc-task-steps{padding:0;font-size:12px;border-top:1px solid var(--cc-ng-bd)}\n#cc-task-steps>summary{background:var(--cc-ng-sf);color:var(--cc-ng-mt);cursor:pointer;min-height:32px;padding:6px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;user-select:none;font-weight:550;transition:background .15s,color .15s}\n#cc-task-steps>summary:hover{background:var(--cc-ng-sh);color:var(--cc-ng-tx)}\n#cc-task-steps>summary::-webkit-details-marker{display:none}\n#cc-task-steps[open]>summary{color:var(--cc-ng-ac);border-bottom:1px solid var(--cc-ng-bd)}\n#cc-task-list{list-style:none;padding:6px 10px 8px;margin:0;max-height:360px;overflow-y:auto;display:grid;gap:5px;animation:cc-in .22s cubic-bezier(.22,1,.36,1)}\n#cc-task-list li{border:1px solid var(--cc-ng-bd);border-left:2px solid transparent;border-radius:8px;background:var(--cc-ng-sf);padding:2px 4px;overflow-wrap:anywhere;transition:border-color .18s}\n#cc-task-list li:hover{border-left-color:var(--cc-ng-ac)}\n#cc-task-list li.cc-op-flash{animation:cc-flash .9s cubic-bezier(.22,1,.36,1),cc-in .24s cubic-bezier(.22,1,.36,1)}\n.cc-op{display:block}\n.cc-op-toggle{width:100%;display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 5px;min-height:28px;border:0!important;background:transparent!important;color:var(--cc-ng-tx)!important;text-align:left;border-radius:6px;font:inherit}\n.cc-op-toggle:hover{background:var(--cc-ng-sh)!important}\n.cc-op-icon{width:15px;flex:none;text-align:center;font-size:11px}\n.cc-op[data-status=ok] .cc-op-icon{color:var(--cc-ng-ok)}\n.cc-op[data-status=running] .cc-op-icon{color:var(--cc-ng-ac)}\n.cc-op[data-status=error] .cc-op-icon{color:var(--cc-ng-err)}\n.cc-op-name{font-weight:600;white-space:nowrap;flex:none}\n.cc-op-hint{color:var(--cc-ng-mt);font:11px/1.35 ui-monospace,monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cc-op-dur{color:var(--cc-ng-mt);font:10px/1.3 ui-monospace,monospace;white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}\n.cc-op-chev{color:var(--cc-ng-ac);font-size:10px;flex:none}\n.cc-op-body{margin:4px 5px 6px 21px;padding:7px 9px;border:1px solid var(--cc-ng-bd);border-radius:8px;background:var(--cc-ng-bg);display:grid;gap:6px;animation:cc-in .2s cubic-bezier(.22,1,.36,1)}\n.cc-op-meta{display:flex;flex-wrap:wrap;gap:6px 10px;font-size:10px;color:var(--cc-ng-mt)}\n.cc-op-term{position:relative;background:#131619;color:#e8ecef;border:1px solid #2b3238;border-radius:7px;padding:7px 9px;overflow:auto;max-height:180px;font:11px/1.5 ui-monospace,Consolas,monospace}\n.cc-op-copy{position:sticky;top:0;float:right;margin:0 0 4px 8px;padding:2px 7px;font:550 10px/1.3 -apple-system,system-ui,sans-serif;background:#1e2429;color:#9eb0ac;border:1px solid #303a40;border-radius:5px;cursor:pointer}\n.cc-op-copy:hover{color:#eef2f1;border-color:#00e5be}\n.cc-op-cmd{color:#2ef2ce;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc-op-out{margin:6px 0 0;padding-top:6px;border-top:1px solid #262e33;white-space:pre-wrap;word-break:break-word;font:inherit}\n.cc-op-err{margin:4px 0 0;color:#ff94a2;white-space:pre-wrap;word-break:break-word;font:inherit}\n.cc-op-diff{font:11px/1.45 ui-monospace,monospace;color:var(--cc-ng-tx);background:var(--cc-ng-sf);padding:5px 7px;border-radius:6px;overflow-wrap:anywhere}\n.cc-op-note{font-size:10px;color:var(--cc-ng-mt)}\n.cc-op-stop{justify-self:start;min-height:28px;padding:3px 10px;font-size:11px;border-color:var(--cc-ng-err)!important;color:var(--cc-ng-err)!important;background:transparent!important}\n#cc-task-preview{width:100%;max-height:260px;object-fit:contain;background:#131619;border-top:1px solid var(--cc-ng-bd)}\n#cc-task-caption{display:block;padding:5px 12px;color:var(--cc-ng-mt);font-size:10px}\n#cc-task-retry{margin:6px 10px 8px;min-height:34px;font-size:11px;background:var(--cc-ng-sf)!important;border:1px solid var(--cc-ng-bd)!important;color:var(--cc-ng-tx)!important}\n#cc-task-back{min-height:40px;min-width:36px;padding:3px 7px}\n#cc-task :is(button,summary):focus-visible{outline:2px solid var(--cc-ng-ac);outline-offset:-2px}\n#cc-task [hidden]{display:none!important}\n</style>'
 TASK_BODY = '<section id="cc-task" aria-label="CommandCore live task" data-state="waiting">\n <div id="cc-task-rail" aria-hidden="true"></div>\n <div id="cc-task-head"><span id="cc-task-dot" aria-hidden="true"></span><strong id="cc-task-title">CommandCore</strong><span id="cc-task-updated" hidden>Updated</span><span id="cc-task-elapsed" aria-label="Elapsed time"></span><span id="cc-task-device"></span><button id="cc-task-expand" type="button" aria-label="Expand task in CommandCore" title="Show task details">⤢</button></div>\n <div id="cc-task-summary" role="status">Loading this task…</div>\n <details id="cc-task-steps" hidden><summary id="cc-task-steps-summary">Show details ▾</summary><ol id="cc-task-list"></ol><button id="cc-task-retry" type="button" hidden>Retry live updates</button></details>\n <img id="cc-task-preview" alt="Browser preview for this conversation" hidden><small id="cc-task-caption" hidden></small>\n</section>'
 TASK_RUNTIME = (
     '<script id="cc-task-runtime">\n'
     "(()=>{\n"
     " 'use strict';\n"
     " const by=id=>document.getElementById(id),root=by('cc-task');\n"
-    " let widgetId='',id='',viewer='',task=null,kind='activity',generation=0,busy=false,timer=null,clockTimer=null,failures=0,renewed=false,sequence=-1,frameMissing=false,browserActive=false,previewSession='',userToggledSteps=false,flashTimer=null,lastRowCount=0;\n"
+    " let widgetId='',id='',viewer='',task=null,generation=0,busy=false,timer=null,clockTimer=null,failures=0,renewed=false,userToggledSteps=false,flashTimer=null,lastRowCount=0;\n"
     " const openOps=new Set(),stoppingOps=new Set(),seenOpSigs=new Map();\n"
     " function applyTheme(ctx){if(!ctx||typeof ctx!=='object')return;if(ctx.theme==='dark'||ctx.theme==='light')document.documentElement.dataset.theme=ctx.theme;}\n"
     " if(window.openai?.theme)applyTheme({theme:window.openai.theme});\n"
     " function flashUpdated(){root.classList.remove('cc-flash');void root.offsetWidth;root.classList.add('cc-flash');by('cc-task-updated').hidden=false;clearTimeout(flashTimer);flashTimer=setTimeout(()=>{by('cc-task-updated').hidden=true;},1800);}\n"
     " function syncStepsLabel(){const open=by('cc-task-steps').open;const n=lastRowCount;const base=n?(task?.ended!=null?'Execution history ('+n+')':'Activity timeline ('+n+')'):'Details';by('cc-task-steps-summary').textContent=base+' · '+(open?'Hide details ▴':'Show details ▾');}\n"
     " const clean=(x,n=160)=>typeof x==='string'?x.slice(0,n):'';\n"
-    " const label=tool=>({'shell.exec':'Command','system.metrics':'Device resources','system.info':'Device information','fs.read':'Read file','fs.write':'Write file','fs.patch':'Edit file','fs.list':'List files','fs.stat':'Inspect file','fs.search':'Search files','fs.copy':'Copy file','fs.move':'Move file','fs.delete':'Delete file','process.start':'Start process','process.stop':'Stop process','git.status':'Git status','git.diff':'Git diff','git.log':'Git log','git.run':'Git command','docker.ps':'Docker containers','browser.search':'Web search','browser.open':'Browsing','browser.links':'Inspecting page links','browser.follow':'Opening a page link','browser.back':'Previous page','browser.forward':'Next page','browser.observe':'Page inspection','browser.close':'Browser closed'})[tool]||tool||'CommandCore';\n"
+    " const label=tool=>({'shell.exec':'Command','system.metrics':'Device resources','system.info':'Device information','fs.read':'Read file','fs.write':'Write file','fs.patch':'Edit file','fs.list':'List files','fs.stat':'Inspect file','fs.search':'Search files','fs.copy':'Copy file','fs.move':'Move file','fs.delete':'Delete file','process.start':'Start process','process.stop':'Stop process','git.status':'Git status','git.diff':'Git diff','git.log':'Git log','git.run':'Git command','docker.ps':'Docker containers','desktop.windows':'Desktop windows','screen.capture':'Screen capture','clipboard.read':'Read clipboard','clipboard.write':'Write clipboard','transfer.upload':'Upload file','transfer.download':'Download file'})[tool]||tool||'CommandCore';\n"
     " const normalized=raw=>{let v=raw||{};for(let i=0;i<4;i++){const next=v.call_tool_result||v.mcp_tool_result||(v.result?.structuredContent?v.result:null);if(!next)break;v=next;}return v;};\n"
     " const data=raw=>{const r=normalized(raw);return r.structuredContent||r;};\n"
     " const active=()=>!document.hidden&&!window.__ccWorkspaceSuspended&&document.body.dataset.ccTaskCompact==='true';\n"
@@ -467,7 +462,7 @@ TASK_RUNTIME = (
     "  if(widgetId&&incoming&&widgetId!==incoming)return;\n"
     "  if(id&&id!==next){\n"
     "   if(!widgetId||incoming!==widgetId)return;\n"
-    "   generation++;clearTimeout(timer);clearInterval(clockTimer);clockTimer=null;imageOff();viewer='';task=null;id='';sequence=-1;frameMissing=false;browserActive=false;previewSession='';openOps.clear();stoppingOps.clear();lastRows='';\n"
+    "   generation++;clearTimeout(timer);clearInterval(clockTimer);clockTimer=null;imageOff();viewer='';task=null;id='';openOps.clear();stoppingOps.clear();lastRows='';\n"
     "  }\n"
     "  if(!widgetId&&incoming)widgetId=incoming;\n"
     "  const changed=!id;id=next;window.__ccTaskId=id;\n"
@@ -515,7 +510,13 @@ TASK_RUNTIME = (
     "  if(Number.isFinite(row.duration_ms))parts.push(fmtDur(row.duration_ms));\n"
     "  meta.textContent=parts.join(' · ');body.append(meta);\n"
     "  if(cmdPreview||tl.stdout||tl.stderr){\n"
-    "   const term=document.createElement('div');term.className='cc-op-term';\n"
+    "   const term=document.createElement('div');term.className='cc-op-term';term.dataset.termOpId=opKey;\n"
+    "   const copyText=[cmdPreview,tl.stdout,tl.stderr].filter(Boolean).join('\\n');\n"
+    "   if(copyText&&navigator.clipboard?.writeText){\n"
+    "    const cp=document.createElement('button');cp.type='button';cp.className='cc-op-copy';cp.textContent='Copy';\n"
+    "    cp.addEventListener('click',()=>{navigator.clipboard.writeText(copyText).then(()=>{cp.textContent='Copied';setTimeout(()=>{cp.textContent='Copy';},1200);}).catch(()=>{});});\n"
+    "    term.append(cp);\n"
+    "   }\n"
     "   if(cmdPreview){const c=document.createElement('div');c.className='cc-op-cmd';c.textContent='$ '+cmdPreview;term.append(c);}\n"
     "   if(tl.stdout){const p=document.createElement('pre');p.className='cc-op-out';p.textContent=clean(tl.stdout,4096);term.append(p);}\n"
     "   if(tl.stderr){const e=document.createElement('pre');e.className='cc-op-err';e.textContent='stderr:\\n'+clean(tl.stderr,2048);term.append(e);}\n"
@@ -544,10 +545,7 @@ TASK_RUNTIME = (
     "  if(!task)return;\n"
     "  const total=Number.isInteger(task.total)?task.total:0,running=Number.isInteger(task.running)?task.running:0,failed=Number.isInteger(task.failed)?task.failed:0;\n"
     "  const last=clean(task.last_tool,80);\n"
-    "  const browserStep=last.startsWith('browser.')?last:(Array.isArray(events)?events:[]).find(x=>typeof x?.tool==='string'&&x.tool.startsWith('browser.')&&x.tool!=='browser.frame')?.tool;\n"
-    "  if(browserStep)browserActive=browserStep!=='browser.close';\n"
-    "  kind=browserActive?'browser':'activity';\n"
-    "  by('cc-task-expand').hidden=false;by('cc-task-expand').title=browserActive?'Open Browser controls':'Show task details';\n"
+    "  by('cc-task-expand').hidden=false;by('cc-task-expand').title='Show task details';\n"
     "  root.dataset.state=running?'running':failed?'error':(task.ended!=null||total)?'ok':'waiting';\n"
     "  by('cc-task-title').textContent=label(last);by('cc-task-title').title=last;by('cc-task-device').textContent=clean(task.device,80);\n"
     "  let summary=running?'Running · '+running+' active':task.ended!=null?(failed?'Task ended':'Completed'):'Ready';\n"
@@ -564,17 +562,19 @@ TASK_RUNTIME = (
     "   const changedSet=new Set();\n"
     "   for(const [k,s] of rowSigs){if(hadPrev&&seenOpSigs.get(k)!==s)changedSet.add(k);seenOpSigs.set(k,s);}\n"
     "   lastRows=signature;\n"
+    "   const scrolls=new Map();list.querySelectorAll('.cc-op-term[data-term-op-id]').forEach(el=>{if(el.scrollTop)scrolls.set(el.dataset.termOpId,el.scrollTop);});\n"
     "   const frag=document.createDocumentFragment();\n"
     "   rows.forEach((row,idx)=>frag.append(renderOpRow(row,idx,changedSet)));\n"
     "   list.replaceChildren(frag);\n"
+    "   if(scrolls.size)list.querySelectorAll('.cc-op-term[data-term-op-id]').forEach(el=>{const y=scrolls.get(el.dataset.termOpId);if(y)el.scrollTop=y;});\n"
     "   by('cc-task-steps').hidden=rows.length===0;\n"
     "   if(hadPrev&&changedSet.size)flashUpdated();\n"
     "   queueSize();\n"
     "  }\n"
-    "  if(kind!=='browser'||task.ended!=null){imageOff();sequence=-1;previewSession='';}\n"
+    "  imageOff();\n"
     "  by('cc-task-retry').hidden=true;saveSummary(events);\n"
     " }\n"
-    " function failure(message){failures++;clearInterval(clockTimer);clockTimer=null;root.dataset.state=task?.failed?'error':'waiting';by('cc-task-summary').textContent='Live updates paused';by('cc-task-retry').textContent='Retry live updates';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n"
+    " function failure(message){failures++;clearInterval(clockTimer);clockTimer=null;root.dataset.state=task?.failed?'error':'waiting';const detail=clean(message,140)||'Live updates paused';const sum=by('cc-task-summary');sum.textContent='Live updates paused';sum.title=detail;const rty=by('cc-task-retry');rty.textContent='Retry live updates';rty.title=detail;rty.hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n"
     " async function call(name,args){\n"
     "  await window.__ccBridgeReady;\n"
     "  let deadline;let result;try{result=await Promise.race([window.__ccCallTool(name,args),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('viewer_timeout')),12000);})]);}finally{clearTimeout(deadline);}\n"
@@ -585,20 +585,6 @@ TASK_RUNTIME = (
     "   throw Error(code||'viewer_unavailable');\n"
     "  }\n"
     "  return result;\n"
-    " }\n"
-    " async function browserFrame(current){\n"
-    "  if(kind!=='browser'||task?.ended!=null||(frameMissing&&Date.now()<frameMissing))return;\n"
-    "  try{\n"
-    "   const result=await call('browser.frame',{session_ref:viewer,after_sequence:sequence});if(current!==generation||!active())return;\n"
-    "   const p=data(result);\n"
-    "   if(['awaiting_human','awaiting_human_control'].includes(p.state)){\n"
-    "    imageOff();sequence=-1;by('cc-task-caption').textContent='Private human control · screen hidden';by('cc-task-caption').hidden=false;return;\n"
-    "   }\n"
-    "   if(typeof p.session_id==='string'&&p.session_id!==previewSession){imageOff();sequence=-1;previewSession=p.session_id;}\n"
-    "   const image=(normalized(result).content||[]).find(x=>x.type==='image'&&x.mimeType==='image/png'&&typeof x.data==='string'&&/^[A-Za-z0-9+/=]+$/.test(x.data));\n"
-    "   if(image){if(Number.isSafeInteger(p.sequence))sequence=p.sequence;by('cc-task-preview').src='data:image/png;base64,'+image.data;by('cc-task-preview').hidden=false;by('cc-task-caption').textContent='Live preview · expand for Browser controls';by('cc-task-caption').hidden=false;}\n"
-    "   else if(by('cc-task-preview').hidden){by('cc-task-caption').textContent='Connecting to Browser preview…';by('cc-task-caption').hidden=false;}\n"
-    "  }catch(_){if(current===generation){imageOff();sequence=-1;frameMissing=Date.now()+12000;by('cc-task-caption').textContent='Browser preview unavailable · expand to check the session';by('cc-task-caption').hidden=false;}}\n"
     " }\n"
     " async function poll(){\n"
     "  clearTimeout(timer);if(busy||!active()||!id||task?.ended!=null||failures>=3||quietPolls>=24)return;\n"
@@ -611,13 +597,14 @@ TASK_RUNTIME = (
     "    else if(!renewed&&/invalid_session_view/.test(err.message)){\n"
     "     renewed=true;const fresh=data(await call('commandcore.viewer',{}));if(fresh.session_available!==true||typeof fresh.session_ref!=='string')throw err;\n"
     "     viewer=fresh.session_ref;if(window.__ccAcceptViewer)window.__ccAcceptViewer(fresh);\n"
-    "     result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:30});\n"
+    "     try{result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:true,limit:30});}\n"
+    "     catch(e2){if(/insufficient_scope|invalid_include_details/.test(e2.message))result=await call('activity.feed',{view:'conversation',session_ref:viewer,task_id:id,include_details:false,limit:30});else throw e2;}\n"
     "    }else throw err;\n"
     "   }\n"
     "   if(current!==generation||!active())return;\n"
     "   const p=data(result);if(!p.task||p.task.id!==id)throw Error('invalid_task_view');\n"
     "   quietPolls=task&&task.total===p.task.total&&!p.task.running?quietPolls+1:0;\n"
-    "   task=p.task;failures=0;renewed=false;render(p.events||[]);await browserFrame(current);\n"
+    "   task=p.task;failures=0;renewed=false;render(p.events||[]);\n"
     "   if(quietPolls>=24&&task.ended==null){by('cc-task-retry').textContent='Resume live updates';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;}\n"
     "  }catch(err){if(current===generation&&active()){\n"
     "   if(err.message==='invalid_task_view'){archived();}\n"
@@ -631,15 +618,14 @@ TASK_RUNTIME = (
     "  if(document.body.dataset.ccTaskCompact!=='true'){generation++;clearTimeout(timer);}\n"
     "  document.body.dataset.ccTaskCompact='true';document.body.dataset.ccOperationCompact='true';document.body.dataset.ccMinimized='false';\n"
     "  if(forceClose||!userToggledSteps)by('cc-task-steps').open=false;\n"
-    "  syncStepsLabel();imageOff();sequence=-1;\n"
+    "  syncStepsLabel();imageOff();\n"
     "  const minimize=by('cc-minimize');if(minimize){minimize.textContent='Minimize';minimize.setAttribute('aria-expanded','true');minimize.setAttribute('aria-label','Minimize CommandCore workspace');}\n"
     "  syncClock();poll();queueSize();\n"
     " }\n"
     " by('cc-task-steps').addEventListener('toggle',()=>{userToggledSteps=true;syncStepsLabel();queueSize();});\n"
     " back.addEventListener('click',()=>collapse(true));\n"
-    " by('cc-browser-enlarge')?.remove();\n"
     " by('cc-minimize')?.addEventListener('click',()=>collapse(true));\n"
-    " by('cc-task-retry').addEventListener('click',()=>{failures=0;quietPolls=0;renewed=false;frameMissing=false;by('cc-task-retry').hidden=true;syncClock();poll();});\n"
+    " by('cc-task-retry').addEventListener('click',()=>{failures=0;quietPolls=0;renewed=false;by('cc-task-retry').hidden=true;syncClock();poll();});\n"
     " window.addEventListener('message',e=>{if(e.source!==window.parent||!e.data)return;if(e.data.method==='ui/notifications/tool-result')accept(e.data.params);if(e.data.result?.hostContext)applyTheme(e.data.result.hostContext);if(e.data.method==='ui/notifications/host-context-changed')applyTheme(e.data.params);});\n"
     " window.addEventListener('openai:set_globals',e=>{const g=e.detail?.globals||{};if(g.theme)applyTheme({theme:g.theme});if(g.toolResponseMetadata)accept(g.toolResponseMetadata);if(g.toolOutput)accept(g.toolOutput);});\n"
     " window.addEventListener('pagehide',()=>{generation++;clearTimeout(timer);clearInterval(clockTimer);clockTimer=null;imageOff();});\n"
@@ -942,10 +928,9 @@ class MCPHandler:
             for uri, (mime, asset, title) in LEGACY_UI_RESOURCES.items():
                 # Only register resource types present in this instance's
                 # advertised tool set.
-                current_tool = {
-                    "activity-widget.html": "activity.watch",
-                    "commandcore-widget.html": "commandcore.watch",
-                }[asset]
+                current_tool = (
+                    "activity.watch" if "activity-view" in uri else "commandcore.watch"
+                )
                 if any(tool["name"] == current_tool for tool in self.definitions):
                     self.ui_resources.setdefault(uri, (uri, mime, asset, title))
         # The former receipt URL is immutable and remains readable for
@@ -1143,6 +1128,7 @@ class MCPHandler:
         if method == "resources/list":
             if not self.ui_resources:
                 return _rpc_error(req_id, -32601, "Resources unavailable")
+            active_uris = {spec[0] for spec in self.ui_specs.values()}
             result = {
                 "resources": [
                     {
@@ -1212,6 +1198,7 @@ class MCPHandler:
                         },
                     }
                     for uri, spec in self.ui_resources.items()
+                    if uri in active_uris
                 ]
             }
             return _rpc_result(req_id, _modernize(method, result) if modern else result)
@@ -1467,7 +1454,7 @@ class MCPHandler:
         if name in {"commandcore.watch", "commandcore.workspace", "activity.watch"}:
             payload = dict(
                 payload,
-                ui_build="0.12.0+b21",
+                ui_build=TASK_UI_BUILD,
                 ui_resource_uri=spec[0] if spec else None,
             )
         if name in RECEIPT_TOOLS:

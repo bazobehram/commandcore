@@ -73,6 +73,9 @@ summary:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
 #prompt{font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#2ef2ce;white-space:pre-wrap;overflow-wrap:anywhere}
 #output-block{border-top:1px solid #262e33;margin-top:10px;padding-top:9px}
 #output-label,#command-label{font:700 9.5px/1.4 -apple-system,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#7d8e8a;margin-bottom:5px}
+#cmd-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#copy-btn{padding:2px 7px;font:550 10px/1.3 -apple-system,system-ui,sans-serif;background:#1e2429;color:#9eb0ac;border:1px solid #303a40;border-radius:5px;cursor:pointer}
+#copy-btn:hover{color:#eef2f1;border-color:#00e5be}
 [hidden]{display:none!important}
 #preview-note{font-size:11px;color:var(--mt);margin:8px 0}
 pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:11.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -97,7 +100,7 @@ dd{margin:0;font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;o
  <details id="details">
   <summary><span id="device">Authorized device</span><span id="toggle">Show details ▾</span></summary>
   <div id="body">
-   <div id="terminal"><div id="command-block"><div id="command-label">Command</div><div id="prompt">$ [command pending]</div></div><div id="output-block"><div id="output-label">Output</div><pre id="out">Running or waiting for result…</pre><pre id="err" hidden></pre></div></div>
+   <div id="terminal"><div id="command-block"><div id="cmd-head"><div id="command-label">Command</div><button id="copy-btn" type="button" hidden>Copy</button></div><div id="prompt">$ [command pending]</div></div><div id="output-block"><div id="output-label">Output</div><pre id="out">Running or waiting for result…</pre><pre id="err" hidden></pre></div></div>
    <div id="preview-note" hidden>Loading command preview…</div>
    <dl><dt>Exit code</dt><dd id="exit">—</dd><dt>Duration</dt><dd id="duration">—</dd></dl>
    <div id="note" hidden>Output truncated. Full authorized tool result is available separately.</div>
@@ -269,6 +272,11 @@ function render(raw){
  by("preview-note").hidden=!note;
 
  const outputAllowed=visibility==="visible"&&show;
+ const cpBtn=by("copy-btn");
+ if(cpBtn&&navigator.clipboard?.writeText){
+  cpBtn.hidden=!show;
+  cpBtn.onclick=()=>{const payload=outputAllowed&&card.stdout?(command+"\n"+card.stdout):command;navigator.clipboard.writeText(payload).then(()=>{cpBtn.textContent="Copied";setTimeout(()=>{cpBtn.textContent="Copy";},1200);}).catch(()=>{});};
+ }
  const stdout=outputAllowed&&typeof card.stdout==="string"?card.stdout:"";
  const stderr=outputAllowed&&typeof card.stderr==="string"?card.stderr:"";
  by("output-block").hidden=!outputAllowed;
