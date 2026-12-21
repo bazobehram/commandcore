@@ -22,7 +22,9 @@ def _make_request(method: str, params: dict | None = None) -> Request:
     async def receive():
         return {"type": "http.request", "body": payload}
 
-    return Request({"type": "http", "method": "POST", "path": "/mcp", "headers": []}, receive)
+    return Request(
+        {"type": "http", "method": "POST", "path": "/mcp", "headers": []}, receive
+    )
 
 
 @pytest.mark.asyncio
@@ -65,20 +67,26 @@ def test_task_ui_build_matches_uri_and_has_no_retired_browser_frame():
 
 
 def test_widgets_have_host_theme_resize_and_no_bloat():
-    widget = (REPO_ROOT / "apps/web/commandcore-widget.html").read_text(encoding="utf-8")
+    widget = (REPO_ROOT / "apps/web/commandcore-widget.html").read_text(
+        encoding="utf-8"
+    )
     assert "cc-browser-state-v8" not in widget
     assert "data:image/png;base64," not in widget
     assert "host-context-changed" in widget
     assert "ui/notifications/size-changed" in widget
     assert len(widget) < 85_000
 
-    timeline = (REPO_ROOT / "apps/web/live-execution-v02.html").read_text(encoding="utf-8")
+    timeline = (REPO_ROOT / "apps/web/live-execution-v02.html").read_text(
+        encoding="utf-8"
+    )
     assert "ResizeObserver" in timeline
     assert "ui/notifications/size-changed" in timeline
     assert "commandcore.viewer" in timeline
     assert "#shell{border:0;border-radius:0;" in timeline
 
-    receipt = (REPO_ROOT / "apps/web/operation-receipt.html").read_text(encoding="utf-8")
+    receipt = (REPO_ROOT / "apps/web/operation-receipt.html").read_text(
+        encoding="utf-8"
+    )
     assert "v.toolOutput" in receipt
     assert "auth.whoami" in receipt
 

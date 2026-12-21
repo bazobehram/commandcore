@@ -574,7 +574,7 @@ TASK_RUNTIME = (
     "  imageOff();\n"
     "  by('cc-task-retry').hidden=true;saveSummary(events);\n"
     " }\n"
-    " function failure(message){failures++;clearInterval(clockTimer);clockTimer=null;root.dataset.state=task?.failed?'error':'waiting';by('cc-task-summary').textContent=clean(message,140)||'Live updates paused';by('cc-task-retry').textContent='Retry live updates';by('cc-task-retry').hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n"
+    " function failure(message){failures++;clearInterval(clockTimer);clockTimer=null;root.dataset.state=task?.failed?'error':'waiting';const detail=clean(message,140)||'Live updates paused';const sum=by('cc-task-summary');sum.textContent='Live updates paused';sum.title=detail;const rty=by('cc-task-retry');rty.textContent='Retry live updates';rty.title=detail;rty.hidden=false;by('cc-task-steps').hidden=false;imageOff();}\n"
     " async function call(name,args){\n"
     "  await window.__ccBridgeReady;\n"
     "  let deadline;let result;try{result=await Promise.race([window.__ccCallTool(name,args),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('viewer_timeout')),12000);})]);}finally{clearTimeout(deadline);}\n"
@@ -929,9 +929,7 @@ class MCPHandler:
                 # Only register resource types present in this instance's
                 # advertised tool set.
                 current_tool = (
-                    "activity.watch"
-                    if "activity-view" in uri
-                    else "commandcore.watch"
+                    "activity.watch" if "activity-view" in uri else "commandcore.watch"
                 )
                 if any(tool["name"] == current_tool for tool in self.definitions):
                     self.ui_resources.setdefault(uri, (uri, mime, asset, title))
