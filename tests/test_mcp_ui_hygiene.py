@@ -272,11 +272,18 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
     assert finished["task"]["ended"] is not None
 
 
-def test_branding_icons_use_routed_brand_paths():
+def test_branding_icons_use_routed_mcp_icon():
+    from commandcore_server.web_assets import web_asset
+
     main_src = (REPO_ROOT / "apps/server/commandcore_server/main.py").read_text(
         encoding="utf-8"
     )
-    assert '"/brand/commandcore-mark-light.png?v="' in main_src
-    assert '"/brand/commandcore-mark-dark.png?v="' in main_src
-    assert '@app.get("/brand/commandcore-mark-light.png")' in main_src
-    assert '@app.get("/brand/commandcore-mark-dark.png")' in main_src
+    assert '"/mcp/commandcore-mcp-icon.png?v="' in main_src
+    assert '@app.get("/mcp/commandcore-mcp-icon.png")' in main_src
+    assert '"theme": "light"' in main_src
+    assert '"theme": "dark"' in main_src
+    # Full-bleed dark tile PNG so light and dark MCP hosts never show a white box
+    raw = web_asset("commandcore-mcp-icon.png").read_bytes()
+    assert raw[:8] == b"\x89PNG\r\n\x1a\n"
+    # PNG IHDR color_type byte (offset 25) is 2 (RGB, opaque) rather than 6 (RGBA)
+    assert raw[25] == 2
