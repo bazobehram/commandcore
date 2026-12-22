@@ -117,7 +117,7 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
 
     monkeypatch.setenv("COMMANDCORE_UI_TASK_DB", str(tmp_path / "stateless.sqlite3"))
     live = LiveActivity()
-    devices = [{"id": "dev-1", "display_name": "ascent-gx10", "revoked_at": None}]
+    devices = [{"id": "dev-1", "display_name": "fixture-node", "revoked_at": None}]
 
     class FakeDB:
         def recent_audit(self, subject, limit=100):
@@ -158,7 +158,7 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
                     "exit_code": 0,
                     "stdout": "hello\n",
                     "stderr": "",
-                    "summary": "shell.exec on ascent-gx10: ok",
+                    "summary": "shell.exec on fixture-node: ok",
                 }
             raise ToolError("unknown_tool")
 
@@ -201,7 +201,7 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
     shell_res = await handler._call_tools(
         claude_a, "shell.exec", {"command": "echo hello"}, None
     )
-    assert shell_res["shell_card"]["device"] == "ascent-gx10"
+    assert shell_res["shell_card"]["device"] == "fixture-node"
     assert isinstance(shell_res["shell_card"]["duration_ms"], int)
 
     # 3. Stateless activity.feed reads the task events and finish closes it
@@ -213,7 +213,7 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
     )
     assert feed["task"]["total"] == 1
     assert len(feed["events"]) == 1
-    assert feed["events"][0]["device"] == "ascent-gx10"
+    assert feed["events"][0]["device"] == "fixture-node"
 
     # 4. Strict isolation: another owner, another client, or a sessioned chat are rejected
     with pytest.raises(ToolError) as exc_other_owner:
