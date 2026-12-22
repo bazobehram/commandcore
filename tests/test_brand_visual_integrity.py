@@ -92,6 +92,17 @@ def test_mascot_has_no_dark_corner_or_stale_brand_copies():
     assert match is not None and base64.b64decode(match.group(1)) == mark
     favicon = (ROOT / "apps/workspace-angular/public/favicon.ico").read_bytes()
     assert favicon[:4] == b"\x00\x00\x01\x00"
+    # Hosts that place favicons on a white tile need an opaque background.
+    size, offset = struct.unpack_from("<II", favicon, 14)
+    png = favicon[offset : offset + size]
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[25] == 6  # RGBA
+    pos, data = 8, b""
+    while pos < len(png):
+        length = struct.unpack_from(">I", png, pos)[0]
+        if png[pos + 4 : pos + 8] == b"IDAT":
+            data += png[pos + 8 : pos + 8 + length]
+        pos += length + 12
+    assert zlib.decompress(data)[4] == 255  # alpha of the top-left pixel
 
 
 def test_new_brand_version_is_used_in_site_workspace_and_identity():
