@@ -145,6 +145,30 @@ class LiveActivity:
             self._session_key, host_session.encode(), hashlib.sha256
         ).hexdigest()
 
+    def stateless_session_tag(self, principal: Principal) -> str | None:
+        if not (
+            principal.auth_kind == "oauth2"
+            and principal.issuer
+            and principal.subject
+            and principal.client_id
+            and principal.client_id not in {"", "unknown", "oauth-client"}
+        ):
+            return None
+        raw = (
+            f"stateless\x1f{principal.issuer}\x1f{principal.subject}"
+            f"\x1f{principal.client_id}"
+        )
+        return hmac.new(
+            self._session_key, raw.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+
+    def resolve_session_tag(
+        self, principal: Principal, host_session: str | None
+    ) -> str | None:
+        if host_session is not None and host_session != "":
+            return self.session_tag(host_session)
+        return self.stateless_session_tag(principal)
+
     def _expire_viewers(self) -> None:
         now = time.time()
         for ref, row in list(self._viewers.items()):
@@ -156,7 +180,7 @@ class LiveActivity:
     def issue_viewer(
         self, principal: Principal, host_session: str | None
     ) -> dict[str, Any]:
-        tag = self.session_tag(host_session)
+        tag = self.resolve_session_tag(principal, host_session)
         if not tag or not (
             principal.auth_kind == "oauth2"
             and principal.issuer
@@ -173,7 +197,10 @@ class LiveActivity:
             "session_tag": tag,
             "used_at": time.time(),
         }
-        return {"session_available": True, "session_ref": ref}
+        result: dict[str, Any] = {"session_available": True, "session_ref": ref}
+        if not host_session:
+            result["session_scope"] = "client"
+        return result
 
     def resolve_viewer(self, principal: Principal, ref: str) -> str | None:
         self._expire_viewers()
@@ -212,7 +239,7 @@ class LiveActivity:
             "owner": principal.subject,
             "issuer": principal.issuer,
             "client_id": principal.client_id,
-            "session_tag": self.session_tag(host_session),
+            "session_tag": self.resolve_session_tag(principal, host_session),
             "tool": tool,
             "detail": _enrich_request(tool, args or {}, safe_trace(tool, args or {})),
             "device_id": None,

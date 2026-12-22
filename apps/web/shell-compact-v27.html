@@ -62,12 +62,12 @@ body{margin:0;padding:0;background:var(--bg);color:var(--tx);min-width:0;-webkit
 #status[data-state=running]::before{animation:ccSonar 1.6s ease-out infinite}
 #status[data-state=error]{background:var(--eb);color:var(--ef);border-color:var(--ed)}
 #details{border-top:1px solid var(--bd);margin:0}
-summary{list-style:none;cursor:pointer;padding:7px 13px;display:flex;gap:8px;align-items:center;background:var(--sf);user-select:none;min-height:30px;transition:background .15s,color .15s}
+summary{list-style:none;cursor:pointer;padding:7px 13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--sf);user-select:none;min-height:30px;transition:background .15s,color .15s}
 summary:hover{background:var(--sh)}
 summary::-webkit-details-marker{display:none}
 summary:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
-#device{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mt);font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-#toggle{font-size:11px;font-weight:550;color:var(--ac);white-space:nowrap}
+#device{flex:1 1 140px;min-width:0;overflow-wrap:anywhere;color:var(--mt);font:11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#toggle{margin-left:auto;flex:none;font-size:11px;font-weight:550;color:var(--ac);white-space:nowrap}
 #body{padding:10px 13px 12px;border-top:1px solid var(--bd);animation:ccIn .22s cubic-bezier(.22,1,.36,1)}
 #terminal{background:#131619;color:#e8ecef;border:1px solid #2b3238;padding:11px 12px;border-radius:9px;overflow:auto;max-height:240px}
 #prompt{font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#2ef2ce;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -204,6 +204,7 @@ function render(raw){
  st.dataset.state=stKey;
  by("rail").dataset.state=stKey;
  const devName=card?.device||step.device||"Authorized device";
+ by("device").title=devName;
  by("exit").textContent=exitCode===null?"—":String(exitCode);
  const ms=card?.duration_ms??step.duration_ms;
  if(Number.isFinite(ms)){

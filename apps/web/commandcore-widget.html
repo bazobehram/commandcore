@@ -371,8 +371,8 @@ footer{border-top:1px solid var(--cc-line)!important;color:#92939a!important;bac
 </style>
 <style id="cc-session-stability-v9">
 /* Compact logo-first header; connection state remains visible. */
-header .cc-title,header .cc-subtitle{display:none!important}
-header .cc-logo{width:24px!important;height:24px!important;flex:0 0 24px!important}
+header .cc-subtitle{display:none!important}
+header .cc-logo{width:24px!important;height:24px!important;flex:0 0 24px!important;color:var(--cc-text,#1D2A34)}
 /* Activity trace and its technical disclosure must fill their content column. */
 #feed article .body{flex:1 1 0!important;width:auto!important;max-width:none!important;min-width:0!important}
 #feed article .body>details,
@@ -402,7 +402,7 @@ html,body{min-height:0!important;height:auto!important}
 body{max-width:940px;display:block!important;overflow:hidden}
 header{padding:9px 12px!important;min-height:52px!important;gap:8px!important}
 header .cc-logo{width:28px!important;height:28px!important;flex-basis:28px!important}
-.cc-title{display:none!important}#cc-device-chip{margin-left:auto;max-width:38%}
+.cc-title{display:flex!important;align-items:center;min-width:0;flex:0 1 auto}.cc-title strong{font-size:13px!important;font-weight:700;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#cc-device-chip{margin-left:auto;max-width:34%}
 #cc-close-view{min-height:34px;min-width:30px;padding:3px 7px;font-size:18px;line-height:1}
 @media(max-width:360px){header{gap:5px!important;padding:9px 8px!important}header .cc-logo{width:24px!important;height:24px!important;flex-basis:24px!important}#state{padding:4px 6px!important;font-size:10px!important}#cc-minimize{padding:5px 7px!important}#cc-device-chip{max-width:25%!important}}
 #cc-minimize{margin-left:0;min-height:34px;padding:5px 9px;font-size:11px}
@@ -435,7 +435,7 @@ body[data-cc-activity-stale=true] #feed{opacity:.6}
 }
 </style><style id="cc-host-theme-sync">:root[data-theme=light]{color-scheme:light;--cc-bg:#f4f7f6;--cc-card:#e9efed;--cc-line:#cddad5;--cc-text:#161d1b;--cc-muted:#51605c;--cc-accent:#0a8a75}:root[data-theme=dark]{color-scheme:dark;--cc-bg:#1e2226;--cc-card:#252a2f;--cc-line:#31383f;--cc-text:#eef2f1;--cc-muted:#98a3a0;--cc-accent:#00e5be}</style>
 </head><body>
-<header><img class="cc-logo" alt="CommandCore" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a8a75'/%3E%3Cpolyline points='8,11 14,16 8,21' fill='none' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='16' y1='21' x2='24' y2='21' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E"><div class="cc-title"><strong>CommandCore</strong><span class="cc-subtitle">AI execution workspace</span></div><span class="live-dot" aria-hidden="true"></span><span id="state" role="status">Connecting…</span></header>
+<header><svg class="cc-logo" viewBox="0 0 256 256" role="img" aria-label="CommandCore" xmlns="http://www.w3.org/2000/svg"><path d="M119 111 C91 129 62 126 53 109 L53 86" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/><path d="M114 125 C78 152 39 160 26 134 L25 120" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/><path d="M119 137 C95 177 54 199 43 190" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/><path d="M126 141 C114 190 92 216 78 218" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/><path d="M147 144 C153 190 171 216 180 218" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/><path d="M158 136 C186 182 210 197 220 191" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/><path d="M160 126 C199 152 226 158 234 137 L234 120" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/><path d="M163 113 C191 128 216 123 219 104 L220 87" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/><path d="M136 39 C102 39 88 63 92 94 C93 112 110 129 111 148 L161 148 C163 125 180 114 180 91 C180 63 163 39 136 39Z" fill="currentColor"/><ellipse cx="120" cy="101" rx="5.8" ry="9" fill="var(--cc-bg,#ffffff)"/><ellipse cx="153" cy="101" rx="5.8" ry="9" fill="var(--cc-bg,#ffffff)"/><circle cx="53" cy="86" r="11.5" fill="currentColor"/><circle cx="53" cy="86" r="5.4" fill="#b9855f"/><circle cx="25" cy="120" r="11.5" fill="currentColor"/><circle cx="25" cy="120" r="5.4" fill="#b9855f"/><circle cx="43" cy="190" r="11.5" fill="currentColor"/><circle cx="43" cy="190" r="5.4" fill="#b9855f"/><circle cx="78" cy="218" r="11.5" fill="currentColor"/><circle cx="78" cy="218" r="5.4" fill="#b9855f"/><circle cx="180" cy="218" r="11.5" fill="currentColor"/><circle cx="180" cy="218" r="5.4" fill="#b9855f"/><circle cx="220" cy="191" r="11.5" fill="currentColor"/><circle cx="220" cy="191" r="5.4" fill="#b9855f"/><circle cx="234" cy="120" r="11.5" fill="currentColor"/><circle cx="234" cy="120" r="5.4" fill="#b9855f"/><circle cx="220" cy="87" r="11.5" fill="currentColor"/><circle cx="220" cy="87" r="5.4" fill="#b9855f"/></svg><div class="cc-title"><strong>CommandCore</strong><span class="cc-subtitle">AI execution workspace</span></div><span class="live-dot" aria-hidden="true"></span><span id="state" role="status">Connecting…</span></header>
 <section id="activity-pane" role="tabpanel" aria-labelledby="activity-tab">
 <details id="cc-workspace-options"><summary>Filters &amp; collaboration</summary><div class="controls"><select id="activity-scope" aria-label="Activity scope"><option value="conversation">This conversation</option><option value="all">All activity</option><option value="device">By device</option></select><select id="activity-device" aria-label="Device filter" hidden></select><button id="refresh" type="button" title="Refresh activity">↻</button><button id="pause" type="button">Pause</button></div>
 <details id="cc-approval-inbox" aria-label="Collaboration proposals">
@@ -793,17 +793,17 @@ async function refresh(force=false){
   if(requestedScope!==scopeKey()){refreshPending=true;return;}
   lastFailureAt=Date.now();by("activity-reconnect").hidden=false;
   if(!by("feed").querySelector("article")){
-   by("feed").replaceChildren(text("div",attributionBlocked?"This saved view could not verify its conversation. Reconnect here or ask ChatGPT to reopen CommandCore in this conversation.":"Activity connection unavailable. Reconnect to try again.","empty"));
+   by("feed").replaceChildren(text("div",attributionBlocked?"This saved view could not verify its conversation. Reconnect here or ask your assistant to reopen CommandCore in this conversation.":"Activity connection unavailable. Reconnect to try again.","empty"));
   }
   const empty=by("empty");
   if(empty&&empty.querySelector(".cc-skeleton")){
    empty.replaceChildren(document.createTextNode("Activity unavailable — check connection and refresh."));
   }
-  if(by("metric-running")?.textContent==="Connecting…")by("metric-running").textContent="Unavailable";
+  if(by("metric-running")?.textContent==="Connecting…")by("metric-running").textContent="Paused";
   document.body.dataset.ccActivityStale="true";
   by("state").textContent="Unavailable";
   by("state").className="cc-badge-unavailable";
-  by("updated").textContent=attributionBlocked?"Conversation verification unavailable · no other conversation was loaded.":by("feed").querySelector("article")?"Connection lost · previous snapshot. Refresh to reconnect.":"Not connected · no activity snapshot loaded.";
+  by("updated").textContent=attributionBlocked?"Conversation verification unavailable · reconnect to resume.":by("feed").querySelector("article")?"Connection lost · previous snapshot. Refresh to reconnect.":"Not connected · no activity snapshot loaded.";
  }finally{busy=false;if(refreshPending){refreshPending=false;refresh(true);}}
 }
 by("feed").addEventListener("click",async event=>{

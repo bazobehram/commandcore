@@ -1343,7 +1343,14 @@ class ToolService:
                         # widget-originated activity.feed call may carry it.
                         # Never replace an invalid explicit viewer ref with a
                         # different conversation or unscoped account history.
-                        session_tag = self.live_activity.session_tag(host_session)
+                        resolve_tag = getattr(
+                            self.live_activity, "resolve_session_tag", None
+                        )
+                        session_tag = (
+                            resolve_tag(principal, host_session)
+                            if callable(resolve_tag)
+                            else self.live_activity.session_tag(host_session)
+                        )
                     elif isinstance(ref, str):
                         session_tag = self.live_activity.resolve_viewer(principal, ref)
                     if session_tag is None:

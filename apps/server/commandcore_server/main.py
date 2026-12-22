@@ -61,13 +61,42 @@ fleet = FleetRolloutService(db, agents)
 branding_icons = [
     {
         "src": settings.public_base_url.rstrip("/")
+        + "/commandcore-mark-light.png?v="
+        + hashlib.sha256(
+            web_asset("commandcore-mark-light.png").read_bytes()
+        ).hexdigest()[:16],
+        "mimeType": "image/png",
+        "sizes": ["512x512"],
+        "theme": "light",
+    },
+    {
+        "src": settings.public_base_url.rstrip("/")
+        + "/commandcore-mark-dark.png?v="
+        + hashlib.sha256(
+            web_asset("commandcore-mark-dark.png").read_bytes()
+        ).hexdigest()[:16],
+        "mimeType": "image/png",
+        "sizes": ["512x512"],
+        "theme": "dark",
+    },
+    {
+        "src": settings.public_base_url.rstrip("/")
+        + "/commandcore-octopus.svg?v="
+        + hashlib.sha256(web_asset("commandcore-octopus.svg").read_bytes()).hexdigest()[
+            :16
+        ],
+        "mimeType": "image/svg+xml",
+        "sizes": ["any"],
+    },
+    {
+        "src": settings.public_base_url.rstrip("/")
         + "/commandcore-icon.png?v="
         + hashlib.sha256(web_asset("commandcore-icon.png").read_bytes()).hexdigest()[
             :16
         ],
         "mimeType": "image/png",
-        "sizes": ["1254x1254"],
-    }
+        "sizes": ["512x512"],
+    },
 ]
 mcp = MCPHandler(
     tools,
@@ -563,8 +592,11 @@ async def panel_styles(request: Request) -> Response:
 
 
 @app.get("/commandcore-mark.svg")
+@app.get("/commandcore-octopus.svg")
 @app.get("/commandcore-logo.webp")
 @app.get("/commandcore-icon.png")
+@app.get("/commandcore-mark-light.png")
+@app.get("/commandcore-mark-dark.png")
 @app.get("/commandcore-wordmark.png")
 async def commandcore_logo(request: Request) -> Response:
     path = web_asset(request.url.path.lstrip("/"))
