@@ -201,7 +201,7 @@ def verify_streaming(base: str, token: str, selection_id: str):
     assert result["isError"] is False
     assert (
         result.get("_meta", {}).get("ui", {}).get("resourceUri")
-        == "ui://commandcore/operation-receipt-v6-20261219.html"
+        == "ui://commandcore/operation-receipt-v7-20261222.html"
     )
     receipt = result["structuredContent"]["_ui_receipt"]
     assert receipt["tool"] == "system.metrics"
