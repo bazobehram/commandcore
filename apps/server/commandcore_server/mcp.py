@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import uuid
 from collections.abc import Callable
@@ -38,14 +39,14 @@ from .web_assets import web_asset
 # v2 resource identities are deployed successfully in the canonical OAuth
 # CommandCore plugin. Always retain the original v1 URI for old conversations,
 # but advertise versioned resources to avoid UI-template cache collisions.
-WORKSPACE_UI_URI = "ui://commandcore/workspace-0.12.0-b1.html"
+WORKSPACE_UI_URI = "ui://commandcore/workspace-0.12.0-b2.html"
 ACTIVITY_UI_URI = WORKSPACE_UI_URI
 ACTIVITY_UI_MIME = "text/html;profile=mcp-app"
 COMMANDCORE_UI_URI = WORKSPACE_UI_URI
 COMMANDCORE_UI_MIME = "text/html;profile=mcp-app"
 OPERATION_UI_URI = "ui://commandcore/operation-0.12.0-b1.html"
-TASK_UI_BUILD = "0.12.0+b24"
-TASK_UI_URI = "ui://commandcore/task-0.12.0-b24.html"
+TASK_UI_BUILD = "0.12.0+b25"
+TASK_UI_URI = "ui://commandcore/task-0.12.0-b25.html"
 RECEIPT_V1_URI = "ui://commandcore/operation-receipt-v1-20261112.html"
 RECEIPT_V2_URI = "ui://commandcore/operation-receipt-v2-20261112.html"
 RECEIPT_V3_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
@@ -54,6 +55,8 @@ RECEIPT_V5_URI = "ui://commandcore/operation-receipt-v5-20261219.html"
 RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v6-20261219.html"
 TIMELINE_UI_URI = "ui://commandcore/live-execution-v02-20261219.html"
 TASK_UI_URIS = {
+    "ui://commandcore/task-0.12.0-b25.html",
+    "ui://commandcore/task-0.12.0-b24.html",
     "ui://commandcore/task-0.12.0-b23.html",
     "ui://commandcore/task-0.12.0-b22.html",
     "ui://commandcore/task-0.12.0-b21.html",
@@ -159,6 +162,11 @@ LEGACY_UI_RESOURCES = {
         for uri in TASK_UI_URIS
         if uri != TASK_UI_URI
     },
+    "ui://commandcore/workspace-0.12.0-b1.html": (
+        COMMANDCORE_UI_MIME,
+        "commandcore-widget.html",
+        "Saved workspace",
+    ),
     "ui://commandcore/task-0.12.0-b1.html": (
         COMMANDCORE_UI_MIME,
         "commandcore-widget.html",
@@ -346,17 +354,36 @@ def _operation_html(html: str) -> str:
     )
 
 
+_LOGGER = logging.getLogger(__name__)
+
+
 def _extract_host_session(request: Request, call_meta: dict[str, Any]) -> str | None:
     """Resolve client-neutral conversation/session identifier without assuming ChatGPT."""
     headers = getattr(request, "headers", None) or {}
     for candidate in (
         call_meta.get("openai/session"),
         call_meta.get("io.modelcontextprotocol/sessionId"),
+        call_meta.get("sessionId"),
+        call_meta.get("conversationId"),
+        call_meta.get("claude/session"),
+        call_meta.get("anthropic/session"),
         headers.get("mcp-session-id"),
         headers.get("Mcp-Session-Id"),
     ):
         if isinstance(candidate, str) and candidate:
             return candidate
+    if _LOGGER.isEnabledFor(logging.DEBUG):
+        meta_keys = sorted(str(k) for k in call_meta)[:24]
+        header_keys = sorted(
+            str(k).lower()
+            for k in headers
+            if "session" in str(k).lower() or "mcp" in str(k).lower()
+        )[:16]
+        _LOGGER.debug(
+            "MCP request missing explicit host session (meta_keys=%s, header_keys=%s)",
+            meta_keys,
+            header_keys,
+        )
     return None
 
 
@@ -886,6 +913,13 @@ class MCPHandler:
                 "Saved timeline",
             )
         if "shell.exec" in {x["name"] for x in self.definitions}:
+            v30 = "ui://commandcore/shell-compact-v30-20261219.html"
+            self.ui_resources[v30] = (
+                v30,
+                COMMANDCORE_UI_MIME,
+                "shell-compact-v27.html",
+                "Previous terminal receipt",
+            )
             v29 = "ui://commandcore/shell-compact-v29-20261219.html"
             self.ui_resources[v29] = (
                 v29,
@@ -1471,6 +1505,12 @@ class MCPHandler:
                 meta["commandcore/receipt"] = payload["_ui_receipt"]
         return result
 
+    def _resolve_session_tag(self, principal, host_session):
+        resolve_tag = getattr(self.tools.live_activity, "resolve_session_tag", None)
+        if callable(resolve_tag):
+            return resolve_tag(principal, host_session)
+        return self.tools.live_activity.session_tag(host_session)
+
     def _task_context(self, principal, args, host_session):
         from .auth import READ_SCOPE, scope_allows
 
@@ -1483,7 +1523,7 @@ class MCPHandler:
             raise ToolError(
                 "invalid_task_view", "Verified conversation context required"
             )
-        host_tag = self.tools.live_activity.session_tag(host_session)
+        explicit_host_tag = self.tools.live_activity.session_tag(host_session)
         if "session_ref" in args:
             tag = (
                 self.tools.live_activity.resolve_viewer(principal, args["session_ref"])
@@ -1491,8 +1531,8 @@ class MCPHandler:
                 else None
             )
         else:
-            tag = self.tools.live_activity.session_tag(host_session)
-        if host_tag and tag and host_tag != tag:
+            tag = self._resolve_session_tag(principal, host_session)
+        if explicit_host_tag and tag and explicit_host_tag != tag:
             raise ToolError(
                 "invalid_task_view", "Task unavailable in this conversation"
             )
@@ -1765,10 +1805,10 @@ class MCPHandler:
                     "kind": "activity",
                     "status": "returned",
                 }
-                tag = self.tools.live_activity.session_tag(host_session)
+                tag = self._resolve_session_tag(principal, host_session)
                 # Match the request-local immutable operation ID, never the latest
                 # account event, tool name or timestamp. Reuse feed authorization.
-                if tag and sink.get("operation_id"):
+                if tag and sink.get("operation_id") and hasattr(self.tools, "db"):
                     snapshot = self.tools.live_activity.snapshot(
                         principal,
                         [],
