@@ -132,8 +132,9 @@ class _Row:
 class LiveExecutionTimeline:
     """One in-memory sequenced event stream, scoped to the same OAuth conversation."""
 
-    def __init__(self, session_tag, *, clock=time.time):
+    def __init__(self, session_tag, *, clock=time.time, resolve_session_tag=None):
         self._session_tag = session_tag
+        self._resolve_session_tag = resolve_session_tag
         self._clock = clock
         self._sequence = 0
         self._rows: dict[str, _Row] = {}
@@ -152,7 +153,11 @@ class LiveExecutionTimeline:
             and scope_allows(principal.scopes, STANDARD_SCOPE)
         ):
             return None
-        tag = self._session_tag(session)
+        tag = (
+            self._resolve_session_tag(principal, session)
+            if self._resolve_session_tag is not None
+            else self._session_tag(session)
+        )
         if not tag:
             return None
         return principal.issuer, principal.subject, principal.client_id, tag

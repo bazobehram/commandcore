@@ -59,13 +59,15 @@ async def test_all_registered_ui_resources_resolve_and_resources_list_stays_comp
 
 
 def test_task_ui_build_matches_uri_and_has_no_retired_browser_frame():
-    assert mcp.TASK_UI_BUILD == "0.12.0+b25"
-    assert mcp.TASK_UI_URI.endswith("-b25.html")
-    assert mcp.WORKSPACE_UI_URI.endswith("-b2.html")
+    assert mcp.TASK_UI_BUILD == "0.12.0+b26"
+    assert mcp.TASK_UI_URI.endswith("-b26.html")
+    assert mcp.WORKSPACE_UI_URI.endswith("-b3.html")
     assert mcp.SHELL_UI_URI.endswith("-v31-20261222.html")
+    assert mcp.RECEIPT_UI_URI.endswith("-v7-20261222.html")
     assert "browserFrame" not in mcp.TASK_RUNTIME
     assert "browser.frame" not in mcp.TASK_RUNTIME
     assert "include_details:true" in mcp.TASK_RUNTIME
+    assert "cmdPreview!=='[hidden]'" in mcp.TASK_RUNTIME
 
 
 def test_widgets_have_host_theme_resize_and_no_bloat():
@@ -76,6 +78,8 @@ def test_widgets_have_host_theme_resize_and_no_bloat():
     assert "data:image/png;base64," not in widget
     assert "ask ChatGPT" not in widget
     assert "ask your assistant" in widget
+    assert 'title.textContent="";' not in widget
+    assert 'title.textContent="CommandCore";' in widget
     assert '<svg class="cc-logo" viewBox="0 0 256 256"' in widget
     assert "host-context-changed" in widget
     assert "ui/notifications/size-changed" in widget
@@ -101,6 +105,8 @@ def test_widgets_have_host_theme_resize_and_no_bloat():
     )
     assert "v.toolOutput" in receipt
     assert "auth.whoami" in receipt
+    assert "prefers-color-scheme:dark" in receipt
+    assert 'viewBox="0 0 256 256"' in receipt
 
     shell = (REPO_ROOT / "apps/web/shell-compact-v27.html").read_text(encoding="utf-8")
     assert 'id="copy-btn"' in shell
@@ -112,11 +118,15 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
     monkeypatch, tmp_path
 ):
     from commandcore_server.auth import READ_SCOPE, STANDARD_SCOPE
+    from commandcore_server.execution_timeline import LiveExecutionTimeline
     from commandcore_server.live_activity import LiveActivity
     from commandcore_server.tools import ToolError, ToolService, operation_ui_context
 
     monkeypatch.setenv("COMMANDCORE_UI_TASK_DB", str(tmp_path / "stateless.sqlite3"))
     live = LiveActivity()
+    timeline = LiveExecutionTimeline(
+        live.session_tag, resolve_session_tag=live.resolve_session_tag
+    )
     devices = [{"id": "dev-1", "display_name": "fixture-node", "revoked_at": None}]
 
     class FakeDB:
@@ -129,6 +139,7 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
     class FakeTools:
         def __init__(self):
             self.live_activity = live
+            self.timeline = timeline
             self.db = FakeDB()
 
         def _require_scope(self, principal, name):
@@ -150,8 +161,12 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
                     principal, name, args, host_session=host_session
                 )
                 self.live_activity.set_device(key, "dev-1")
+                self.timeline.begin(principal, host_session, key, name, args)
+                self.timeline.device(key, "dev-1", device_name="fixture-node")
+                self.timeline.output(key, "stdout", "hello\n")
                 operation_ui_context.get()["operation_id"] = key
                 self.live_activity.finish(key, status="ok", exit_code=0)
+                self.timeline.finish(key, status="ok", exit_code=0, duration_ms=42)
                 return {
                     "execution_id": "exec-1",
                     "status": "ok",
@@ -199,21 +214,28 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
 
     # 2. Stateless shell.exec populates shell_card.device and duration_ms
     shell_res = await handler._call_tools(
-        claude_a, "shell.exec", {"command": "echo hello"}, None
+        claude_a, "shell.exec", {"command": "export HOME=/tmp && echo hello"}, None
     )
     assert shell_res["shell_card"]["device"] == "fixture-node"
     assert isinstance(shell_res["shell_card"]["duration_ms"], int)
 
-    # 3. Stateless activity.feed reads the task events and finish closes it
+    # 3. Stateless activity.feed reads the task events with real timeline command & stdout
     feed = await handler._call_tools(
         claude_a,
         "activity.feed",
-        {"task_id": task_id, "session_ref": ref, "view": "conversation"},
+        {
+            "task_id": task_id,
+            "session_ref": ref,
+            "view": "conversation",
+            "include_details": True,
+        },
         None,
     )
     assert feed["task"]["total"] == 1
     assert len(feed["events"]) == 1
     assert feed["events"][0]["device"] == "fixture-node"
+    assert feed["events"][0]["timeline"]["command"] == "export HOME=/tmp && echo hello"
+    assert feed["events"][0]["timeline"]["stdout"] == "hello\n"
 
     # 4. Strict isolation: another owner, another client, or a sessioned chat are rejected
     with pytest.raises(ToolError) as exc_other_owner:
@@ -248,3 +270,13 @@ async def test_stateless_oauth_client_watch_workspace_shell_card_and_isolation(
     )
     assert finished["state"] == "task_closed"
     assert finished["task"]["ended"] is not None
+
+
+def test_branding_icons_use_routed_brand_paths():
+    main_src = (REPO_ROOT / "apps/server/commandcore_server/main.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"/brand/commandcore-mark-light.png?v="' in main_src
+    assert '"/brand/commandcore-mark-dark.png?v="' in main_src
+    assert '@app.get("/brand/commandcore-mark-light.png")' in main_src
+    assert '@app.get("/brand/commandcore-mark-dark.png")' in main_src
