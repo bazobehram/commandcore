@@ -1033,7 +1033,10 @@ class ToolService:
         self.selection_ttl_seconds = selection_ttl_seconds
         self.public_base_url = public_base_url.rstrip("/")
         self.live_activity = LiveActivity()
-        self.timeline = LiveExecutionTimeline(self.live_activity.session_tag)
+        self.timeline = LiveExecutionTimeline(
+            self.live_activity.session_tag,
+            resolve_session_tag=self.live_activity.resolve_session_tag,
+        )
         self._collaboration_ledger: ApprovalLedger | None = None
 
     def _approval_ledger(self) -> ApprovalLedger:

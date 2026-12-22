@@ -39,22 +39,24 @@ from .web_assets import web_asset
 # v2 resource identities are deployed successfully in the canonical OAuth
 # CommandCore plugin. Always retain the original v1 URI for old conversations,
 # but advertise versioned resources to avoid UI-template cache collisions.
-WORKSPACE_UI_URI = "ui://commandcore/workspace-0.12.0-b2.html"
+WORKSPACE_UI_URI = "ui://commandcore/workspace-0.12.0-b3.html"
 ACTIVITY_UI_URI = WORKSPACE_UI_URI
 ACTIVITY_UI_MIME = "text/html;profile=mcp-app"
 COMMANDCORE_UI_URI = WORKSPACE_UI_URI
 COMMANDCORE_UI_MIME = "text/html;profile=mcp-app"
 OPERATION_UI_URI = "ui://commandcore/operation-0.12.0-b1.html"
-TASK_UI_BUILD = "0.12.0+b25"
-TASK_UI_URI = "ui://commandcore/task-0.12.0-b25.html"
+TASK_UI_BUILD = "0.12.0+b26"
+TASK_UI_URI = "ui://commandcore/task-0.12.0-b26.html"
 RECEIPT_V1_URI = "ui://commandcore/operation-receipt-v1-20261112.html"
 RECEIPT_V2_URI = "ui://commandcore/operation-receipt-v2-20261112.html"
 RECEIPT_V3_URI = "ui://commandcore/operation-receipt-v3-20261112.html"
 RECEIPT_V4_URI = "ui://commandcore/operation-receipt-v4-20261219.html"
 RECEIPT_V5_URI = "ui://commandcore/operation-receipt-v5-20261219.html"
-RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v6-20261219.html"
+RECEIPT_V6_URI = "ui://commandcore/operation-receipt-v6-20261219.html"
+RECEIPT_UI_URI = "ui://commandcore/operation-receipt-v7-20261222.html"
 TIMELINE_UI_URI = "ui://commandcore/live-execution-v02-20261219.html"
 TASK_UI_URIS = {
+    "ui://commandcore/task-0.12.0-b26.html",
     "ui://commandcore/task-0.12.0-b25.html",
     "ui://commandcore/task-0.12.0-b24.html",
     "ui://commandcore/task-0.12.0-b23.html",
@@ -162,6 +164,11 @@ LEGACY_UI_RESOURCES = {
         for uri in TASK_UI_URIS
         if uri != TASK_UI_URI
     },
+    "ui://commandcore/workspace-0.12.0-b2.html": (
+        COMMANDCORE_UI_MIME,
+        "commandcore-widget.html",
+        "Saved workspace",
+    ),
     "ui://commandcore/workspace-0.12.0-b1.html": (
         COMMANDCORE_UI_MIME,
         "commandcore-widget.html",
@@ -538,7 +545,8 @@ TASK_RUNTIME = (
     "  meta.textContent=parts.join(' · ');body.append(meta);\n"
     "  if(cmdPreview||tl.stdout||tl.stderr){\n"
     "   const term=document.createElement('div');term.className='cc-op-term';term.dataset.termOpId=opKey;\n"
-    "   const copyText=[cmdPreview,tl.stdout,tl.stderr].filter(Boolean).join('\\n');\n"
+    "   const cmdCopy=cmdPreview&&cmdPreview!=='[hidden]'?cmdPreview:'';\n"
+    "   const copyText=[cmdCopy,tl.stdout,tl.stderr].filter(Boolean).join('\\n');\n"
     "   if(copyText&&navigator.clipboard?.writeText){\n"
     "    const cp=document.createElement('button');cp.type='button';cp.className='cc-op-copy';cp.textContent='Copy';\n"
     "    cp.addEventListener('click',()=>{navigator.clipboard.writeText(copyText).then(()=>{cp.textContent='Copied';setTimeout(()=>{cp.textContent='Copy';},1200);}).catch(()=>{});});\n"
@@ -1014,6 +1022,15 @@ class MCPHandler:
                     COMMANDCORE_UI_MIME,
                     "operation-receipt.html",
                     "Previous operation receipt v5",
+                ),
+            )
+            self.ui_resources.setdefault(
+                RECEIPT_V6_URI,
+                (
+                    RECEIPT_V6_URI,
+                    COMMANDCORE_UI_MIME,
+                    "operation-receipt.html",
+                    "Previous operation receipt v6",
                 ),
             )
         self.activity_widget_available = any(

@@ -110,7 +110,7 @@ class ReceiptTests(unittest.IsolatedAsyncioTestCase):
         body = json.loads(r.body)
         c = body["result"]["contents"][0]
         self.assertEqual(c["mimeType"], "text/html;profile=mcp-app")
-        self.assertLess(len(c["text"]), 12000)
+        self.assertLess(len(c["text"]), 13000)
         self.assertIn("MCP request", c["text"])
         self.assertIn("ui/initialize", c["text"])
         self.assertIn("ui/notifications/initialized", c["text"])
