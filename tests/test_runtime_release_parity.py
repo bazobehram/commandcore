@@ -1,6 +1,7 @@
 """Runtime parity gate tests; no Docker privileges required."""
 
 import importlib.util
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -110,3 +111,17 @@ def test_restarted_container_fails_closed(monkeypatch, tmp_path):
     monkeypatch.setattr(gate, "container_identity", lambda _: next(identities))
     with pytest.raises(ValueError, match="identity changed"):
         gate.audit("demo", tmp_path, IMAGE)
+
+
+def test_pyproject_packages_every_apps_web_asset():
+    repo_root = Path(__file__).resolve().parents[1]
+    pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))
+    packaged = sorted(
+        pyproject["tool"]["setuptools"]["data-files"]["share/commandcore/web"]
+    )
+    actual = sorted(
+        p.relative_to(repo_root).as_posix()
+        for p in (repo_root / "apps/web").rglob("*")
+        if p.is_file()
+    )
+    assert packaged == actual
