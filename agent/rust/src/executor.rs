@@ -36,6 +36,12 @@ pub struct Executor {
     inner: Arc<Inner>,
 }
 
+#[derive(Default)]
+pub(crate) struct OwnerJobRequest {
+    pub envelope: Option<Value>,
+    pub temporary: bool,
+}
+
 struct Inner {
     running: Mutex<HashMap<String, CancellationToken>>,
     managed: Mutex<HashMap<String, Arc<ManagedProcess>>>,
@@ -150,20 +156,30 @@ impl Executor {
         args: Value,
         output: OutputSink,
     ) -> Value {
-        self.execute_with_owner_job(execution_id, profile_raw, tool, args, output, None, false)
-            .await
+        self.execute_with_owner_job(
+            execution_id,
+            profile_raw,
+            tool,
+            args,
+            output,
+            OwnerJobRequest::default(),
+        )
+        .await
     }
 
-    pub async fn execute_with_owner_job(
+    pub(crate) async fn execute_with_owner_job(
         &self,
         execution_id: &str,
         profile_raw: &str,
         tool: &str,
         args: Value,
         output: OutputSink,
-        owner_job: Option<Value>,
-        temporary_owner_job: bool,
+        owner: OwnerJobRequest,
     ) -> Value {
+        let OwnerJobRequest {
+            envelope: owner_job,
+            temporary: temporary_owner_job,
+        } = owner;
         let requested = PermissionProfile::parse(profile_raw);
         let policy = load_local_policy();
         if !policy.remote_jobs_enabled {

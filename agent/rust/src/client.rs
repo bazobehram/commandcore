@@ -1,5 +1,5 @@
 use crate::{
-    executor::{capabilities, Executor},
+    executor::{capabilities, Executor, OwnerJobRequest},
     output::OutputSink,
     protocol::{
         auth_message, public_key_b64, sign_b64, signing_key_from_seed_b64, PROTOCOL_VERSION,
@@ -562,7 +562,7 @@ async fn run_connection(
                         let capture = output.clone();
                         let owner_job = msg.get("owner_job").filter(|v| !v.is_null()).cloned();
                         let temporary_owner_job = msg.get("temporary_owner_job").and_then(Value::as_bool) == Some(true);
-                        let outcome = exec.execute_with_owner_job(&eid, &profile, &tool, args, output, owner_job, temporary_owner_job).await;
+                        let outcome = exec.execute_with_owner_job(&eid, &profile, &tool, args, output, OwnerJobRequest { envelope: owner_job, temporary: temporary_owner_job }).await;
                         crate::activity::emit("RESULT", crate::activity::result(&msg, &outcome, started.elapsed().as_millis(), capture.preview().await));
                         span.complete();
                         let mut payload = serde_json::Map::new();
