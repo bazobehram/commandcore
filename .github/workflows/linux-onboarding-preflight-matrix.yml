@@ -1,0 +1,85 @@
+name: Linux clean-image onboarding preflight
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/server/commandcore_server/distribution.py'
+      - 'tests/test_linux_prerequisites.py'
+      - '.github/workflows/linux-onboarding-preflight-matrix.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/server/commandcore_server/distribution.py'
+      - 'tests/test_linux_prerequisites.py'
+      - '.github/workflows/linux-onboarding-preflight-matrix.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clean-preflight:
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - {name: 'ubuntu:24.04', minor: '3.12'}
+          - {name: 'ubuntu:26.04', minor: '3.14'}
+          - {name: 'debian:13-slim', minor: '3.13'}
+        platform:
+          - {arch: x86_64, runner: ubuntu-24.04}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 12
+    env:
+      IMAGE: ${{ matrix.image.name }}
+      PYTHON_MINOR: ${{ matrix.image.minor }}
+      MACHINE: ${{ matrix.platform.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Extract the exact published wrapper preflight
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$MACHINE"
+          dir="$RUNNER_TEMP/commandcore-preflight"
+          mkdir -p "$dir"
+          python3 - "$dir/preflight.sh" <<'PYTEST'
+          import ast, pathlib, sys
+          tree = ast.parse(pathlib.Path("apps/server/commandcore_server/distribution.py").read_text())
+          expected = ["_LINUX_PREREQUISITES", "_LINUX_FULL_CONTROL_PREREQUISITES", "_LINUX_FULL_CONTROL_POLICY_DIRECTORY"]
+          parts = {}
+          for n in tree.body:
+              if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id in expected:
+                  parts[n.targets[0].id] = ast.literal_eval(n.value)
+          assert set(parts) == set(expected)
+          target = pathlib.Path(sys.argv[1])
+          target.write_text("set -eu\numask 077\n" + "\n".join(parts[k] for k in expected))
+          target.with_name("standard.sh").write_text("set -eu\n" + parts[expected[0]])
+          PYTEST
+          chmod 644 "$dir/preflight.sh" "$dir/standard.sh"
+      - name: Real distro package setup and policy-directory preflight as nonroot
+        run: |
+          set -euo pipefail
+          # Only the isolated, disposable container is modified. No host
+          # filesystem other than the read-only script mount, no privileged
+          # Docker, no production keys, enrollment or account changes.
+          docker run --rm -i -e PYTHON_MINOR -e MACHINE \
+            -v "$RUNNER_TEMP/commandcore-preflight:/fixture:ro" "$IMAGE" /bin/sh -eu <<'CONTAINER'
+          test "$(uname -m)" = "$MACHINE"
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sudo util-linux wget ca-certificates
+          useradd -m -s /bin/sh cc-test
+          printf '%s\n' 'cc-test ALL=(root) NOPASSWD: ALL' > /etc/sudoers.d/cc-test
+          chmod 440 /etc/sudoers.d/cc-test
+          # Simulate the user's consent at the terminal; sudo authorization
+          # above is confined to this ephemeral test container.
+          printf 'y\ny\ny\ny\n' | runuser -u cc-test -- /usr/bin/script -q -e -c '/bin/sh /fixture/standard.sh' /dev/null
+          test ! -e /etc/commandcore
+          printf 'y\ny\ny\ny\n' | runuser -u cc-test -- /usr/bin/script -q -e -c '/bin/sh /fixture/preflight.sh' /dev/null
+          runuser -u cc-test -- python3 -I -c 'import sys; from packaging.requirements import Requirement; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey; assert ".".join(map(str,sys.version_info[:2]))==sys.argv[1]' "$PYTHON_MINOR"
+          test "$(stat -c '%a:%u:%g' /etc/commandcore)" = 755:0:0
+          runuser -u cc-test -- test -x /etc/commandcore
+          test ! -e /etc/commandcore/agent-policy.json
+          test ! -e /etc/commandcore/helper.key
+          printf 'PASS: real clean-image prerequisites and safe policy directory (not an enrolled or systemd helper acceptance test)\n'
+          CONTAINER
