@@ -67,7 +67,12 @@ jobs:
             -v "$RUNNER_TEMP/commandcore-preflight:/fixture:ro" "$IMAGE" /bin/sh -eu <<'CONTAINER'
           test "$(uname -m)" = "$MACHINE"
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sudo util-linux wget ca-certificates
+          # A real installed OS has its timezone configured already; the
+          # minimal Ubuntu containers can otherwise block on tzdata's
+          # unrelated interactive timezone dialog. Prepare only the base OS.
+          TZ=Etc/UTC DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sudo util-linux wget ca-certificates tzdata
+          ln -snf /usr/share/zoneinfo/Etc/UTC /etc/localtime
+          printf '%s\n' Etc/UTC > /etc/timezone
           useradd -m -s /bin/sh cc-test
           printf '%s\n' 'cc-test ALL=(root) NOPASSWD: ALL' > /etc/sudoers.d/cc-test
           chmod 440 /etc/sudoers.d/cc-test
