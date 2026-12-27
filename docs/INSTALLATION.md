@@ -28,6 +28,23 @@ curl 8.4 or newer, Python 3, and OpenSSL with Ed25519 support. The default servi
 workflow also needs a working systemd user manager. Check these prerequisites
 before choosing a distribution; Linux support does not cover every distribution.
 
+On a fresh Ubuntu or Debian installation where prerequisites are absent, run:
+
+~~~bash
+sudo apt update && sudo apt install curl python3 openssl
+~~~
+
+In the Workspace choose Linux and run the signed installer as your regular
+user. The copied command checks for missing prerequisites before downloading
+the installer. Full Control requires a signed helper matching the exact
+architecture and Python minor version. If no compatible helper has been
+published, select **Install with Standard access instead** or use the signed
+Standard endpoint. Do not change system Python, force an older helper, or
+bypass signature verification. Existing Standard devices can later be upgraded
+in place through the signed Full Control repair command when a matching
+release is published, preserving device identity.
+
+
 The installer is designed to run as the normal user and to:
 
 - verify the signed release manifest;

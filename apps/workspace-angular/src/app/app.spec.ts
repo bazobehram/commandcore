@@ -592,6 +592,13 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(host.querySelectorAll('.command-copy')).toHaveLength(1);
     expect(command()).toContain('/install/linux-ready');
     expect(command()).not.toContain('standard-ready');
+    expect(command()).toContain('sudo apt-get install curl python3 openssl');
+    component.linuxStandardOnly.set(true);
+    fixture.detectChanges();
+    expect(command()).toContain('/install/linux-standard-ready');
+    component.linuxStandardOnly.set(false);
+    fixture.detectChanges();
+    expect(command()).toContain('/install/linux-ready');
     routes['HEAD /install/linux-standard-ready'] = { status: 503 };
     await component.checkInstall();
     fixture.detectChanges();

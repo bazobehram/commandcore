@@ -136,7 +136,9 @@ def main() -> None:
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--version", required=True)
     p.add_argument("--architecture", choices=("x86_64", "arm64"), required=True)
-    p.add_argument("--python-minor", choices=("3.11", "3.12", "3.13"), required=True)
+    p.add_argument(
+        "--python-minor", choices=("3.11", "3.12", "3.13", "3.14"), required=True
+    )
     p.add_argument("--reviewed-source-commit", required=True)
     args = p.parse_args()
     if os.name != "nt":

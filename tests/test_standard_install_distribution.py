@@ -139,7 +139,7 @@ def test_modified_installer_fails_closed(tmp_path):
         assert c.get("/install/linux-standard-ready").status_code == 503
 
 
-def publish_helpers(root):
+def publish_helpers(root, minors=("3.12",)):
     publish(root)
     script = (
         (root / "linux.sh")
@@ -169,55 +169,63 @@ def publish_helpers(root):
         "helper_release_version": VERSION,
         "helper_bootstrap_url": ORIGIN + "/bootstrap.py",
         "helper_bootstrap_sha256": "a" * 64,
-        "helper_release_targets": ["arm64:3.12", "x86_64:3.12"],
+        "helper_release_targets": [
+            f"{arch}:{minor}" for minor in minors for arch in ("arm64", "x86_64")
+        ],
     }
     (root / "linux-onboarding.json").write_text(json.dumps(config))
-    for arch in ("arm64", "x86_64"):
-        directory = root / "helpers" / f"v{VERSION}-linux-{arch}-py312"
-        directory.mkdir(parents=True)
-        bundle = f"commandcore-helper-linux-{arch}.tar.gz"
-        wheel = "pip-25.3-py3-none-any.whl"
-        for name in (bundle, wheel):
-            (directory / name).write_bytes(b"fixture")
-        info = {"size": 7, "sha256": hashlib.sha256(b"fixture").hexdigest()}
-        manifest = {
-            "schema_version": 1,
-            "product": "commandcore-agent",
-            "version": VERSION,
-            "python_minor": "3.12",
-            "source_commit_sha": "a" * 40,
-            "artifacts": [
-                {
-                    "filename": bundle,
-                    "architecture": arch,
-                    "platform": "linux",
-                    "kind": "privileged-helper",
-                    **info,
-                }
-            ],
-            "offline_wheelhouse": {
+    for minor in minors:
+        for arch in ("arm64", "x86_64"):
+            directory = (
+                root / "helpers" / f"v{VERSION}-linux-{arch}-py{minor.replace('.', '')}"
+            )
+            directory.mkdir(parents=True)
+            bundle = f"commandcore-helper-linux-{arch}.tar.gz"
+            wheel = "pip-25.3-py3-none-any.whl"
+            for name in (bundle, wheel):
+                (directory / name).write_bytes(b"fixture")
+            info = {"size": 7, "sha256": hashlib.sha256(b"fixture").hexdigest()}
+            manifest = {
                 "schema_version": 1,
-                "product": "commandcore-helper-wheelhouse",
-                "wheels": [{"name": wheel, **info}],
-            },
-        }
-        canonical = json.dumps(
-            manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-        ).encode()
-        manifest["signature"] = base64.b64encode(key.sign(canonical)).decode()
-        (directory / "manifest.signed.json").write_text(json.dumps(manifest))
+                "product": "commandcore-agent",
+                "version": VERSION,
+                "python_minor": minor,
+                "source_commit_sha": "a" * 40,
+                "artifacts": [
+                    {
+                        "filename": bundle,
+                        "architecture": arch,
+                        "platform": "linux",
+                        "kind": "privileged-helper",
+                        **info,
+                    }
+                ],
+                "offline_wheelhouse": {
+                    "schema_version": 1,
+                    "product": "commandcore-helper-wheelhouse",
+                    "wheels": [{"name": wheel, **info}],
+                },
+            }
+            canonical = json.dumps(
+                manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode()
+            manifest["signature"] = base64.b64encode(key.sign(canonical)).decode()
+            (directory / "manifest.signed.json").write_text(json.dumps(manifest))
 
 
 @pytest.mark.parametrize("machine,arch", [("aarch64", "arm64"), ("x86_64", "x86_64")])
-def test_multiarch_full_control_uses_correct_signed_target(tmp_path, machine, arch):
-    publish_helpers(tmp_path)
+@pytest.mark.parametrize("minor", ["3.12", "3.14"])
+def test_multiarch_full_control_uses_correct_signed_target(
+    tmp_path, machine, arch, minor
+):
+    publish_helpers(tmp_path, ("3.12", "3.14"))
     with client(tmp_path) as c:
         response = c.get("/install/linux-ready")
         assert response.status_code == 200
         assert c.head("/install/linux-ready").status_code == 200
     fake = tmp_path / "bin"
     fake.mkdir()
-    for name, result in (("uname", machine), ("python3", "3.12")):
+    for name, result in (("uname", machine), ("python3", minor)):
         executable = fake / name
         executable.write_text("#!/bin/sh\n echo " + result + "\n")
         executable.chmod(0o700)
@@ -231,7 +239,7 @@ def test_multiarch_full_control_uses_correct_signed_target(tmp_path, machine, ar
         env={"PATH": str(fake)},
     )
     assert result.stdout.splitlines() == [
-        f"{ORIGIN}/releases/helper/v{VERSION}-linux-{arch}-py312",
+        f"{ORIGIN}/releases/helper/v{VERSION}-linux-{arch}-py{minor.replace('.', '')}",
         "--server",
         ORIGIN,
         "--prepare-full-control",
@@ -270,3 +278,31 @@ def test_multiarch_full_control_fails_closed(tmp_path, damage):
     with client(tmp_path) as c:
         assert c.get("/install/linux-ready").status_code == 503
         assert c.get("/install/linux-standard-ready").status_code == 200
+
+
+def test_unpublished_python_runtime_explains_signed_standard_fallback(tmp_path):
+    publish_helpers(tmp_path)
+    with client(tmp_path) as c:
+        response = c.get("/install/linux-ready")
+        assert response.status_code == 200
+        assert c.get("/install/linux-standard-ready").status_code == 200
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for name, result in (("uname", "x86_64"), ("python3", "3.14")):
+        executable = fake / name
+        executable.write_text("#!/bin/sh\n echo " + result + "\n")
+        executable.chmod(0o700)
+    result = subprocess.run(
+        ["/bin/sh"],
+        input=response.text,
+        text=True,
+        capture_output=True,
+        timeout=3,
+        env={"PATH": str(fake)},
+        check=False,
+    )
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "Python 3.14" in result.stderr
+    assert "/install/linux-standard-ready" in result.stderr
+    assert "Full Control was not installed" in result.stderr

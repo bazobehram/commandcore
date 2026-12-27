@@ -319,7 +319,7 @@ def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, s
     supported = {
         f"{arch}:{minor}"
         for arch in ("arm64", "x86_64")
-        for minor in ("3.11", "3.12", "3.13")
+        for minor in ("3.11", "3.12", "3.13", "3.14")
     }
     if (
         not isinstance(targets, list)
@@ -625,7 +625,16 @@ def install_distribution_routes(
             prefix += 'case "$cc_arch:$cc_python" in\n'
             for target, url in urls.items():
                 prefix += f"  {shlex.quote(target)}) export COMMANDCORE_HELPER_RELEASE_URL={shlex.quote(url)};;\n"
-            prefix += '  *) echo "No signed Full Control helper for this Python runtime" >&2; exit 1;;\nesac\n'
+            standard_command = f"curl -fsSL {data['server_url'].rstrip('/')}/install/linux-standard-ready | bash"
+            fallback = shlex.quote(
+                f"bash -o pipefail -c {shlex.quote(standard_command)}"
+            )
+            prefix += (
+                '  *) printf "%s\\n" "No signed Full Control helper for $cc_arch / Python $cc_python." >&2; '
+                'echo "Full Control was not installed. To enroll with signed Standard access, run:" >&2; '
+                f"printf '%s\\n' {fallback} >&2; exit 1;;\n"
+                "esac\n"
+            )
         prefix += f'set -- --server {shlex.quote(data["server_url"])} --prepare-full-control "$@"\n'
         return prefix + body
 

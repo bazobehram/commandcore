@@ -129,5 +129,7 @@ def test_signed_python_runtime_target_is_enforced(monkeypatch, tmp_path):
     dummy_verifiers(monkeypatch)
     with pytest.raises(ValueError, match="Python version mismatch"):
         publication.verify(root, "trusted", "0.9.0-rc8", "x86_64", "3.12")
-    with pytest.raises(ValueError, match="invalid helper Python"):
+    with pytest.raises(ValueError, match="Python version mismatch"):
         publication.verify(root, "trusted", "0.9.0-rc8", "x86_64", "3.14")
+    with pytest.raises(ValueError, match="invalid helper Python"):
+        publication.verify(root, "trusted", "0.9.0-rc8", "x86_64", "3.15")

@@ -69,6 +69,7 @@ def prepare_manifest(
         "3.11",
         "3.12",
         "3.13",
+        "3.14",
     ):
         raise ValueError("unsupported signed helper target")
     if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
@@ -229,7 +230,7 @@ def main() -> int:
     parser.add_argument("--version", required=True)
     parser.add_argument("--architecture", choices=("x86_64", "arm64"), required=True)
     parser.add_argument(
-        "--python-minor", choices=("3.11", "3.12", "3.13"), required=True
+        "--python-minor", choices=("3.11", "3.12", "3.13", "3.14"), required=True
     )
     parser.add_argument("--reviewed-source-commit", required=True)
     args = parser.parse_args()
