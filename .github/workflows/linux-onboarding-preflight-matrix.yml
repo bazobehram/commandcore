@@ -71,11 +71,13 @@ jobs:
           useradd -m -s /bin/sh cc-test
           printf '%s\n' 'cc-test ALL=(root) NOPASSWD: ALL' > /etc/sudoers.d/cc-test
           chmod 440 /etc/sudoers.d/cc-test
-          # Simulate the user's consent at the terminal; sudo authorization
-          # above is confined to this ephemeral test container.
-          printf 'y\ny\ny\ny\n' | runuser -u cc-test -- /usr/bin/script -q -e -c '/bin/sh /fixture/standard.sh' /dev/null
+          # Test-only explicit package-manager consent; piped y characters are
+          # consumed before apt prints its prompt on a PTY. The production
+          # wrapper continues to request interactive administrator approval.
+          printf '%s\n' 'APT::Get::Assume-Yes "true";' > /etc/apt/apt.conf.d/99-cc-fixture-consent
+          runuser -u cc-test -- /usr/bin/script -q -e -c '/bin/sh /fixture/standard.sh' /dev/null </dev/null
           test ! -e /etc/commandcore
-          printf 'y\ny\ny\ny\n' | runuser -u cc-test -- /usr/bin/script -q -e -c '/bin/sh /fixture/preflight.sh' /dev/null
+          runuser -u cc-test -- /usr/bin/script -q -e -c '/bin/sh /fixture/preflight.sh' /dev/null </dev/null
           runuser -u cc-test -- python3 -I -c 'import sys; from packaging.requirements import Requirement; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey; assert ".".join(map(str,sys.version_info[:2]))==sys.argv[1]' "$PYTHON_MINOR"
           test "$(stat -c '%a:%u:%g' /etc/commandcore)" = 755:0:0
           runuser -u cc-test -- test -x /etc/commandcore
