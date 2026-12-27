@@ -387,7 +387,7 @@
              @if(migratePrivate()){
                <p class="installer-note">Safe migration stage: this creates a separate Public Agent, local identity and user service without stopping or overwriting Private. It begins with Standard permission. Full Control on an already-installed Private machine requires a separate reviewed, signed local helper upgrade. Do not remove Private until the new connection is tested.</p>
              } @else {
-               <p class="installer-note">{{helperAvailable()&&(!linuxStandardOnly()||!standardAvailable())?'Full Control needs a signed helper for your device’s Python version and your local administrator approval. If the runtime is not supported, select Standard and enroll without a privileged helper.':'Connect using the signed Agent with Standard permissions only. Full Control requires a compatible signed helper and local approval.'}}</p>
+               <p class="installer-note">{{helperAvailable()&&(!linuxStandardOnly()||!standardAvailable())?'The installer handles missing prerequisites. Full Control needs a signed helper for your device’s Python version and your local administrator approval. If the runtime is not supported, select Standard and enroll without a privileged helper.':'The installer handles missing prerequisites. Connect using the signed Agent with Standard permissions only. Full Control requires a compatible signed helper and local approval.'}}</p>
              }
            } @else {
              <p class="installer-note" role="status">{{!installChecked()?'Checking signed installer…':'Signed installation is not available yet.'}}</p>

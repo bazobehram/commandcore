@@ -34,6 +34,35 @@ def _unique_object(pairs):
     return result
 
 
+# The downloaded installer owns prerequisite handling. Never consume the
+# piped script as apt's stdin; package changes require local terminal consent.
+_LINUX_PREREQUISITES = r"""
+cc_require_prerequisites() {
+    set --
+    for cc_tool in curl python3 openssl; do
+        if ! command -v "$cc_tool" >/dev/null 2>&1; then
+            set -- "$@" "$cc_tool"
+        fi
+    done
+    [ "$#" -gt 0 ] || return 0
+    if ! command -v apt-get >/dev/null 2>&1 || ! command -v sudo >/dev/null 2>&1 ||
+       ! (exec </dev/tty) 2>/dev/null; then
+        echo "Install curl, python3 and openssl with your distribution package manager, then rerun." >&2
+        return 1
+    fi
+    echo "Missing installation prerequisites: $*"
+    sudo apt-get update </dev/tty && sudo apt-get install "$@" </dev/tty || return 1
+    for cc_tool in curl python3 openssl; do
+        command -v "$cc_tool" >/dev/null 2>&1 || {
+            echo "Required tool still unavailable: $cc_tool" >&2
+            return 1
+        }
+    done
+}
+cc_require_prerequisites || exit 1
+"""
+
+
 def _standard_linux_script(root: Path, public_base_url: str) -> str:
     """Only generate a Standard wrapper for an explicitly pinned signed local feed.
 
@@ -143,6 +172,7 @@ def _standard_linux_script(root: Path, public_base_url: str) -> str:
             raise ValueError("invalid or missing artifact")
     return (
         "#!/bin/sh\n# Reviewed Standard-only installation pins.\n"
+        + _LINUX_PREREQUISITES
         + "export COMMANDCORE_RELEASE_PUBLIC_KEY_B64="
         + shlex.quote(config["agent_public_key_b64"])
         + "\n"
@@ -614,7 +644,10 @@ def install_distribution_routes(
             "COMMANDCORE_HELPER_BOOTSTRAP_URL": data["helper_bootstrap_url"],
             "COMMANDCORE_HELPER_BOOTSTRAP_SHA256": data["helper_bootstrap_sha256"],
         }
-        prefix = "#!/bin/sh\n# Public, reviewed installation pins; never contains private keys.\n"
+        prefix = (
+            "#!/bin/sh\n# Public, reviewed installation pins; never contains private keys.\n"
+            + _LINUX_PREREQUISITES
+        )
         for name, value in exports.items():
             prefix += f"export {name}={shlex.quote(value)}\n"
         if schema == 1:
@@ -625,7 +658,10 @@ def install_distribution_routes(
             prefix += 'case "$cc_arch:$cc_python" in\n'
             for target, url in urls.items():
                 prefix += f"  {shlex.quote(target)}) export COMMANDCORE_HELPER_RELEASE_URL={shlex.quote(url)};;\n"
-            standard_command = f"curl -fsSL {data['server_url'].rstrip('/')}/install/linux-standard-ready | bash"
+            standard_url = shlex.quote(
+                data["server_url"].rstrip("/") + "/install/linux-standard-ready"
+            )
+            standard_command = f'u={standard_url}; if command -v curl >/dev/null; then curl -fsSL "$u"; else wget -qO- "$u"; fi | bash'
             fallback = shlex.quote(
                 f"bash -o pipefail -c {shlex.quote(standard_command)}"
             )

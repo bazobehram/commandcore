@@ -592,7 +592,10 @@ describe('Workspace component: authenticated session lifecycle', () => {
     expect(host.querySelectorAll('.command-copy')).toHaveLength(1);
     expect(command()).toContain('/install/linux-ready');
     expect(command()).not.toContain('standard-ready');
-    expect(command()).toContain('sudo apt-get install curl python3 openssl');
+    expect(command()).not.toContain('apt-get');
+    expect(command()).toContain('curl -fsSL');
+    expect(command()).toContain('wget -qO-');
+    expect(command()).toContain('pipefail');
     component.linuxStandardOnly.set(true);
     fixture.detectChanges();
     expect(command()).toContain('/install/linux-standard-ready');
