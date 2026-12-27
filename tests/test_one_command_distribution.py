@@ -66,9 +66,19 @@ def test_full_control_installer_injects_public_pins_and_one_command(tmp_path):
         assert "--prepare-full-control" in response.text
         assert "COMMANDCORE_HELPER_BOOTSTRAP_SHA256" in response.text
         assert "COMMANDCORE_RELEASE_PUBLIC_KEY_B64" in response.text
+        # This is a wrapper/pin unit fixture, not an OS package install.
+        fake = tmp_path / "bin"
+        fake.mkdir()
+        for name in ("curl", "openssl", "python3"):
+            tool = fake / name
+            tool.write_text("#!/bin/sh\nexit 0\n")
+            tool.chmod(0o700)
+        policy = tmp_path / "local-policy"
+        policy.mkdir(mode=0o755)
         result = subprocess.run(
-            ["sh"],
-            input=response.text,
+            ["/bin/sh"],
+            input=response.text.replace("/etc/commandcore", str(policy)),
+            env={"PATH": str(fake)},
             text=True,
             capture_output=True,
             timeout=3,
