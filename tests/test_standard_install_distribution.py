@@ -271,9 +271,12 @@ def test_multiarch_full_control_uses_correct_signed_target(
         executable = fake / name
         executable.write_text("#!/bin/sh\n echo " + result + "\n")
         executable.chmod(0o700)
+    # Do not create the real system policy directory in this shell fixture.
+    policy = tmp_path / "local-policy"
+    policy.mkdir(mode=0o755)
     result = subprocess.run(
         ["/bin/sh"],
-        input=response.text,
+        input=response.text.replace("/etc/commandcore", str(policy)),
         text=True,
         capture_output=True,
         check=True,

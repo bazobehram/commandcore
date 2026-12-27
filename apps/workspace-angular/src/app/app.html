@@ -393,9 +393,9 @@
              <p class="installer-note" role="status">{{!installChecked()?'Checking signed installer…':'Signed installation is not available yet.'}}</p>
            }
          </div></div>
-         <p class="installer-note">Fresh Ubuntu/Debian: the command prompts to install missing curl, Python 3 and OpenSSL with apt. Other distributions need these tools installed first. Run as a normal user, not root.</p>
+         <p class="installer-note">Fresh Ubuntu/Debian: the command prompts for only missing tools and Full Control Python verification modules with apt. Other distributions need these prerequisites installed first. Run as a normal user, not root.</p>
          <div class="setup-step"><span class="step-index">02</span><div><strong>Approve enrollment</strong><p>Open the enrollment link printed on the device, compare the verification code and approve the device.</p><button type="button" class="subtle-action" (click)="overlay.set('none');openPending()">Review pending requests ({{pending().length}}) ↗</button></div></div>
-         <div class="setup-step"><span class="step-index">03</span><div><strong>Confirm connection</strong><p>When the device shows Online here, its Agent is connected. Approval alone is not proof of connectivity.</p></div></div>
+         <div class="setup-step"><span class="step-index">03</span><div><strong>Confirm connection</strong><p>When the device shows Online here, its Agent is connected. Approval alone is not proof of connectivity.</p>@if(!migratePrivate() && helperAvailable() && (!linuxStandardOnly() || !standardAvailable())){<p>Choose Full Control in the browser approval and grant your account access. Keep the terminal open for local administrator approval. Access begins at Standard and automatically becomes Full Control after the healthy signed helper connects.</p>}</div></div>
        } @else if(installPlatform()==='macos'){
          <div class="platform-caps" aria-label="Supported device controls"><strong>Supported controls:</strong> System telemetry · Filesystem · Shell &amp; processes · Git · Standard ceiling (LaunchAgent)</div>
          <p class="platform-intro">Install the native Rust CommandCore Agent on <strong>Apple Silicon (M1–M4)</strong> or <strong>Intel</strong> macOS as a regular user — no <code>sudo</code> required. <em>(Unsigned preview build; SHA-256 verified during install.)</em></p>
