@@ -213,6 +213,44 @@ def publish_helpers(root, minors=("3.12",)):
             (directory / "manifest.signed.json").write_text(json.dumps(manifest))
 
 
+def test_all_advertised_helper_targets_can_download_exact_signed_assets(tmp_path):
+    minors = ("3.11", "3.12", "3.13", "3.14")
+    publish_helpers(tmp_path, minors)
+    with client(tmp_path) as c:
+        installer = c.get("/install/linux-ready")
+        assert installer.status_code == 200
+        for arch in ("arm64", "x86_64"):
+            for minor in minors:
+                scope = f"v{VERSION}-linux-{arch}-py{minor.replace('.', '')}"
+                origin_path = f"/releases/helper/{scope}"
+                assert ORIGIN + origin_path in installer.text
+                directory = tmp_path / "helpers" / scope
+                manifest_path = directory / "manifest.signed.json"
+                manifest = c.get(origin_path + "/manifest.signed.json")
+                assert manifest.status_code == 200
+                assert manifest.content == manifest_path.read_bytes()
+                assert c.head(origin_path + "/manifest.signed.json").status_code == 200
+                signed = json.loads(manifest.content)
+                for asset in [
+                    *signed["artifacts"],
+                    *signed["offline_wheelhouse"]["wheels"],
+                ]:
+                    name = asset.get("filename", asset.get("name"))
+                    response = c.get(origin_path + "/" + name)
+                    assert response.status_code == 200
+                    assert len(response.content) == asset["size"]
+                    assert (
+                        hashlib.sha256(response.content).hexdigest() == asset["sha256"]
+                    )
+                    assert c.head(origin_path + "/" + name).status_code == 200
+        assert (
+            c.get(
+                f"/releases/helper/v{VERSION}-linux-x86_64-py315/manifest.signed.json"
+            ).status_code
+            == 404
+        )
+
+
 @pytest.mark.parametrize("machine,arch", [("aarch64", "arm64"), ("x86_64", "x86_64")])
 @pytest.mark.parametrize("minor", ["3.12", "3.14"])
 def test_multiarch_full_control_uses_correct_signed_target(
