@@ -231,14 +231,24 @@ def test_all_advertised_helper_targets_can_download_exact_signed_assets(tmp_path
                 assert manifest.content == manifest_path.read_bytes()
                 assert c.head(origin_path + "/manifest.signed.json").status_code == 200
                 signed = json.loads(manifest.content)
-                for asset in [*signed["artifacts"], *signed["offline_wheelhouse"]["wheels"]]:
+                for asset in [
+                    *signed["artifacts"],
+                    *signed["offline_wheelhouse"]["wheels"],
+                ]:
                     name = asset.get("filename", asset.get("name"))
                     response = c.get(origin_path + "/" + name)
                     assert response.status_code == 200
                     assert len(response.content) == asset["size"]
-                    assert hashlib.sha256(response.content).hexdigest() == asset["sha256"]
+                    assert (
+                        hashlib.sha256(response.content).hexdigest() == asset["sha256"]
+                    )
                     assert c.head(origin_path + "/" + name).status_code == 200
-        assert c.get(f"/releases/helper/v{VERSION}-linux-x86_64-py315/manifest.signed.json").status_code == 404
+        assert (
+            c.get(
+                f"/releases/helper/v{VERSION}-linux-x86_64-py315/manifest.signed.json"
+            ).status_code
+            == 404
+        )
 
 
 @pytest.mark.parametrize("machine,arch", [("aarch64", "arm64"), ("x86_64", "x86_64")])
