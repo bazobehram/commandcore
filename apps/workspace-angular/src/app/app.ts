@@ -510,7 +510,7 @@ export class App implements OnInit, OnDestroy {
    return 'XDG_CONFIG_HOME="$HOME/.config/commandcore-public" XDG_DATA_HOME="$HOME/.local/share/commandcore-public" COMMANDCORE_SYSTEMD_CONFIG_HOME="$HOME/.config" COMMANDCORE_AGENT_BIN_DIR="$HOME/.local/share/commandcore-public/bin" COMMANDCORE_AGENT_SERVICE_NAME=commandcore-agent-public.service bash -o pipefail -c \'curl -fsSL '+location.origin+'/install/linux-standard-ready | bash\'';
   }
   const endpoint=kind==='full'?'/install/linux-ready':'/install/linux-standard-ready';
-  return 'bash -o pipefail -c \'if ! command -v curl >/dev/null || ! command -v python3 >/dev/null || ! command -v openssl >/dev/null; then if command -v apt-get >/dev/null && command -v sudo >/dev/null; then sudo apt-get update && sudo apt-get install curl python3 openssl || exit 1; else echo "Install curl, python3 and openssl with your distribution package manager, then rerun." >&2; exit 1; fi; fi; curl -fsSL '+location.origin+endpoint+' | bash\'';
+  return 'bash -o pipefail -c \'u='+location.origin+endpoint+'; if command -v curl >/dev/null; then curl -fsSL "$u"; else wget -qO- "$u"; fi | bash\'';
  }
  async copy(value:string){try{await navigator.clipboard.writeText(value);this.message('Copied to clipboard');}catch{this.message('Copy unavailable. Select the command and copy manually.');}}
  async decide(enrollment:Pending,approve:boolean){

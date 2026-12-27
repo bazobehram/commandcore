@@ -225,6 +225,10 @@ def test_multiarch_full_control_uses_correct_signed_target(
         assert c.head("/install/linux-ready").status_code == 200
     fake = tmp_path / "bin"
     fake.mkdir()
+    for name in ("curl", "openssl"):
+        executable = fake / name
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o700)
     for name, result in (("uname", machine), ("python3", minor)):
         executable = fake / name
         executable.write_text("#!/bin/sh\n echo " + result + "\n")
@@ -288,6 +292,10 @@ def test_unpublished_python_runtime_explains_signed_standard_fallback(tmp_path):
         assert c.get("/install/linux-standard-ready").status_code == 200
     fake = tmp_path / "bin"
     fake.mkdir()
+    for name in ("curl", "openssl"):
+        executable = fake / name
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o700)
     for name, result in (("uname", "x86_64"), ("python3", "3.14")):
         executable = fake / name
         executable.write_text("#!/bin/sh\n echo " + result + "\n")

@@ -234,6 +234,10 @@ def prepare(
             [
                 "sudo",
                 "--",
+                "/bin/sh",
+                "-c",
+                'umask 077; exec "$@"',
+                "commandcore-helper-install",
                 sys.executable,
                 "-B",
                 str(scripts_dir / "install_signed_linux_helper.py"),
