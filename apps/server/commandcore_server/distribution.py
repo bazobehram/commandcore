@@ -336,6 +336,9 @@ def _standard_windows_script(root: Path, public_base_url: str) -> str:
     return body
 
 
+HELPER_PYTHON_MINORS = ("3.11", "3.12", "3.13", "3.14")
+
+
 def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, str]:
     """Validate the same-origin signed helper inventory for every advertised target."""
     origin = data["server_url"].rstrip("/")
@@ -349,7 +352,7 @@ def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, s
     supported = {
         f"{arch}:{minor}"
         for arch in ("arm64", "x86_64")
-        for minor in ("3.11", "3.12", "3.13", "3.14")
+        for minor in HELPER_PYTHON_MINORS
     }
     if (
         not isinstance(targets, list)
@@ -778,7 +781,9 @@ def install_distribution_routes(
         # Immutable, architecture- and Python-specific releases. A caller
         # cannot request secret files or arbitrary paths from the feed.
         scope = re.fullmatch(
-            r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?-linux-(x86_64|arm64)-py3(11|12|13)",
+            r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?-linux-(x86_64|arm64)-py("
+            + "|".join(minor.replace(".", "") for minor in HELPER_PYTHON_MINORS)
+            + ")",
             release_id,
         )
         if scope is None:
