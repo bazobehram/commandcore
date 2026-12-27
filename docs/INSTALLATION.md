@@ -31,7 +31,14 @@ before choosing a distribution; Linux support does not cover every distribution.
 In the Workspace choose Linux, copy the installer command and run it as your
 regular user. It uses curl or wget to download the signed installer wrapper;
 the wrapper checks prerequisites and, on an interactive Debian/Ubuntu system,
-asks for local sudo approval to install only missing tools. If neither
+asks for local sudo approval to install only missing tools. Full Control also checks
+that the system Python can import its signed-helper verification modules
+(packaging and cryptography) and installs only missing distro packages on
+Debian/Ubuntu before enrollment. Standard access does not require these modules. For a new Full Control setup,
+the installer also prepares the root-owned policy directory with the intended
+Agent traversal permission, without changing existing policy files or secrets.
+The first enrollment starts at Standard; after local helper preparation,
+select Full Control for the enrolled device in Workspace. If neither
 downloader is installed, install curl or wget with your distribution package
 manager first. No system Python replacement or manual helper setup is needed
 for a supported release. Full Control requires a signed helper matching the exact

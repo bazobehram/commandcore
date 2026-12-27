@@ -6,7 +6,11 @@ import shutil
 import subprocess
 
 import pytest
-from commandcore_server.distribution import _LINUX_PREREQUISITES
+from commandcore_server.distribution import (
+    _LINUX_FULL_CONTROL_POLICY_DIRECTORY,
+    _LINUX_FULL_CONTROL_PREREQUISITES,
+    _LINUX_PREREQUISITES,
+)
 
 
 def fake_tool(root, name, body="exit 0\n"):
@@ -142,3 +146,190 @@ def test_short_bootstrap_does_not_switch_after_download_error(tmp_path):
     )
     assert result.returncode == 17
     assert not result.stdout
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        (),
+        ("python3-packaging",),
+        ("python3-cryptography",),
+        ("python3-packaging", "python3-cryptography"),
+    ],
+)
+@pytest.mark.skipif(not shutil.which("script"), reason="PTY available on Linux")
+def test_full_control_modules_only_install_missing_with_local_consent(
+    tmp_path, missing
+):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("python3-packaging", "python3-cryptography"):
+        if name not in missing:
+            (tmp_path / name).touch()
+    fake_tool(
+        bin_dir,
+        "python3",
+        r"""
+case "$*" in
+    *'from packaging'*)
+        [ -e "$CC_TEST_DIR/python3-packaging" ] || exit 1;;
+esac
+case "$*" in
+    *'from cryptography'*)
+        [ -e "$CC_TEST_DIR/python3-cryptography" ] || exit 1;;
+esac
+exit 0
+""",
+    )
+    fake_tool(bin_dir, "apt-get")
+    fake_tool(
+        bin_dir,
+        "sudo",
+        r"""
+[ -t 0 ] || exit 91
+printf '%s\n' "$*" >> "$CC_TEST_LOG"
+[ "$1" = apt-get ] || exit 92
+if [ "$2" = install ]; then
+    shift 2
+    for name in "$@"; do
+        : > "$CC_TEST_DIR/$name"
+    done
+fi
+""",
+    )
+    shell = tmp_path / "setup.sh"
+    shell.write_text(_LINUX_FULL_CONTROL_PREREQUISITES + '\nprintf "%s\n" COMPLETE\n')
+    log = tmp_path / "calls"
+    env = os.environ | {
+        "PATH": str(bin_dir),
+        "CC_TEST_DIR": str(tmp_path),
+        "CC_TEST_LOG": str(log),
+        "SHELL": "/bin/sh",
+    }
+    result = subprocess.run(
+        [
+            shutil.which("script"),
+            "--quiet",
+            "--return",
+            "--command",
+            "/bin/sh " + shlex.quote(str(shell)),
+            "/dev/null",
+        ],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=5,
+    )
+    assert "COMPLETE" in result.stdout
+    if missing:
+        assert log.read_text().splitlines() == [
+            "apt-get update",
+            "apt-get install " + " ".join(missing),
+        ]
+    else:
+        assert not log.exists()
+
+
+def test_full_control_clean_python_without_distro_packages_fails_before_enrollment(
+    tmp_path,
+):
+    import sys
+
+    # Actual isolated venv with neither packaging nor cryptography, not just a stub.
+    venv = tmp_path / "venv"
+    subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(venv)],
+        check=True,
+        timeout=20,
+    )
+    result = subprocess.run(
+        ["/bin/sh"],
+        input=_LINUX_FULL_CONTROL_PREREQUISITES + "\necho SHOULD_NOT_ENROLL\n",
+        env={"PATH": str(venv / "bin")},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "SHOULD_NOT_ENROLL" not in result.stdout
+    assert "packaging and cryptography modules" in result.stderr
+
+
+def test_full_control_existing_policy_dir_is_not_modified(tmp_path):
+    policy = tmp_path / "policy"
+    policy.mkdir(mode=0o700)
+    fake_tool(tmp_path, "sudo", "exit 87\n")
+    script = _LINUX_FULL_CONTROL_POLICY_DIRECTORY.replace(
+        "/etc/commandcore", str(policy)
+    )
+    result = subprocess.run(
+        ["/bin/sh"],
+        input=script + "\necho COMPLETE\n",
+        env={"PATH": str(tmp_path)},
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert result.stdout == "COMPLETE\n"
+    assert policy.stat().st_mode & 0o777 == 0o700
+
+
+def test_full_control_does_not_follow_policy_dir_symlink(tmp_path):
+    target = tmp_path / "real"
+    target.mkdir()
+    policy = tmp_path / "policy"
+    policy.symlink_to(target)
+    script = _LINUX_FULL_CONTROL_POLICY_DIRECTORY.replace(
+        "/etc/commandcore", str(policy)
+    )
+    result = subprocess.run(
+        ["/bin/sh"],
+        input=script + "\necho SHOULD_NOT_ENROLL\n",
+        env={"PATH": str(tmp_path)},
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 1
+    assert "Unsafe existing" in result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("script"), reason="PTY available on Linux")
+def test_new_full_control_policy_dir_has_explicit_traversal_despite_umask(tmp_path):
+    policy = tmp_path / "policy"
+    log = tmp_path / "calls"
+    fake_tool(
+        tmp_path,
+        "sudo",
+        r"""
+[ -t 0 ] || exit 1
+printf '%s\n' "$*" > "$CC_TEST_LOG"
+[ "$1" = -- ] && shift
+[ "$1" = /usr/bin/mkdir ] && exec "$@"
+exit 1
+""",
+    )
+    shell = tmp_path / "setup.sh"
+    script = _LINUX_FULL_CONTROL_POLICY_DIRECTORY.replace(
+        "/etc/commandcore", str(policy)
+    )
+    shell.write_text("umask 077\n" + script + "\necho COMPLETE\n")
+    result = subprocess.run(
+        [
+            shutil.which("script"),
+            "--quiet",
+            "--return",
+            "--command",
+            "/bin/sh " + shlex.quote(str(shell)),
+            "/dev/null",
+        ],
+        env=os.environ
+        | {"PATH": str(tmp_path), "CC_TEST_LOG": str(log), "SHELL": "/bin/sh"},
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=5,
+    )
+    assert "COMPLETE" in result.stdout
+    assert policy.stat().st_mode & 0o777 == 0o755
+    assert log.read_text().strip() == f"-- /usr/bin/mkdir -m 0755 -- {policy}"

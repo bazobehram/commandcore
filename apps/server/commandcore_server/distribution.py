@@ -63,6 +63,58 @@ cc_require_prerequisites || exit 1
 """
 
 
+# The independently signed helper's root-side verifier uses these Python
+# modules before creating its offline venv. Standard enrollment does not.
+_LINUX_FULL_CONTROL_PREREQUISITES = r"""
+cc_require_full_control_prerequisites() {
+    set --
+    python3 -I -c 'from packaging.requirements import Requirement; from packaging.utils import canonicalize_name, parse_wheel_filename' >/dev/null 2>&1 || set -- "$@" python3-packaging
+    python3 -I -c 'from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey' >/dev/null 2>&1 || set -- "$@" python3-cryptography
+    [ "$#" -gt 0 ] || return 0
+    if ! command -v apt-get >/dev/null 2>&1 || ! command -v sudo >/dev/null 2>&1 ||
+       ! (exec </dev/tty) 2>/dev/null; then
+        echo "Full Control requires the packaging and cryptography modules for your system Python. Install the missing modules using your distribution package manager, then rerun." >&2
+        return 1
+    fi
+    echo "Missing Full Control Python prerequisites: $*"
+    sudo apt-get update </dev/tty && sudo apt-get install "$@" </dev/tty || return 1
+    python3 -I -c 'from packaging.requirements import Requirement; from packaging.utils import canonicalize_name, parse_wheel_filename; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey' >/dev/null 2>&1 || {
+        echo "Full Control Python prerequisites are still unavailable for the selected interpreter. Use a supported system Python and rerun." >&2
+        return 1
+    }
+}
+cc_require_full_control_prerequisites || exit 1
+"""
+
+
+# The helper verifier intentionally uses root umask 077 for its runtime.
+# A fresh machine's shared local policy directory instead needs traversal
+# by the nonroot Agent. Create only that new directory with its intended
+# mode, never chmod an existing policy, secret or runtime.
+_LINUX_FULL_CONTROL_POLICY_DIRECTORY = r"""
+cc_prepare_full_control_policy_directory() {
+    cc_policy_dir=/etc/commandcore
+    if [ -L "$cc_policy_dir" ] || { [ -e "$cc_policy_dir" ] && [ ! -d "$cc_policy_dir" ]; }; then
+        echo "Unsafe existing CommandCore policy directory; no changes made." >&2
+        return 1
+    fi
+    if [ ! -d "$cc_policy_dir" ]; then
+        if ! command -v sudo >/dev/null 2>&1 || ! (exec </dev/tty) 2>/dev/null; then
+            echo "Local administrator approval is required to prepare the Full Control policy directory." >&2
+            return 1
+        fi
+        echo "Preparing the root-owned local policy directory for Full Control."
+        sudo -- /usr/bin/mkdir -m 0755 -- "$cc_policy_dir" </dev/tty || return 1
+    fi
+    if [ ! -x "$cc_policy_dir" ]; then
+        echo "The existing CommandCore policy directory is not accessible to this user. Local administrator review is required; no permissions were changed." >&2
+        return 1
+    fi
+}
+cc_prepare_full_control_policy_directory || exit 1
+"""
+
+
 def _standard_linux_script(root: Path, public_base_url: str) -> str:
     """Only generate a Standard wrapper for an explicitly pinned signed local feed.
 
@@ -674,6 +726,8 @@ def install_distribution_routes(
                 f"printf '%s\\n' {fallback} >&2; exit 1;;\n"
                 "esac\n"
             )
+        prefix += _LINUX_FULL_CONTROL_PREREQUISITES
+        prefix += _LINUX_FULL_CONTROL_POLICY_DIRECTORY
         prefix += f'set -- --server {shlex.quote(data["server_url"])} --prepare-full-control "$@"\n'
         return prefix + body
 
