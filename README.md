@@ -9,6 +9,8 @@
 [![CI](https://github.com/bazobehram/commandcore/actions/workflows/ci.yml/badge.svg)](https://github.com/bazobehram/commandcore/actions/workflows/ci.yml)
 [![Repository policy](https://github.com/bazobehram/commandcore/actions/workflows/repository-policy.yml/badge.svg)](https://github.com/bazobehram/commandcore/actions/workflows/repository-policy.yml)
 [![Official MCP Registry](https://img.shields.io/badge/MCP%20Registry-app.commandcore%2Fcommandcore-0A8A75?logo=modelcontextprotocol&logoColor=white)](https://registry.modelcontextprotocol.io/v0.1/servers?search=app.commandcore)
+[![Glama MCP Server](https://glama.ai/mcp/servers/bazobehram/commandcore/badge)](https://glama.ai/mcp/servers/bazobehram/commandcore)
+[![mcpservers.org](https://img.shields.io/badge/mcpservers.org-Listed-0A8A75)](https://mcpservers.org/servers/commandcore-app)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-0A8A75.svg)](LICENSE)
 [![Free & Open Source](https://img.shields.io/badge/pricing-Free%20%26%20Unlimited-1e2226.svg)](https://commandcore.app)
 
