@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from stage_full_control_feed import stage
 
 
-def fixture(tmp_path):
+def fixture(tmp_path, minors=("3.12",)):
     feed, key, fingerprint, _, signer = signed_fixture(tmp_path, ("x86_64", "arm64"))
     # Existing installer packager may produce an uninstall script; use an explicit fixture.
     (feed / "uninstall-linux.sh").write_text("#!/bin/sh\n")
@@ -55,20 +55,21 @@ def fixture(tmp_path):
     signed = tmp_path / "signed"
     signed.mkdir()
     offline = load("sign_helper_release_offline")
-    for arch in ("x86_64", "arm64"):
-        candidate = helper / f"commandcore-helper-linux-{arch}.tar.gz"
-        if candidate != bundle:
-            candidate.write_bytes(bundle.read_bytes())
-        offline.sign_to_directory(
-            pem,
-            candidate,
-            wheels,
-            signed / f"signed-{arch}-py312",
-            VERSION,
-            arch,
-            "3.12",
-            "a" * 40,
-        )
+    for minor in minors:
+        for arch in ("x86_64", "arm64"):
+            candidate = helper / f"commandcore-helper-linux-{arch}.tar.gz"
+            if candidate != bundle:
+                candidate.write_bytes(bundle.read_bytes())
+            offline.sign_to_directory(
+                pem,
+                candidate,
+                wheels,
+                signed / f"signed-{arch}-py{minor.replace('.', '')}",
+                VERSION,
+                arch,
+                minor,
+                "a" * 40,
+            )
     bootstrap = tmp_path / "bootstrap.py"
     bootstrap.write_text("# fixture")
     return {
@@ -117,3 +118,29 @@ def test_stages_both_architectures_without_changing_standard(tmp_path):
             ).read_bytes() == path.read_bytes()
     with pytest.raises(FileExistsError):
         stage(**args)
+
+
+def test_stage_new_runtime_preserves_existing_signed_targets(tmp_path):
+    args = fixture(tmp_path, ("3.12", "3.14"))
+    report = stage(**args, python_minor=["3.12", "3.14"])
+    assert set(report["targets"]) == {
+        "arm64:3.12",
+        "x86_64:3.12",
+        "arm64:3.14",
+        "x86_64:3.14",
+    }
+    assert not report["published"]
+    for arch in ("arm64", "x86_64"):
+        assert (
+            args["output"]
+            / "helpers"
+            / f"v{VERSION}-linux-{arch}-py314"
+            / "manifest.signed.json"
+        ).is_file()
+
+
+def test_missing_new_runtime_pair_blocks_staging(tmp_path):
+    args = fixture(tmp_path, ("3.12",))
+    with pytest.raises((ValueError, FileNotFoundError)):
+        stage(**args, python_minor=["3.12", "3.14"])
+    assert not args["output"].exists()

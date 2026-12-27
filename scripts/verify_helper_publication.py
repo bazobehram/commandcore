@@ -32,7 +32,7 @@ def verify(
         raise ValueError("invalid release version")
     if architecture not in ("x86_64", "arm64"):
         raise ValueError("invalid release architecture")
-    if python_minor not in ("3.11", "3.12", "3.13"):
+    if python_minor not in ("3.11", "3.12", "3.13", "3.14"):
         raise ValueError("invalid helper Python minor version")
     if root.is_symlink() or not root.is_dir():
         raise ValueError("signed release root is unsafe")
@@ -109,7 +109,7 @@ def main() -> int:
     parser.add_argument("--version", required=True)
     parser.add_argument("--architecture", choices=("x86_64", "arm64"), required=True)
     parser.add_argument(
-        "--python-minor", choices=("3.11", "3.12", "3.13"), required=True
+        "--python-minor", choices=("3.11", "3.12", "3.13", "3.14"), required=True
     )
     args = parser.parse_args()
     result = verify(

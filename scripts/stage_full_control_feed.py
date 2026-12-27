@@ -47,8 +47,15 @@ def stage(
         raise ValueError("approved bootstrap digest required")
     if digest(regular(bootstrap)) != bootstrap_sha256:
         raise ValueError("bootstrap digest mismatch")
-    if python_minor not in ("3.11", "3.12", "3.13"):
-        raise ValueError("unsupported Python")
+    minors = (python_minor,) if isinstance(python_minor, str) else tuple(python_minor)
+    if (
+        not minors
+        or len(set(minors)) != len(minors)
+        or any(minor not in ("3.11", "3.12", "3.13", "3.14") for minor in minors)
+    ):
+        raise ValueError("unsupported or duplicate Python runtime")
+    if "3.12" not in minors:
+        raise ValueError("existing Python 3.12 support must be retained")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?", version):
         raise ValueError("invalid version")
     for path in (current, signed_root, output.parent):
@@ -123,47 +130,50 @@ def stage(
         report = verify_agent(minimal, public_key_file, fingerprint, origin, version)
         if report["architecture_count"] != 2:
             raise ValueError("both Agent architectures required")
-        for arch in ARCHES:
-            src = signed_root / f"signed-{arch}-py{python_minor.replace('.', '')}"
-            verified = verify_helper(src, key, version, arch, python_minor)
-            manifest = json.loads(regular(src / "manifest.signed.json"))
-            if manifest.get("source_commit_sha") != source:
-                raise ValueError("helper source commit mismatch")
-            dest = (
-                staged
-                / "helpers"
-                / f"v{version}-linux-{arch}-py{python_minor.replace('.', '')}"
-            )
-            dest.mkdir(parents=True)
-            for name in verified["assets"]:
-                asset = Path(name)
-                (dest / asset.name).write_bytes(regular(asset))
-            # Verify the actual staged copies as well, not only the input.
-            check = Path(temp) / f"check-{arch}"
-            check.mkdir()
-            (check / "wheels").mkdir()
-            for asset in dest.iterdir():
-                target = (
-                    check / "wheels" / asset.name
-                    if asset.suffix == ".whl"
-                    else check / asset.name
+        for minor in sorted(minors):
+            for arch in ARCHES:
+                src = signed_root / f"signed-{arch}-py{minor.replace('.', '')}"
+                verified = verify_helper(src, key, version, arch, minor)
+                manifest = json.loads(regular(src / "manifest.signed.json"))
+                if manifest.get("source_commit_sha") != source:
+                    raise ValueError("helper source commit mismatch")
+                dest = (
+                    staged
+                    / "helpers"
+                    / f"v{version}-linux-{arch}-py{minor.replace('.', '')}"
                 )
-                shutil.copyfile(asset, target)
-            verify_helper(check, key, version, arch, python_minor)
-            if (
-                json.loads((check / "manifest.signed.json").read_text()).get(
-                    "source_commit_sha"
-                )
-                != source
-            ):
-                raise ValueError("staged source mismatch")
+                dest.mkdir(parents=True)
+                for name in verified["assets"]:
+                    asset = Path(name)
+                    (dest / asset.name).write_bytes(regular(asset))
+                # Verify the actual staged copies as well, not only the input.
+                check = Path(temp) / f"check-{arch}-py{minor}"
+                check.mkdir()
+                (check / "wheels").mkdir()
+                for asset in dest.iterdir():
+                    target = (
+                        check / "wheels" / asset.name
+                        if asset.suffix == ".whl"
+                        else check / asset.name
+                    )
+                    shutil.copyfile(asset, target)
+                verify_helper(check, key, version, arch, minor)
+                if (
+                    json.loads((check / "manifest.signed.json").read_text()).get(
+                        "source_commit_sha"
+                    )
+                    != source
+                ):
+                    raise ValueError("staged source mismatch")
         config = {
             "schema_version": 2,
             "server_url": origin,
             "agent_public_key_b64": key,
             "helper_public_key_b64": key,
             "helper_release_version": version,
-            "helper_release_targets": [f"{arch}:{python_minor}" for arch in ARCHES],
+            "helper_release_targets": [
+                f"{arch}:{minor}" for minor in sorted(minors) for arch in ARCHES
+            ],
             "helper_bootstrap_url": f"https://raw.githubusercontent.com/bazobehram/commandcore/{source}/scripts/prepare_full_control_first_install.py",
             "helper_bootstrap_sha256": bootstrap_sha256,
         }
@@ -193,8 +203,14 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("fingerprint", "origin", "version", "source", "bootstrap-sha256"):
         parser.add_argument("--" + name, required=True)
-    parser.add_argument("--python-minor", default="3.12")
-    print(json.dumps(stage(**vars(parser.parse_args())), sort_keys=True))
+    parser.add_argument(
+        "--python-minor",
+        action="append",
+        help="Repeat for each complete signed runtime pair; defaults to 3.12",
+    )
+    args = parser.parse_args()
+    args.python_minor = args.python_minor or "3.12"
+    print(json.dumps(stage(**vars(args)), sort_keys=True))
 
 
 if __name__ == "__main__":
