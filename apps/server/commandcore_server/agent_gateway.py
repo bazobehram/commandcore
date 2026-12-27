@@ -608,13 +608,16 @@ class AgentManager:
         timeout_ms: int = 30000,
         owner_job: dict[str, Any] | None = None,
         approved_execution_id: str | None = None,
+        temporary_owner_job: bool = False,
     ) -> JobResult:
         device_id = str(device["id"])
         async with self._lock:
             conn = self.connections.get(device_id)
         if not conn:
             raise RuntimeError("device_offline")
-        if (owner_job is None) != (approved_execution_id is None):
+        if (owner_job is None) != (approved_execution_id is None) or (
+            temporary_owner_job and owner_job is None
+        ):
             raise RuntimeError("invalid_owner_job_route")
         execution_id = approved_execution_id or str(uuid.uuid4())
         if execution_id in self.jobs:
@@ -661,6 +664,8 @@ class AgentManager:
         }
         if owner_job is not None:
             payload["owner_job"] = owner_job
+        if temporary_owner_job:
+            payload["temporary_owner_job"] = True
         result = None
         try:
             # Time budget includes waiting for the shared socket send lock.

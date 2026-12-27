@@ -24,3 +24,18 @@ route for personal devices based on synthetic tests alone. Existing public MCP
 discovery and ordinary operations are unchanged. The feature is not the
 complete owner-facing product and does not sandbox approved root operations.
 
+
+The separate COMMANDCORE_OWNER_JOB_TEMPORARY_PILOT_ENABLED flag defaults off
+and requires this same independently configured disposable pilot. It permits
+a single signed short shell operation while persistent access remains Standard,
+only if the compatible helper advertises explicit local temporary opt-in.
+See TEMPORARY_ADMIN_APPROVAL.md. No production activation or phone signing UI
+is implied by this test-only addition.
+
+The temporary pilot also requires a distinct experimental requester client
+(COMMANDCORE_OWNER_JOB_TEMPORARY_REQUESTER_CLIENT_ID). Only that exact
+Standard-scoped owner client can create a bounded proposal and only the
+independent Full-scoped approver client can read/deny it. A queued proposal
+must match the signed envelope before relay; it is consumed once. Queue
+storage is bounded, volatile and intended only for a disposable single
+controller process. Production remains disabled.

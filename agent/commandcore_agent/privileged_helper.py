@@ -265,6 +265,14 @@ class HelperServer:
                         "helper_version": __version__,
                         "owner_job_authorization_required": "owner_job_authorization"
                         in self.policy,
+                        "temporary_owner_job_authorization_enabled": (
+                            root_ready
+                            and "owner_job_authorization" in self.policy
+                            and self.policy.get(
+                                "temporary_owner_job_authorization_enabled"
+                            )
+                            is True
+                        ),
                     },
                 )
                 return
@@ -308,6 +316,22 @@ class HelperServer:
                 )
                 return
 
+            if "temporary_owner_job" in msg and (
+                msg.get("temporary_owner_job") is not True
+                or self.policy.get("temporary_owner_job_authorization_enabled")
+                is not True
+                or "owner_job_authorization" not in self.policy
+                or "owner_job" not in msg
+                or tool != "shell.exec"
+            ):
+                await self._write(
+                    writer,
+                    {
+                        "type": "error",
+                        "error": "temporary_owner_job_local_opt_in_required",
+                    },
+                )
+                return
             if "owner_job_authorization" in self.policy or "owner_job" in msg:
                 try:
                     job = authorize_owner_job(self.policy, msg)

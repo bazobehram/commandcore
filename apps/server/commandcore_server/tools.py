@@ -1221,9 +1221,9 @@ class ToolService:
         return device
 
     async def relay_owner_job(
-        self, principal: Principal, envelope: dict[str, Any]
+        self, principal: Principal, envelope: dict[str, Any], *, temporary: bool = False
     ) -> dict[str, Any]:
-        """Internal relay only; no public/MCP entry point or signing authority."""
+        """Internal relay only; temporary mode is enabled solely by the disposable pilot."""
         if (
             principal.auth_kind != "oauth2"
             or not principal.issuer
@@ -1242,6 +1242,7 @@ class ToolService:
             {**job["arguments"], "device_id": job["device_id"]},
             _owner_job=envelope,
             _approved_execution_id=job["execution_id"],
+            _temporary_owner_job=temporary,
         )
 
     async def call(
@@ -1253,6 +1254,7 @@ class ToolService:
         host_session: str | None = None,
         _owner_job: dict[str, Any] | None = None,
         _approved_execution_id: str | None = None,
+        _temporary_owner_job: bool = False,
     ) -> dict[str, Any]:
         started = time.perf_counter()
         device_id: str | None = None
@@ -1518,6 +1520,29 @@ class ToolService:
             if device["status"] != "online":
                 raise ToolError("device_offline")
             effective_profile = self._effective_device_profile(principal, device)
+            if _temporary_owner_job:
+                # This is not a persistent grant or a general privilege override.
+                # The expressly opted-in, independently keyed helper must verify
+                # the exact operation and consume its owner signature locally.
+                caps = device.get("capabilities", {})
+                if (
+                    _owner_job is None
+                    or not _approved_execution_id
+                    or principal.auth_kind != "oauth2"
+                    or not principal.issuer
+                    or not scope_allows(principal.scopes, FULL_SCOPE)
+                    or not device.get("is_owner")
+                    or effective_profile != "STANDARD"
+                    or name != "shell.exec"
+                    or caps.get("local_max_permission_profile") != "FULL_CONTROL"
+                    or caps.get("privileged_helper") is not True
+                    or caps.get("owner_job_authorization_required") is not True
+                    or caps.get("temporary_owner_job_authorization_enabled") is not True
+                ):
+                    raise ToolError("temporary_owner_job_not_eligible")
+                # Only this signed dispatch uses the higher profile. Do not write
+                # either the device policy or the account grant to the database.
+                effective_profile = "FULL_CONTROL"
             if _owner_job is not None and (
                 not device.get("is_owner")
                 or effective_profile != "FULL_CONTROL"
@@ -1590,6 +1615,11 @@ class ToolService:
                     {
                         "owner_job": _owner_job,
                         "approved_execution_id": _approved_execution_id,
+                        **(
+                            {"temporary_owner_job": True}
+                            if _temporary_owner_job
+                            else {}
+                        ),
                     }
                     if _owner_job is not None
                     else {}

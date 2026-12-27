@@ -369,7 +369,7 @@ impl HelperClient {
         arguments: Value,
         output: &OutputSink,
     ) -> Result<Value> {
-        self.execute_with_owner_job(execution_id, tool, arguments, output, None)
+        self.execute_with_owner_job(execution_id, tool, arguments, output, None, false)
             .await
     }
 
@@ -380,10 +380,18 @@ impl HelperClient {
         arguments: Value,
         output: &OutputSink,
         owner_job: Option<Value>,
+        temporary_owner_job: bool,
     ) -> Result<Value> {
         #[cfg(all(windows, not(feature = "windows-helper-ipc-experimental")))]
         {
-            let _ = (execution_id, tool, arguments, output, owner_job);
+            let _ = (
+                execution_id,
+                tool,
+                arguments,
+                output,
+                owner_job,
+                temporary_owner_job,
+            );
             Err(anyhow!(
                 "Windows privileged helper operations require windows-helper-ipc-experimental"
             ))
@@ -402,6 +410,9 @@ impl HelperClient {
             });
             if let Some(envelope) = owner_job {
                 payload["owner_job"] = envelope;
+            }
+            if temporary_owner_job {
+                payload["temporary_owner_job"] = json!(true);
             }
             self.request(payload, Some(output)).await
         }
@@ -457,6 +468,7 @@ pub async fn runtime_capabilities(version: &str) -> Value {
         "clipboard":desk["clipboard"],
         "privileged_helper":helper_ok,
         "owner_job_authorization_required":probe.get("owner_job_authorization_required").and_then(Value::as_bool).unwrap_or(false),
+        "temporary_owner_job_authorization_enabled":helper_ok && probe.get("temporary_owner_job_authorization_enabled").and_then(Value::as_bool).unwrap_or(false),
         "agent_update":true,"agent_update_version":"1",
         "configured_max_permission_profile":policy.configured_max.as_str(),
         "policy_error":policy.policy_error,

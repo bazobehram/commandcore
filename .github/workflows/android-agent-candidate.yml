@@ -37,13 +37,16 @@ jobs:
         working-directory: agent/android
         run: |
           set -o pipefail
-          if ! gradle testDebugUnitTest --no-daemon 2>&1 | tee /tmp/android-test.log; then
+          if ! gradle :app:testDebugUnitTest --no-daemon 2>&1 | tee /tmp/android-test.log; then
             echo "::error::$(grep -E 'FAILED|Exception|Error:|AssertionError|e: file' /tmp/android-test.log | tail -n 15 | tr '\n' ' ')"
             exit 1
           fi
+      - name: Test independent offline owner signer (pilot)
+        working-directory: agent/android
+        run: gradle :ownerapproval:testDebugUnitTest :ownerapproval:assembleDebug --no-daemon
       - name: Build unsigned debug APK candidate
         working-directory: agent/android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
       - name: Package unsigned Android APK candidate
         run: |
           set -euo pipefail

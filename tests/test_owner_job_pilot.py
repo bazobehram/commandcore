@@ -5,13 +5,17 @@ import uuid
 from dataclasses import replace
 
 import pytest
-from fastapi import FastAPI, Request
-from fastapi.testclient import TestClient
-
 from commandcore_server.config import Settings
 from commandcore_server.models import Principal
-from commandcore_server.owner_job_pilot import handle_pilot, validate_pilot
+from commandcore_server.owner_job_pilot import (
+    handle_pilot,
+    handle_temporary_proposal,
+    validate_pilot,
+)
+from commandcore_server.owner_job_proposals import OwnerJobProposals
 from commandcore_server.tools import ToolError
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 
 DEVICE = "12345678-1234-4234-8234-123456789abc"
 ISSUER = "https://auth.fixture.invalid/"
@@ -32,24 +36,24 @@ def settings():
         owner_job_pilot_device_id=DEVICE,
         owner_job_pilot_subject="alice",
         owner_job_pilot_client_id="independent-fixture",
+        owner_job_temporary_requester_client_id="requester-fixture",
     )
 
 
 def envelope(**overrides):
     now = int(time.time())
-    job = dict(
-        version=1,
-        device_id=DEVICE,
-        audience=AUDIENCE,
-        execution_id=str(uuid.uuid4()),
-        nonce="a" * 64,
-        issued_at=now,
-        expires_at=now + 60,
-        profile="FULL_CONTROL",
-        tool="fs.read",
-        arguments={"path": "/fixture"},
-        **{},
-    )
+    job = {
+        "version": 1,
+        "device_id": DEVICE,
+        "audience": AUDIENCE,
+        "execution_id": str(uuid.uuid4()),
+        "nonce": "a" * 64,
+        "issued_at": now,
+        "expires_at": now + 60,
+        "profile": "FULL_CONTROL",
+        "tool": "fs.read",
+        "arguments": {"path": "/fixture"},
+    }
     job.update(overrides)
     return {
         "payload_b64": base64.b64encode(json.dumps(job).encode()).decode(),
@@ -60,10 +64,23 @@ def envelope(**overrides):
 def setup(settings, *, fail=False):
     calls = []
     app = FastAPI()
+    proposals = OwnerJobProposals()
 
     def authenticate(token):
         subject, client, scope, kind = {
             "good": ("alice", "independent-fixture", "commandcore:full", "oauth2"),
+            "requester": (
+                "alice",
+                "requester-fixture",
+                "commandcore:standard",
+                "oauth2",
+            ),
+            "foreign-requester": (
+                "bob",
+                "requester-fixture",
+                "commandcore:standard",
+                "oauth2",
+            ),
             "foreign": ("bob", "independent-fixture", "commandcore:full", "oauth2"),
             "read": ("alice", "independent-fixture", "commandcore:read", "oauth2"),
             "wrong-client": ("alice", "other-client", "commandcore:full", "oauth2"),
@@ -76,8 +93,12 @@ def setup(settings, *, fail=False):
         }.get(token, ("", "", "", ""))
         return Principal(subject, client, kind, (scope,), ISSUER) if subject else None
 
-    async def relay(principal, payload):
-        calls.append((principal.subject, payload))
+    async def relay(principal, payload, *, temporary=False):
+        calls.append(
+            (principal.subject, payload, temporary)
+            if temporary
+            else (principal.subject, payload)
+        )
         if fail:
             raise ToolError("fixture", "sensitive fixture output")
         return {"status": "ok", "fixture": True}
@@ -85,7 +106,40 @@ def setup(settings, *, fail=False):
     @app.post("/api/owner-jobs/relay")
     async def endpoint(request: Request):
         return await handle_pilot(
-            request, settings=settings, authenticate=authenticate, relay=relay
+            request,
+            settings=settings,
+            authenticate=authenticate,
+            relay=relay,
+            proposals=proposals,
+        )
+
+    @app.post("/api/owner-jobs/proposals")
+    async def propose(request: Request):
+        return await handle_temporary_proposal(
+            request, settings=settings, authenticate=authenticate, proposals=proposals
+        )
+
+    @app.api_route(
+        "/api/owner-jobs/proposals/{execution_id}", methods=["GET", "DELETE"]
+    )
+    async def review(execution_id: str, request: Request):
+        return await handle_temporary_proposal(
+            request,
+            settings=settings,
+            authenticate=authenticate,
+            proposals=proposals,
+            execution_id=execution_id,
+        )
+
+    @app.get("/api/owner-jobs/proposals/{execution_id}/status")
+    async def proposal_status(execution_id: str, request: Request):
+        return await handle_temporary_proposal(
+            request,
+            settings=settings,
+            authenticate=authenticate,
+            proposals=proposals,
+            execution_id=execution_id,
+            requester_status=True,
         )
 
     return TestClient(app), calls
@@ -173,3 +227,139 @@ def test_failed_relay_does_not_echo_sensitive_output(settings):
     assert result.status_code == 409
     assert "sensitive fixture output" not in result.text
     assert len(calls) == 1
+
+
+def test_temporary_mode_requires_the_disposable_pilot(settings):
+    with pytest.raises(RuntimeError):
+        validate_pilot(
+            replace(
+                settings,
+                owner_job_pilot_enabled=False,
+                owner_job_temporary_pilot_enabled=True,
+            )
+        )
+
+
+def test_temporary_mode_is_explicit_and_preserves_the_signed_envelope(settings):
+    temporary = replace(settings, owner_job_temporary_pilot_enabled=True)
+    validate_pilot(temporary)
+    client, calls = setup(temporary)
+    args = {"command": "id -u", "timeout_ms": 1000}
+    headers = {"Authorization": "Bearer good"}
+    assert (
+        client.post(
+            "/api/owner-jobs/proposals", json={"arguments": args}, headers=headers
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/owner-jobs/proposals",
+            json={"arguments": args},
+            headers={"Authorization": "Bearer foreign-requester"},
+        ).status_code
+        == 403
+    )
+    proposal_response = client.post(
+        "/api/owner-jobs/proposals",
+        json={"arguments": args},
+        headers={"Authorization": "Bearer requester"},
+    )
+    assert proposal_response.status_code == 201
+    p = proposal_response.json()
+    path = "/api/owner-jobs/proposals/" + p["execution_id"]
+    assert (
+        client.get(path, headers={"Authorization": "Bearer requester"}).status_code
+        == 403
+    )
+    assert client.get(path, headers=headers).json() == p
+    mismatched = envelope(
+        execution_id=p["execution_id"],
+        tool="shell.exec",
+        arguments={"command": "other", "timeout_ms": 1000},
+    )
+    assert (
+        client.post(
+            "/api/owner-jobs/relay", json=mismatched, headers=headers
+        ).status_code
+        == 409
+    )
+    assert not calls
+    env = envelope(execution_id=p["execution_id"], tool="shell.exec", arguments=args)
+    result = client.post("/api/owner-jobs/relay", json=env, headers=headers)
+    assert result.status_code == 200
+    assert calls == [("alice", env, True)]
+    assert (
+        client.post("/api/owner-jobs/relay", json=env, headers=headers).status_code
+        == 409
+    )
+    assert client.get(path, headers=headers).status_code == 404
+
+
+def test_temporary_proposals_are_disabled_and_can_be_denied(settings):
+    args = {"command": "id -u", "timeout_ms": 1000}
+    requester = {"Authorization": "Bearer requester"}
+    owner = {"Authorization": "Bearer good"}
+    client, calls = setup(settings)
+    assert (
+        client.post(
+            "/api/owner-jobs/proposals", json={"arguments": args}, headers=requester
+        ).status_code
+        == 404
+    )
+    client, calls = setup(replace(settings, owner_job_temporary_pilot_enabled=True))
+    p = client.post(
+        "/api/owner-jobs/proposals", json={"arguments": args}, headers=requester
+    ).json()
+    assert client.delete(
+        "/api/owner-jobs/proposals/" + p["execution_id"], headers=owner
+    ).json() == {"status": "denied"}
+    env = envelope(execution_id=p["execution_id"], tool="shell.exec", arguments=args)
+    assert (
+        client.post("/api/owner-jobs/relay", json=env, headers=owner).status_code == 409
+    )
+    assert not calls
+
+
+def test_temporary_pilot_requires_separate_client(settings):
+    with pytest.raises(RuntimeError):
+        validate_pilot(
+            replace(
+                settings,
+                owner_job_temporary_pilot_enabled=True,
+                owner_job_temporary_requester_client_id=settings.owner_job_pilot_client_id,
+            )
+        )
+
+
+def test_temporary_requester_status_is_redacted_and_isolated(settings):
+    client, calls = setup(replace(settings, owner_job_temporary_pilot_enabled=True))
+    requester = {"Authorization": "Bearer requester"}
+    owner = {"Authorization": "Bearer good"}
+    p = client.post(
+        "/api/owner-jobs/proposals",
+        json={"arguments": {"command": "id -u", "timeout_ms": 1000}},
+        headers=requester,
+    ).json()
+    path = "/api/owner-jobs/proposals/" + p["execution_id"]
+    response = client.get(path + "/status", headers=requester)
+    assert response.status_code == 200
+    assert response.json() == {
+        "execution_id": p["execution_id"],
+        "status": "pending",
+        "proposal_expires_at": p["proposal_expires_at"],
+    }
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get(path + "/status", headers=owner).status_code == 403
+    assert (
+        client.get(
+            path + "/status", headers={"Authorization": "Bearer foreign-requester"}
+        ).status_code
+        == 403
+    )
+    assert client.delete(path, headers=owner).status_code == 200
+    assert client.get(path + "/status", headers=requester).json() == {
+        "execution_id": p["execution_id"],
+        "status": "denied",
+    }
+    assert not calls

@@ -150,7 +150,7 @@ impl Executor {
         args: Value,
         output: OutputSink,
     ) -> Value {
-        self.execute_with_owner_job(execution_id, profile_raw, tool, args, output, None)
+        self.execute_with_owner_job(execution_id, profile_raw, tool, args, output, None, false)
             .await
     }
 
@@ -162,6 +162,7 @@ impl Executor {
         args: Value,
         output: OutputSink,
         owner_job: Option<Value>,
+        temporary_owner_job: bool,
     ) -> Value {
         let requested = PermissionProfile::parse(profile_raw);
         let policy = load_local_policy();
@@ -170,6 +171,9 @@ impl Executor {
         }
         let configured = policy.configured_max;
         let profile = std::cmp::min(requested, configured);
+        if temporary_owner_job && (owner_job.is_none() || tool != "shell.exec") {
+            return json!({"status":"error","error":"temporary_owner_job_requires_signed_shell"});
+        }
         if owner_job.is_some() && profile != PermissionProfile::FullControl {
             return json!({"status":"error","error":"owner_job_requires_privileged_helper"});
         }
@@ -188,11 +192,26 @@ impl Executor {
             {
                 return json!({"status":"error","error":"privileged_helper_unavailable_or_not_authorized"});
             }
+            if temporary_owner_job
+                && probe
+                    .get("temporary_owner_job_authorization_enabled")
+                    .and_then(Value::as_bool)
+                    != Some(true)
+            {
+                return json!({"status":"error","error":"temporary_owner_job_local_opt_in_required"});
+            }
             if !crate::updater::is_update_mutation_tool(tool) {
                 return self
                     .inner
                     .helper
-                    .execute_with_owner_job(execution_id, tool, args, &output, owner_job)
+                    .execute_with_owner_job(
+                        execution_id,
+                        tool,
+                        args,
+                        &output,
+                        owner_job,
+                        temporary_owner_job,
+                    )
                     .await
                     .unwrap_or_else(
                         |e| json!({"status":"error","error":format!("helper_error: {e}")}),

@@ -31,7 +31,8 @@ from .fleet import FleetRolloutService
 from .mcp import MCPHandler
 from .metrics import Metrics
 from .models import Principal
-from .owner_job_pilot import handle_pilot, validate_pilot
+from .owner_job_pilot import handle_pilot, handle_temporary_proposal, validate_pilot
+from .owner_job_proposals import OwnerJobProposals
 from .private_owner import owner_allowed
 from .security import (
     audit_summary,
@@ -46,6 +47,9 @@ from .web_assets import web_asset, web_page
 settings = Settings()
 settings.validate()
 validate_pilot(settings)
+owner_job_proposals = (
+    OwnerJobProposals() if settings.owner_job_temporary_pilot_enabled else None
+)
 db = Database(settings.db_path)
 metrics = Metrics()
 agents = AgentManager(db, metrics, settings.max_job_output_bytes)
@@ -1389,6 +1393,44 @@ async def owner_job_pilot(request: Request):
         settings=settings,
         authenticate=_authenticate_bearer,
         relay=tools.relay_owner_job,
+        proposals=owner_job_proposals,
+    )
+
+
+@app.post("/api/owner-jobs/proposals", include_in_schema=False)
+async def owner_job_propose(request: Request):
+    return await handle_temporary_proposal(
+        request,
+        settings=settings,
+        authenticate=_authenticate_bearer,
+        proposals=owner_job_proposals,
+    )
+
+
+@app.api_route(
+    "/api/owner-jobs/proposals/{execution_id}",
+    methods=["GET", "DELETE"],
+    include_in_schema=False,
+)
+async def owner_job_review_proposal(execution_id: str, request: Request):
+    return await handle_temporary_proposal(
+        request,
+        settings=settings,
+        authenticate=_authenticate_bearer,
+        proposals=owner_job_proposals,
+        execution_id=execution_id,
+    )
+
+
+@app.get("/api/owner-jobs/proposals/{execution_id}/status", include_in_schema=False)
+async def owner_job_proposal_status(execution_id: str, request: Request):
+    return await handle_temporary_proposal(
+        request,
+        settings=settings,
+        authenticate=_authenticate_bearer,
+        proposals=owner_job_proposals,
+        execution_id=execution_id,
+        requester_status=True,
     )
 
 

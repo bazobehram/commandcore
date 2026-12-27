@@ -31,3 +31,9 @@ This is an offline CLI pilot, not the completed ChatGPT approval UX.
 A hosted authenticated proposal/relay flow, signed Agent/helper installation,
 real owner/tenant acceptance and independent OS isolation are still required.
 The CLI does not turn root-equivalent commands into a sandbox.
+
+For the disabled-by-default temporary proposal pilot, use sign --proposal PATH
+instead of --request PATH. The queued proposal identity is bound into the
+signed job; the signer independently verifies the configured recipient and
+audience and refuses expired proposals. This is an offline development flow;
+no remote Agent or controller is authorized to invoke the signer.

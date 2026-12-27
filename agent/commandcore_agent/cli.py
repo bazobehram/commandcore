@@ -293,14 +293,19 @@ async def run_agent(args: argparse.Namespace) -> int:
                         )
 
                     try:
-                        if msg.get("owner_job") is not None:
+                        if (
+                            msg.get("owner_job") is not None
+                            or msg.get("temporary_owner_job") is True
+                        ):
                             outcome = await executor.execute(
                                 execution_id,
                                 profile,
                                 tool,
                                 arguments,
                                 output,
-                                owner_job=msg["owner_job"],
+                                owner_job=msg.get("owner_job"),
+                                temporary_owner_job=msg.get("temporary_owner_job")
+                                is True,
                             )
                         else:
                             outcome = await executor.execute(

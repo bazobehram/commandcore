@@ -21,6 +21,18 @@ CommandCore must support both:
 
 Both distributions must provide the same core capabilities and share the same codebase.
 
+### Explicit one-operation administrator approval (disposable pilot)
+
+Develop an independent owner-approved elevation flow without increasing a
+device's standing Standard permission. See [temporary administrator approval](docs/TEMPORARY_ADMIN_APPROVAL.md).
+The isolated pilot includes exact-operation binding, a distinct requester and
+approver, a bounded proposal queue and redacted lifecycle state, helper
+signature and replay checks, a branded fixture preview and separate offline
+Android signer source. No production enrollment, signed mobile distribution,
+or real root acceptance is claimed. Treat protected signing, independent
+OAuth/owner authentication, durable state, cancellation/revocation and
+disposable-device acceptance as release gates.
+
 ## 2. Target Infrastructure and Architecture
 
 ### Primary Development Environment

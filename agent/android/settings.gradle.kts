@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "CommandCoreAndroidAgent"
 include(":app")
+
+include(":ownerapproval")

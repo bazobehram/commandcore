@@ -1,0 +1,38 @@
+# Independent Android owner approval companion (disposable pilot)
+
+Separate application ID `app.commandcore.ownerapproval`, Android 11+.
+It has no Internet permission, no Agent service, no shared UID, no external
+request intent, no backup, and no controller-supplied web UI. The canonical
+CommandCore mark is packaged locally. Do not install a debug or unsigned
+candidate as a trusted owner signer.
+
+The pilot allows a human to independently enter the trusted device UUID
+and HTTPS controller origin, create an Ed25519 key, export only the public
+key, paste the exact queued proposal, inspect the exact escaped signed
+payload, and confirm one bounded operation using strong biometrics.
+The signer does not dispatch it. The resulting one-use envelope is valid
+for at most 60 seconds and must be relayed through the independent approver
+client. Local Deny clears the review; server denial remains a distinct request.
+
+The 32-byte seed is AES-256-GCM wrapped with an Android Keystore key that
+requires hardware-enforced per-use strong biometric authentication and is
+invalidated by biometric enrollment changes. Pairing pins are authenticated
+as associated data. The seed is decrypted only after biometric approval,
+used in the isolated application process, and the caller's seed buffer is
+cleared. This is not hardware-resident Ed25519 signing; the crypto provider
+may retain temporary copies in process memory. Rooted/compromised phones
+are outside the trust model. The approval key must never be provisioned on an
+AI-managed phone. Revoke the key in the helper policy before recovery or
+re-pairing; the app cannot revoke remote helper trust on its own.
+
+Run from `agent/android`:
+
+    gradle :ownerapproval:testDebugUnitTest :ownerapproval:assembleDebug --no-daemon
+
+The pinned Android candidate CI compiles and tests the separate module but
+**does not publish the companion**. Release signing with a distinct identity,
+Android hardware biometric acceptance, user-authenticated independent OAuth
+PKCE transport, durable request state, revocation, and a signed disposable
+Linux helper end-to-end test are all required before a release with actual
+admin approval. Existing operating-system and account permission limits remain
+unchanged.
