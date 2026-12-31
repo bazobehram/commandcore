@@ -75,3 +75,20 @@ def test_public_https_oauth_callback_and_workspace_redirects_never_expose_intern
     assert "location = /auth/callback" in nginx
     assert "proxy_redirect ~^/$ /workspace/;" not in nginx
     assert "return 302 /workspace/;" not in nginx
+
+
+def test_public_chatgpt_listing_links_are_consistent():
+    listing = (
+        "https://chatgpt.com/plugins/plugin_asdk_app_6b26c215fe888191baf350abd12fc917"
+    )
+    html = (SITE / "index.html").read_text(encoding="utf-8")
+    refs = PageRefs()
+    refs.feed(html)
+    assert refs.refs.count(listing) == 2
+    assert html.count("Install in ChatGPT") == 2
+    assert "/docs/clients/CHATGPT.html" in refs.refs
+    assert "Store in review" not in html
+    for path in ("README.md", "docs/README.md", "docs/clients/CHATGPT.md"):
+        text = (ROOT / path).read_text(encoding="utf-8")
+        assert listing in text
+        assert "In Review" not in text

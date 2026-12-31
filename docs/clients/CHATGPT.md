@@ -4,7 +4,13 @@ Previous remote acceptance is recorded below. Recheck each release on desktop an
 
 CommandCore treats ChatGPT as one MCP client, not as an architectural dependency.
 
-## Endpoint
+## Install the official ChatGPT plugin (hosted service)
+
+[Install CommandCore in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b26c215fe888191baf350abd12fc917). The pre-v1 plugin is published in the ChatGPT directory. Connect it to your CommandCore account, approve the intended access, and ask it to list your authorized devices. Add and approve a device through the CommandCore Workspace if you have not enrolled one yet.
+
+Use the published plugin for everyday tasks on the hosted service. Availability depends on your ChatGPT account and workspace settings. The custom MCP setup below remains available for development, self-hosted deployments and compatible clients.
+
+## Custom MCP endpoint
 
 Connect ChatGPT to the deployment's HTTPS MCP resource:
 
@@ -29,8 +35,7 @@ Refresh its tools after deploying, then verify the displayed icon. If publishing
 a plugin package, use the current-octopus raster icon `apps/web/commandcore-icon.png` for its `logo` and
 `composerIcon` metadata or upload it through the developer dashboard.
 
-Use one daily connection to `/mcp/core` where the daily tool surface suffices.
-Keep the full `/mcp` connection only when its additional tools are needed.
+Use the published plugin for everyday hosted-service tasks; use a separately configured development connection for testing. For custom MCP connections, prefer `/mcp/core` where the daily tool surface suffices. Keep the full `/mcp` connection only when its additional tools are needed.
 OAuth acceptance-test connections should have an explicit test label. Remove
 them only after confirming they are no longer needed; the server cannot delete
 client-side connection records.
