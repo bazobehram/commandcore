@@ -31,11 +31,13 @@ unlimited devices, or self-host the entire stack on your own server.
 
 ## Connect from any AI client
 
+**[Install CommandCore in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b26c215fe888191baf350abd12fc917)** — the official published plugin for the hosted service. Connect your CommandCore account and manage only the devices you authorize.
+
 Use our hosted endpoint **`https://commandcore.app/mcp/core`** (Streamable HTTP · OAuth 2.1 with PKCE, DCR & CIMD) or your own self-hosted URL:
 
 | Platform | Status | Quick Setup | Guide |
 | :--- | :--- | :--- | :--- |
-| ![ChatGPT](https://img.shields.io/badge/ChatGPT-10A37F?style=flat-square&logo=openai&logoColor=white) | **Store: In Review**<br>Custom MCP: Live | Add custom MCP server → `https://commandcore.app/mcp/core` (OAuth) | [ChatGPT guide](docs/clients/CHATGPT.md) |
+| ![ChatGPT](https://img.shields.io/badge/ChatGPT-10A37F?style=flat-square&logo=openai&logoColor=white) | **Published**<br>Custom MCP: Live | [Install in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b26c215fe888191baf350abd12fc917) · or add custom MCP server `https://commandcore.app/mcp/core` (OAuth) | [ChatGPT guide](docs/clients/CHATGPT.md) |
 | ![Claude](https://img.shields.io/badge/Claude-D97757?style=flat-square&logo=claude&logoColor=white) | **Live** | `Settings → Connectors → Add custom connector` → `https://commandcore.app/mcp/core` | [Claude guide](docs/clients/CLAUDE.md) |
 | ![Cursor](https://img.shields.io/badge/Cursor-111315?style=flat-square&logo=cursor&logoColor=white) | **Live** *(MCP Registry)* | [Add to Cursor](https://cursor.com/en/install-mcp?name=CommandCore&config=eyJ1cmwiOiJodHRwczovL2NvbW1hbmRjb3JlLmFwcC9tY3AvY29yZSJ9) · or search `app.commandcore/commandcore` | [Cursor & VS Code](docs/clients/CURSOR_VSCODE.md) |
 | ![VS Code](https://img.shields.io/badge/VS%20Code%20%26%20Copilot-007ACC?style=flat-square&logo=visualstudiocode&logoColor=white) | **Live** *(MCP Registry)* | [Install in VS Code](https://vscode.dev/redirect/mcp/install?name=CommandCore&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fcommandcore.app%2Fmcp%2Fcore%22%7D) · or search `app.commandcore/commandcore` | [Cursor & VS Code](docs/clients/CURSOR_VSCODE.md) |
