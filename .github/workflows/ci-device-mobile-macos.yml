@@ -89,6 +89,8 @@ jobs:
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
           IMAGE="system-images;android-${LAB_API};google_apis;x86_64"
           "$SDK/sdkmanager" --install "emulator" "platform-tools" "$IMAGE"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           printf 'no\n' | "$SDK/avdmanager" create avd -n cc-lab -k "$IMAGE" --force
       - name: Start disposable emulator and exercise actual APK
         shell: bash
@@ -96,7 +98,7 @@ jobs:
           set -euo pipefail
           "$ANDROID_HOME/emulator/emulator" -avd cc-lab -port 5554 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
           EMULATOR_PID=$!
-          trap 'adb -s emulator-5554 emu kill || true; kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 100 "$RUNNER_TEMP/emulator.log" || true; fi; adb -s emulator-5554 emu kill || true; kill "$EMULATOR_PID" 2>/dev/null || true; exit "$rc"' EXIT
           timeout 180 adb -s emulator-5554 wait-for-device
           for attempt in $(seq 1 120); do
             if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
@@ -104,6 +106,24 @@ jobs:
           done
           test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
           python3 scripts/android_device_lab.py "$RUNNER_TEMP/apk/app-debug.apk" "$RUNNER_TEMP/mobile-evidence.json"
+      - name: Record untested target when boot or setup failed
+        if: always()
+        env:
+          LAB_STATUS: ${{ job.status }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "mobile-evidence.json"
+          if not p.exists():
+              p.write_text(json.dumps({
+                  "source_commit": os.environ["GITHUB_SHA"],
+                  "requested_api": int(os.environ["LAB_API"]),
+                  "status": "NOT_TESTED",
+                  "job_status": os.environ["LAB_STATUS"],
+                  "reason": "Emulator setup or boot failed before APK assertions"
+              }) + "\n")
+              raise SystemExit(1)
+          PY
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: always()
         with:
