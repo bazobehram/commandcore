@@ -91,7 +91,13 @@ jobs:
           "$SDK/sdkmanager" --install "emulator" "platform-tools" "$IMAGE"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
-          printf 'no\n' | "$SDK/avdmanager" create avd -n cc-lab -k "$IMAGE" --force
+          export ANDROID_USER_HOME="$RUNNER_TEMP/cc-android-home"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/cc-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | "$SDK/avdmanager" create avd -n cc-lab -k "$IMAGE" -p "$ANDROID_AVD_HOME/cc-lab.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x cc-lab
       - name: Start disposable emulator and exercise actual APK
         shell: bash
         run: |
@@ -161,7 +167,11 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install -e . -e ./agent
-          cargo build --locked --release --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml
+          export PATH="$HOME/.cargo/bin:$PATH"
+          CHANNEL=$(python -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text())["toolchain"]["channel"])')
+          export RUSTUP_HOME="$RUNNER_TEMP/cc-rustup"
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup run "$CHANNEL" cargo build --locked --release --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml
       - name: Real user LaunchAgent install, enrollment, permissions, restart and uninstall
         run: python scripts/macos_device_lab.py agent/rust/target/release/commandcore-agent-rust "$RUNNER_TEMP/mobile-evidence.json"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
