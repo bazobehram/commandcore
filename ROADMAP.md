@@ -129,6 +129,14 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Status:** Held until Track 8 passes.
 - **Scope:** Cut signed V1 (`1.0.0`) release, verify public legal/security disclosures and demo review environment, and complete OpenAI submission.
 
+#### Pre-V1 ChatGPT directory release (0.9.6-3, 2026-12-31)
+- **Package review:** Approved; not yet published. This is the approved pre-V1 directory package, not an acceptance claim for CommandCore 1.0.
+- **Production evidence:** Backend 0.9.6 build `73246c3` healthy. Published Linux and Windows installer hashes matched their signed manifests; 10 Ed25519 manifests and 123 listed distribution artifacts verified. Unauthenticated MCP discovery was denied; an authorized Linux client obtained effective FULL_CONTROL.
+- **MCP scan:** A fresh scan flagged external-world annotations on `mouse.click` and `keyboard.keypress`, and additional review for `agents.deliver`. Treat desktop actions that can submit external controls/messages as consequential. Preserve the local approval gate and OAuth/device permission checks; rerun the scan after a reviewed, tested correction. Do not claim the held tool has been approved.
+- **Acceptance still open:** Current real Windows evidence is for STANDARD; Windows FULL_CONTROL, panel grant switching, and final independent production and two-account acceptance must remain tracked.
+- **Release sequence:** Fix and test the scan findings on a branch, merge through CI, deploy the verified backend, rescan the existing approved MCP connection, verify publication targeting and publish the approved package when ready. Verify the public listing and a clean-account first-use path, then monitor health, error rates, and onboarding. No change to the immutable native release or approved package identity is required for an annotation-only correction.
+
+
 ## 5. Post-V1 Roadmap
 
 ### Phase 10 — Other MCP Platforms and Client Integrations
