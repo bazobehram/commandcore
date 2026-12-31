@@ -1178,6 +1178,7 @@ class MCPHandler:
 
         if method == "resources/list":
             if not self.ui_resources:
+                self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_error(req_id, -32601, "Resources unavailable")
             active_uris = {spec[0] for spec in self.ui_specs.values()}
             result = {
@@ -1256,9 +1257,15 @@ class MCPHandler:
 
         if method == "resources/read":
             if not self.ui_resources:
+                self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_error(req_id, -32601, "Resources unavailable")
-            spec = self.ui_resources.get(params.get("uri"))
+            uri_input = params.get("uri")
+            if not isinstance(uri_input, str):
+                self.metrics.inc("commandcore_mcp_errors_total")
+                return _rpc_error(req_id, -32602, "resources/read requires params.uri")
+            spec = self.ui_resources.get(uri_input)
             if spec is None:
+                self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_error(req_id, -32002, "Unknown UI resource")
             uri, mime, asset, _title = spec
             result = {
@@ -1369,6 +1376,7 @@ class MCPHandler:
                 self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_error(req_id, -32602, "tools/call requires params.name")
             if name not in {tool["name"] for tool in self.definitions}:
+                self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_result(
                     req_id,
                     _tool_error(
@@ -1892,11 +1900,8 @@ class MCPHandler:
                             principal, name, args, host_session
                         )
                         result = self._present_result(name, payload, modern)
-                        if modern:
-                            result = _with_server_info(
-                                result, self.server_version, self.name, self.icons
-                            )
                     except ToolError as exc:
+                        self.metrics.inc("commandcore_mcp_errors_total")
                         result = _tool_error(exc.code, exc.message, modern)
                         if name in OPERATION_TOOLS:
                             result["_meta"] = {
@@ -1936,6 +1941,12 @@ class MCPHandler:
                                 result["structuredContent"]["_ui_receipt"] = (
                                     _cc_receipt(name, {"status": "error"})
                                 )
+                    # Modern clients require the same server identity on errors
+                    # as on non-streamed responses. Preserve existing UI metadata.
+                    if modern:
+                        result = _with_server_info(
+                            result, self.server_version, self.name, self.icons
+                        )
                     await queue.put({"jsonrpc": "2.0", "id": req_id, "result": result})
                 finally:
                     observer.reset(token)
