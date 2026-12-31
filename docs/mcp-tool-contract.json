@@ -60,7 +60,7 @@
     "title": "Pending collaboration approvals"
   },
   "agents.deliver": {
-    "description": "Requires FULL_CONTROL; opens a native approval dialog on the device. If declined or unattended no message is sent. If approved revalidates window/process identity and attempts one submission. Does not claim an AI reply.",
+    "description": "Requires FULL_CONTROL and a local human approval for the exact prepared draft. May submit a message to an external application. Opens a native approval dialog on the device; if declined or unattended no message is sent. Revalidates window/process identity after approval and attempts one submission. Does not claim an AI reply.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -867,7 +867,7 @@
     "title": "Git status"
   },
   "keyboard.keypress": {
-    "description": "Send a key or key chord to the focused desktop application.",
+    "description": "Send a key or key chord to the focused desktop application. Requires STANDARD/FULL_CONTROL. Keystrokes may submit forms, commands or messages in external applications or websites; verify the target and obtain any necessary user confirmation before triggering consequential actions.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -919,7 +919,7 @@
     "title": "Type text"
   },
   "mouse.click": {
-    "description": "Move the pointer to absolute screen coordinates and click. Requires STANDARD/FULL_CONTROL and an interactive desktop session.",
+    "description": "Move the pointer to absolute screen coordinates and click in the user-authorized interactive desktop. Requires STANDARD/FULL_CONTROL. A click may activate controls in external applications or websites and have consequential effects; verify the target and obtain any necessary user confirmation before clicking.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

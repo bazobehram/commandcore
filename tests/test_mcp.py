@@ -104,6 +104,18 @@ async def test_core_surface_lists_only_daily_tools_and_rejects_admin():
         "commandcore.finish",
         "commandcore.workspace",
     }
+    advertised = {t["name"]: t for t in json.loads(response.body)["result"]["tools"]}
+    for name, scope in (
+        ("mouse.click", "commandcore:standard"),
+        ("keyboard.keypress", "commandcore:standard"),
+        ("agents.deliver", "commandcore:full"),
+    ):
+        tool = advertised[name]
+        assert tool["annotations"]["openWorldHint"] is True
+        assert tool["annotations"]["readOnlyHint"] is False
+        assert tool["annotations"]["destructiveHint"] is True
+        assert tool["annotations"]["idempotentHint"] is False
+        assert tool["securitySchemes"] == [{"type": "oauth2", "scopes": [scope]}]
     assert len(CORE_TOOL_NAMES) == 50
     retired = {
         "devices.suspend",
