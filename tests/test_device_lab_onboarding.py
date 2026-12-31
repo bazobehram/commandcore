@@ -1,4 +1,14 @@
-from scripts.device_lab_onboarding import REQUIRED, architecture, validate
+import importlib.util
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/device_lab_onboarding.py"
+spec = importlib.util.spec_from_file_location("device_lab_onboarding", SCRIPT)
+assert spec and spec.loader
+lab = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lab)
+REQUIRED = lab.REQUIRED
+architecture = lab.architecture
+validate = lab.validate
 
 
 def test_arm_and_x64_evidence():
