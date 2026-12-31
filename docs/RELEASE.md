@@ -174,3 +174,13 @@ artifact records `source_ref`, `source_commit`, image digest and image ID.
 A `refs/heads/main` attestation identifies a candidate, not deployment approval
 or a native Agent release signature. Promotion still requires all exact-commit
 checks, both target acceptance and independent local configuration.
+
+### Rendered docs in the reviewed Workspace archive
+
+The schema-2 Workspace release archive includes a separately hashed,
+deterministically packaged rendered `docs/` tree from the exact source
+commit, in addition to the existing `browser/` assets. The existing archive
+attestation and image identity bind both trees. This requires a compatible
+verified deployment consumer before publication; old schema-1 archives remain
+readable by the updated consumer. A docs-only edit does not restart a running
+server; the next admitted server/site release carries the current docs.
