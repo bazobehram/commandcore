@@ -23,6 +23,14 @@ jobs:
         run: python scripts/check_workflow_action_pins.py
       - name: Secret scan
         run: python scripts/secret_scan.py --history
+      - name: Unit test routine deployment path contract
+        run: python -m unittest discover -s tests -p test_deployment_scope_preflight.py -v
+      - name: Routine deployment preflight
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        env:
+          DEPLOY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEPLOY_HEAD: ${{ github.sha }}
+        run: python tests/deployment_scope_preflight.py --base "$DEPLOY_BASE" --head "$DEPLOY_HEAD"
 
   dco:
     if: github.event_name == 'pull_request'
