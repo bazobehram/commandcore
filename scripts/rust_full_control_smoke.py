@@ -345,6 +345,12 @@ def main():
             )
             dev = wait_online(base, token, did)
             assert dev["capabilities"]["privileged_helper"] is True, dev
+            assert dev["permission_profile"] == "STANDARD", dev
+            sid = mcp(base, token, "devices.select", {"device": did}, 1)["selection_id"]
+            standard = mcp(
+                base, token, "shell.exec", {"selection_id": sid, "command": "id -u"}, 2
+            )
+            assert standard["stdout"].strip() == str(nobody.pw_uid), standard
             # The server must observe the helper capability before allowing
             # FULL_CONTROL. Permission escalation before agent hello is denied.
             httpx.post(
@@ -353,9 +359,8 @@ def main():
                 json={"profile": "FULL_CONTROL"},
                 timeout=5,
             ).raise_for_status()
-            sid = mcp(base, token, "devices.select", {"device": did}, 1)["selection_id"]
             who = mcp(
-                base, token, "shell.exec", {"selection_id": sid, "command": "id -u"}, 2
+                base, token, "shell.exec", {"selection_id": sid, "command": "id -u"}, 3
             )
             assert who["stdout"].strip() == "0", who
             target = root_private / (uuid.uuid4().hex + ".txt")
@@ -364,12 +369,52 @@ def main():
                 token,
                 "fs.write",
                 {"selection_id": sid, "path": str(target), "data": "rust-root"},
-                3,
+                4,
             )
             rd = mcp(
-                base, token, "fs.read", {"selection_id": sid, "path": str(target)}, 4
+                base, token, "fs.read", {"selection_id": sid, "path": str(target)}, 5
             )
             assert rd["result"]["data"] == "rust-root", rd
+            changed = httpx.post(
+                base + f"/api/devices/{did}/permissions",
+                headers=auth,
+                json={"profile": "STANDARD"},
+                timeout=5,
+            )
+            changed.raise_for_status()
+            assert changed.json()["device"]["permission_profile"] == "STANDARD"
+            ordinary = mcp(
+                base, token, "shell.exec", {"selection_id": sid, "command": "id -u"}, 6
+            )
+            assert ordinary["stdout"].strip() == str(nobody.pw_uid), ordinary
+            denied = mcp(
+                base,
+                token,
+                "shell.exec",
+                {"selection_id": sid, "command": f"cat {target}"},
+                7,
+            )
+            assert denied["exit_code"] != 0 and "rust-root" not in denied["stdout"], (
+                denied
+            )
+            assert agent.poll() is None and helper.poll() is None
+            changed = httpx.post(
+                base + f"/api/devices/{did}/permissions",
+                headers=auth,
+                json={"profile": "FULL_CONTROL"},
+                timeout=5,
+            )
+            changed.raise_for_status()
+            assert changed.json()["device"]["permission_profile"] == "FULL_CONTROL"
+            restored = mcp(
+                base, token, "shell.exec", {"selection_id": sid, "command": "id -u"}, 8
+            )
+            assert restored["stdout"].strip() == "0", restored
+            rd = mcp(
+                base, token, "fs.read", {"selection_id": sid, "path": str(target)}, 9
+            )
+            assert rd["result"]["data"] == "rust-root", rd
+            assert agent.poll() is None and helper.poll() is None
             print(
                 json.dumps(
                     {
@@ -379,6 +424,8 @@ def main():
                         "helper_uid": 0,
                         "id_u": who["stdout"].strip(),
                         "root_fs": True,
+                        "standard_full_standard_full_roundtrip": True,
+                        "standard_root_read_denied": True,
                     },
                     indent=2,
                 )
