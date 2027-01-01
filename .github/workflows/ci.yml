@@ -198,6 +198,21 @@ jobs:
             --env COMMANDCORE_TEST_NATIVE_BINARY=/review/agent/rust/target/release/commandcore-agent-rust \
             --volume "${GITHUB_WORKSPACE}:/review:ro" \
             commandcore-native-installer:ci
+      - name: Complete Linux uninstaller partial failure and cleanup smoke
+        shell: bash
+        run: |
+          docker run --rm \
+            --network none \
+            --read-only \
+            --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,exec,size=16m \
+            --tmpfs /etc/commandcore \
+            --tmpfs /etc/systemd/system \
+            --tmpfs /run/commandcore \
+            --env COMMANDCORE_DISPOSABLE_UNINSTALL_SMOKE=true \
+            --volume "${GITHUB_WORKSPACE}:/review:ro" \
+            --entrypoint /bin/sh commandcore-native-installer:ci \
+            /review/scripts/linux_complete_uninstall_smoke.sh /review/install/uninstall-linux.sh
       - name: Rust Agent FULL_CONTROL helper parity
         env:
           COMMANDCORE_RUST_AGENT_BIN: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust
