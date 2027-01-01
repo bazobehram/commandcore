@@ -7,6 +7,7 @@ import hashlib
 import http.server
 import json
 import os
+import platform
 import re
 import secrets
 import shlex
@@ -119,6 +120,9 @@ def main():
         )
     systemd_unit = None
     installer = os.getenv("COMMANDCORE_ENROLLMENT_INSTALLER")
+    uninstaller = os.getenv("COMMANDCORE_ENROLLMENT_UNINSTALLER")
+    if uninstaller and (not installer or systemd):
+        raise RuntimeError("Uninstall acceptance requires isolated installer mode")
     artifact_binary = Path(native).read_bytes() if installer and native else None
     signed_manifest = None
     release_public = ""
@@ -159,6 +163,12 @@ def main():
     keys_thread.start()
     issuer = f"http://127.0.0.1:{keys_server.server_port}/"
     if installer:
+        machine = platform.machine().lower()
+        architecture = {"x86_64": "x86_64", "aarch64": "arm64", "arm64": "arm64"}.get(
+            machine
+        )
+        if architecture is None:
+            raise RuntimeError(f"Unsupported Linux installer architecture: {machine}")
         native_version = (
             subprocess.check_output([native, "--version"], text=True)
             .strip()
@@ -175,7 +185,7 @@ def main():
             "artifacts": [
                 {
                     "platform": "linux",
-                    "architecture": "x86_64",
+                    "architecture": architecture,
                     "kind": "executable",
                     "url": issuer + "agent",
                     "sha256": hashlib.sha256(artifact_binary).hexdigest(),
@@ -284,6 +294,7 @@ def main():
                         issuer + "manifest.json",
                         "--test-loopback",
                         "--no-service",
+                        "--no-full-control-preparation",
                     ]
                 enrolling = subprocess.Popen(
                     enrollment_command,
@@ -326,6 +337,40 @@ def main():
                     )
                     review.raise_for_status()
                     assert review.json()["metadata"]["local_ceiling"] == "STANDARD"
+                    # A different authenticated account cannot approve a challenge
+                    # already reviewed by the operator, even with the correct code.
+                    other_cookie = issue_panel_session(
+                        secret=secret,
+                        subject="unrelated-lab-account",
+                        ttl_seconds=600,
+                        scopes=("commandcore:read", "commandcore:standard"),
+                        auth_kind="oauth2-panel",
+                    )
+                    with httpx.Client(
+                        base_url=base,
+                        headers={"Origin": base},
+                        cookies={"commandcore_session": other_cookie},
+                        timeout=15,
+                    ) as other:
+                        assert other.post(
+                            "/api/enrollment/decision",
+                            json={
+                                "view_token": view,
+                                "code": code,
+                                "approve": True,
+                                "grant_to_me": True,
+                            },
+                        ).status_code in {400, 403, 404}
+                    wrong_code = ("A" if code[0] != "A" else "B") + code[1:]
+                    assert client.post(
+                        "/api/enrollment/decision",
+                        json={
+                            "view_token": view,
+                            "code": wrong_code,
+                            "approve": True,
+                            "grant_to_me": True,
+                        },
+                    ).status_code in {400, 403}
                     # Stop before approval, commit the signed claim through the
                     # transport fixture, and discard its response. The actual CLI
                     # must resume solely from its durable local pending identity.
@@ -864,6 +909,89 @@ def main():
                         child.terminate()
                     process.terminate()
                     psutil.wait_procs([process, *children], timeout=5)
+                    if uninstaller:
+                        # Remove only the fixture user's files, never the host's
+                        # privileged helper. The production --complete/root path
+                        # remains a separately tested acceptance gate.
+                        old_device_id = device_id
+                        stop(agent)
+                        agent = None
+                        subprocess.run(
+                            ["sh", uninstaller, "--remove-identity"],
+                            cwd=ROOT,
+                            env=env,
+                            check=True,
+                            capture_output=True,
+                            timeout=30,
+                        )
+                        assert not state.parent.exists()
+                        assert not (home / ".local/share/commandcore-agent").exists()
+                        assert not (home / ".local/bin/commandcore-agent").exists()
+                        enroll_log.seek(0)
+                        enroll_log.truncate()
+                        enroll_log.flush()
+                        enrolling = subprocess.Popen(
+                            enrollment_command,
+                            cwd=ROOT,
+                            env=env,
+                            stdout=enroll_log,
+                            stderr=subprocess.STDOUT,
+                        )
+                        transcript = eventually(
+                            lambda: (
+                                text
+                                if "Waiting for approval" in (text := pending())
+                                else None
+                            )
+                        )
+                        view = re.search(r"/enroll/#([\w-]+)", transcript).group(1)
+                        code = re.search(
+                            r"Verification code:\s*([A-Z2-9]{4}-[A-Z2-9]{4})",
+                            transcript,
+                        ).group(1)
+                        client.post(
+                            "/api/enrollment/review", json={"view_token": view}
+                        ).raise_for_status()
+                        client.post(
+                            "/api/enrollment/decision",
+                            json={
+                                "view_token": view,
+                                "code": code,
+                                "approve": True,
+                                "grant_to_me": True,
+                            },
+                        ).raise_for_status()
+                        assert enrolling.wait(25) == 0
+                        enrolling = None
+                        device_id = json.loads(state.read_text())["device_id"]
+                        assert device_id != old_device_id
+                        agent = start_agent()
+                        eventually(online)
+                        selection = call("devices.select", {"device": device_id})[
+                            "selection_id"
+                        ]
+                        assert (
+                            call(
+                                "shell.exec",
+                                {"selection_id": selection, "command": "hostname"},
+                            )["stdout"].strip()
+                            == socket.gethostname()
+                        )
+                        client.post(
+                            "/api/managed-devices/" + device_id + "/revoke"
+                        ).raise_for_status()
+                        stop(agent)
+                        agent = None
+                        subprocess.run(
+                            ["sh", uninstaller, "--remove-identity"],
+                            cwd=ROOT,
+                            env=env,
+                            check=True,
+                            capture_output=True,
+                            timeout=30,
+                        )
+                        assert not state.parent.exists()
+                        assert not (home / ".local/share/commandcore-agent").exists()
                 print(
                     json.dumps(
                         {
@@ -873,6 +1001,9 @@ def main():
                             "identity_provider": "disposable JWT/JWKS fixture; not Auth0/ChatGPT",
                             "local_key": True,
                             "explicit_grant": True,
+                            "wrong_code_denied": True,
+                            "unrelated_account_approval_denied": True,
+                            "scoped_uninstall_and_reenroll": bool(uninstaller),
                             "single_use": True,
                             "lost_claim_response_recovery": True,
                             "outbound_websocket": True,
@@ -897,6 +1028,8 @@ def main():
                             "revocation_preserves_local_workload": True,
                             "revoke_visibility": True,
                             "platform": sys.platform,
+                            "architecture": platform.machine(),
+                            "agent_version": native_version if installer else None,
                         },
                         indent=2,
                     )

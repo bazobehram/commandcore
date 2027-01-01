@@ -1,0 +1,127 @@
+name: Device Lab - signed Linux onboarding
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ci-device-onboarding.yml'
+      - 'scripts/device_lab_onboarding.py'
+      - 'scripts/enrollment_smoke.py'
+      - 'tests/test_device_lab_onboarding.py'
+      - 'install/linux.sh'
+      - 'install/uninstall-linux.sh'
+      - 'agent/rust/**'
+      - 'apps/server/commandcore_server/**'
+      - 'VERSION'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ci-device-onboarding.yml'
+      - 'scripts/device_lab_onboarding.py'
+      - 'scripts/enrollment_smoke.py'
+      - 'tests/test_device_lab_onboarding.py'
+      - 'install/linux.sh'
+      - 'install/uninstall-linux.sh'
+      - 'agent/rust/**'
+      - 'apps/server/commandcore_server/**'
+      - 'VERSION'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-onboarding-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-onboarding:
+    name: Signed installer and enrollment (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, os: '24.04', arch: x86_64}
+          - {runner: ubuntu-24.04-arm, os: '24.04', arch: arm64}
+          - {runner: ubuntu-26.04, os: '26.04', arch: x86_64}
+          - {runner: ubuntu-26.04-arm, os: '26.04', arch: arm64}
+    env:
+      LAB_OS: ${{ matrix.os }}
+      LAB_ARCH: ${{ matrix.arch }}
+      LAB_RUNNER: ${{ matrix.runner }}
+      COMMANDCORE_ENROLLMENT_AGENT_BIN: ${{ github.workspace }}/agent/rust/target/release/commandcore-agent-rust
+      COMMANDCORE_ENROLLMENT_INSTALLER: ${{ github.workspace }}/install/linux.sh
+      COMMANDCORE_ENROLLMENT_UNINSTALLER: ${{ github.workspace }}/install/uninstall-linux.sh
+      PYTHONPATH: apps/server:agent
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install isolated test dependencies
+        run: python -m pip install -e . -e ./agent
+      - name: Build pinned candidate Agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          fi
+          CHANNEL=$(python -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text())["toolchain"]["channel"])')
+          export RUSTUP_HOME="${RUNNER_TEMP}/cc-rustup"
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup run "$CHANNEL" cargo build --locked --release --manifest-path agent/rust/Cargo.toml
+      - name: Real installer, enrollment approval, permission checks and scoped uninstall/re-enroll
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/enrollment_smoke.py > "$RUNNER_TEMP/onboarding.json"
+      - name: Validate and record exact onboarding evidence
+        if: always()
+        env:
+          LAB_STATUS: ${{ job.status }}
+        shell: bash
+        run: python scripts/device_lab_onboarding.py record
+      - name: Upload versioned onboarding evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: device-lab-onboarding-${{ matrix.runner }}
+          path: ${{ runner.temp }}/onboarding-evidence.json
+          if-no-files-found: error
+          retention-days: 14
+
+  unsupported-installer:
+    name: Current installer minimum (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-22.04, arch: x86_64}
+          - {runner: ubuntu-22.04-arm, arch: arm64}
+    env:
+      LAB_OS: '22.04'
+      LAB_ARCH: ${{ matrix.arch }}
+      LAB_RUNNER: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify unsupported install fails before touching local identity
+        run: python3 scripts/device_lab_onboarding.py minimum
+      - name: Upload minimum-version evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: device-lab-onboarding-${{ matrix.runner }}-minimum
+          path: ${{ runner.temp }}/onboarding-evidence.json
+          if-no-files-found: error
+          retention-days: 14
