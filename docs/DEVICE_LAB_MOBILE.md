@@ -1,0 +1,26 @@
+# Android and macOS Device Lab
+
+This bounded, read-only GitHub Actions workflow is separate from preview
+publication. It tests a debug Android APK and unsigned macOS candidates
+built from the exact workflow commit; no production credentials, signing
+keys, personal machines or live API are used.
+
+Android API 26, 30, 33, 35, and 36 (x86_64 emulators): install the actual
+APK, launch its UI, verify fresh Standard ceiling and optional permissions
+not granted, select Read Only, restart and verify persisted identity and
+profile, reject malformed server input, uninstall and reinstall with a fresh
+identity. This is first-run UI evidence, not proof of remote enrollment,
+Android ARM phones, real permission grant/denial dialogs, foreground-service
+survival, OEM battery restrictions, or production APK signing.
+
+macOS 15/26 Intel and Apple Silicon: local candidate installation, real
+device-initiated enrollment against a disposable localhost server, LaunchAgent
+bootstrap, MCP file read/write and shell, READ_ONLY and FULL_CONTROL-ceiling
+rejections, actual LaunchAgent process replacement and MCP reconnection,
+revocation, and scoped uninstall. No notarization, TCC/GUI permissions,
+privileged helper or machine reboot claim. A missing GUI launchd domain or
+unsupported runtime is a failed/not-tested gate, not support.
+
+Each job emits a JSON evidence artifact including source commit, exact
+observed platform/version/architecture, candidate digest and completed
+checks. No evidence is considered PASS without the actual job and checks.
