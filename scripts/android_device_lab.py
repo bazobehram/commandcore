@@ -40,7 +40,7 @@ def verify_emulator(serials: str, qemu: str) -> bool:
     return devices == [SERIAL] and qemu == "1"
 
 
-def wait_for(fn, timeout=40):
+def wait_for(fn, timeout=40, *, observation="UI or device observation"):
     until = time.monotonic() + timeout
     while time.monotonic() < until:
         try:
@@ -50,12 +50,16 @@ def wait_for(fn, timeout=40):
         except (subprocess.SubprocessError, ET.ParseError):
             pass
         time.sleep(1)
-    raise RuntimeError("UI or device observation timed out")
+    raise RuntimeError(f"{observation} timed out")
 
 
 def nodes():
-    adb("shell", "uiautomator", "dump", "/sdcard/cc-lab.xml")
-    return ET.fromstring(adb("shell", "cat", "/sdcard/cc-lab.xml")).iter("node")
+    # Some Android builds report a dump error without a nonzero exit code.
+    # Never treat the previous successful dump as a new observation.
+    path = "/sdcard/cc-lab.xml"
+    adb("shell", "rm", "-f", path)
+    adb("shell", "uiautomator", "dump", path)
+    return ET.fromstring(adb("shell", "cat", path)).iter("node")
 
 
 def find(label: str, *, prefix=False):
@@ -105,9 +109,57 @@ def prefs():
     return hashlib.sha256(public.encode()).hexdigest(), items.get("ceiling", "STANDARD")
 
 
+def focus_category(window_dump: str) -> str:
+    # Return only a fixed category, not activity details or UI text.
+    current = re.search(r"mCurrentFocus=.*?\s([\w.]+)/", window_dump)
+    package = current.group(1) if current else ""
+    if package == PKG:
+        return "agent"
+    if package == "com.android.systemui":
+        return "system_ui"
+    if "permissioncontroller" in package:
+        return "permission_controller"
+    if "launcher" in package:
+        return "launcher"
+    return "other" if package else "unknown"
+
+
+def failure_diagnostics() -> dict:
+    # Bounded read-only diagnostics, on the verified disposable emulator only.
+    # No raw dumps, preferences, UI text, or logcat enter the report.
+    diagnostics = {}
+    for name, probe in (
+        ("focus", lambda: focus_category(adb("shell", "dumpsys", "window"))),
+        (
+            "agent_process_running",
+            lambda: bool(adb("shell", "pidof", PKG, check=False)),
+        ),
+        ("not_enrolled_visible", lambda: find("NOT ENROLLED") is not None),
+    ):
+        try:
+            diagnostics[name] = probe()
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            subprocess.SubprocessError,
+            ET.ParseError,
+        ):
+            diagnostics[name] = "unavailable"
+    return diagnostics
+
+
 def launch():
-    adb("shell", "am", "start", "-W", "-n", ACTIVITY)
-    wait_for(lambda: find("NOT ENROLLED") is not None)
+    result = adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+    if "Error:" in result or "Status: timeout" in result:
+        raise RuntimeError("Android activity launch did not complete")
+    # Account for slow first-run UI on a busy hosted emulator, but never
+    # convert an unobserved UI into a pass.
+    wait_for(
+        lambda: find("NOT ENROLLED") is not None,
+        timeout=90,
+        observation="NOT ENROLLED screen",
+    )
 
 
 def main() -> int:
@@ -140,10 +192,14 @@ def main() -> int:
         safe = True
         adb("shell", "wm", "size", "1080x1920")
         adb("shell", "wm", "density", "240")
+        # Wake/dismiss only the disposable test emulator before first launch.
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
         adb("shell", "input", "keyevent", "82")
+        adb("shell", "wm", "dismiss-keyguard", check=False)
+        report["phase"] = "first_install_and_launch"
         assert "Success" in adb("install", "-t", str(apk))
         launch()
-        key, ceiling = wait_for(prefs)
+        key, ceiling = wait_for(prefs, observation="local agent identity")
         assert ceiling == "STANDARD"
         package = adb("shell", "dumpsys", "package", PKG)
         version = re.search(r"versionName=([^\s]+)", package).group(1)
@@ -173,14 +229,16 @@ def main() -> int:
         assert find("Enable Screen Control") is not None
         report["version"] = version
         report["checks"]["fresh_install_default_standard_no_optional_grants"] = True
+        report["phase"] = "read_only_and_restart"
         tap("READ_ONLY (", prefix=True)
-        wait_for(lambda: prefs()[1] == "READ_ONLY")
+        wait_for(lambda: prefs()[1] == "READ_ONLY", observation="READ_ONLY policy")
         adb("shell", "am", "force-stop", PKG)
         launch()
         assert prefs() == (key, "READ_ONLY")
         report["checks"]["local_identity_and_read_only_survive_restart"] = True
         # Verify the real app refuses malformed server input before it can
         # contact any external server. Do not tap until the input is exact.
+        report["phase"] = "invalid_server_refusal"
         tap("https://commandcore.app")
         adb("shell", "input", "keyevent", "123")
         adb("shell", "input", "keyevent", *["67"] * 40)
@@ -192,6 +250,7 @@ def main() -> int:
         wait_for(lambda: find("Enrollment error:", prefix=True) is not None)
         assert prefs()[0] == key
         report["checks"]["invalid_server_denied_without_enrollment"] = True
+        report["phase"] = "uninstall_and_reinstall"
         assert "Success" in adb("uninstall", PKG)
         assert not adb("shell", "pm", "path", PKG, check=False)
         assert "Success" in adb("install", "-t", str(apk))
@@ -200,6 +259,7 @@ def main() -> int:
         assert new_key != key and new_ceiling == "STANDARD"
         report["checks"]["uninstall_reinstall_new_identity"] = True
         report["status"] = "PASS"
+        report["phase"] = "complete"
     except (
         AssertionError,
         OSError,
@@ -210,6 +270,8 @@ def main() -> int:
         ET.ParseError,
     ) as exc:
         report["reason"] = type(exc).__name__ + ": " + str(exc)[:300]
+        if safe:
+            report["diagnostics"] = failure_diagnostics()
     finally:
         if safe:
             adb("uninstall", PKG, check=False)
