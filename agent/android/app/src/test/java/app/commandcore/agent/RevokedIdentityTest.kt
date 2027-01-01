@@ -1,12 +1,15 @@
 package app.commandcore.agent
 
-import com.sun.net.httpserver.HttpServer
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.net.InetSocketAddress
+import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -29,35 +32,37 @@ class RevokedIdentityTest {
         val statuses = CopyOnWriteArrayList<String>()
         val decided = CountDownLatch(1)
         val retry = CountDownLatch(2)
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/agent") { ex ->
-            attempts.incrementAndGet()
-            ex.sendResponseHeaders(handshakeCode, -1)
-            ex.close()
-            retry.countDown()
-        }
-        server.createContext("/api/agent/identity-status") { ex ->
-            probes.incrementAndGet()
-            authHeaders.add(ex.requestHeaders.getFirst("Authorization").orEmpty())
-            if (statusCode == 302) {
-                ex.responseHeaders.add("Location", "/redirected")
-            }
-            val bytes = statusBody.toByteArray(Charsets.UTF_8)
-            ex.sendResponseHeaders(statusCode, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
-        }
         val redirects = AtomicInteger()
-        server.createContext("/redirected") { ex ->
-            redirects.incrementAndGet()
-            ex.sendResponseHeaders(500, -1)
-            ex.close()
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/agent" -> {
+                        attempts.incrementAndGet()
+                        retry.countDown()
+                        MockResponse().setResponseCode(handshakeCode)
+                    }
+                    "/api/agent/identity-status" -> {
+                        probes.incrementAndGet()
+                        authHeaders.add(request.getHeader("Authorization").orEmpty())
+                        val response = MockResponse().setResponseCode(statusCode).setBody(statusBody)
+                        if (statusCode == 302) response.setHeader("Location", "/redirected")
+                        response
+                    }
+                    "/redirected" -> {
+                        redirects.incrementAndGet()
+                        MockResponse().setResponseCode(500)
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         val kp = ProtocolV1.generateKeyPair()
         val client = AgentSocketClient(
             DeviceIdentity(
                 "fixture-device", "fixture-credential", kp.privateSeedB64,
-                kp.publicKeyB64, "ws://127.0.0.1:${server.address.port}/agent",
+                kp.publicKeyB64, "ws://127.0.0.1:${server.port}/agent",
             ),
             SandboxFs(tempFolder.newFolder()),
             object : DeviceTelemetryProvider {
@@ -87,7 +92,7 @@ class RevokedIdentityTest {
             assertEquals("Identity-status redirects must never be followed", 0, redirects.get())
         } finally {
             client.disconnect()
-            server.stop(0)
+            server.shutdown()
         }
     }
 
