@@ -75,6 +75,11 @@ final class Review {
     }
 
     static Review prepare(String raw, String pairedDevice, String pairedAudience, long now) throws Exception {
+        return prepareForRequest(raw, pairedDevice, pairedAudience, null, now);
+    }
+
+    static Review prepareForRequest(String raw, String pairedDevice, String pairedAudience,
+                                    String expectedExecutionId, long now) throws Exception {
         if (!validPair(pairedDevice, pairedAudience) || now <= 0
             || validated(raw).getBytes(StandardCharsets.UTF_8).length > 32768) throw new IllegalArgumentException("Invalid pairing or request size");
         Map<String,Object> p;
@@ -86,6 +91,7 @@ final class Review {
         if (!p.keySet().equals(Set.of("execution_id","device_id","audience","tool","arguments","proposal_expires_at"))
             || !(p.get("execution_id") instanceof String)
             || !UUID.matcher((String)p.get("execution_id")).matches()
+            || (expectedExecutionId != null && !expectedExecutionId.equals(p.get("execution_id")))
             || !pairedDevice.equals(p.get("device_id")) || !pairedAudience.equals(p.get("audience"))
             || !"shell.exec".equals(p.get("tool")) || !(p.get("proposal_expires_at") instanceof Long)
             || !(p.get("arguments") instanceof Map)) throw new IllegalArgumentException("Recipient or request mismatch");

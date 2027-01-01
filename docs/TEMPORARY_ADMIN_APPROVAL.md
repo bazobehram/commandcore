@@ -152,7 +152,12 @@ persistent permission profile. No new production activation is implied.
   native human-only host confirmation can be used only if independently
   verifiable by the local privileged helper. Until then, the card opens the
   review handoff and requires the separate signer. No implicit permission switch.
-  Test real hosts with/without MCP Apps support.
+  Test real hosts with/without MCP Apps support. The Android source now
+  validates exact review-link origin and request ID against independently
+  paired identity, including returned proposal ID. The offline application
+  does not yet receive links or connect to a server. Register a distinct
+  native OAuth public client and verified App Link for the signed companion;
+  no hosted page or MCP client may possess the signing key.
 - [ ] Signed Linux helper and native Agent rollout, independent local owner-key
   provisioning and signed upgrade/rollback. Keep feature disabled until actual
   disposable-device acceptance.

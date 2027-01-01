@@ -10,7 +10,11 @@ The pilot allows a human to independently enter the trusted device UUID
 and HTTPS controller origin, create an Ed25519 key, export only the public
 key, paste the exact queued proposal, inspect the exact escaped signed
 payload, and confirm one bounded operation using strong biometrics.
-The signer does not dispatch it. The resulting one-use envelope is valid
+The signer does not dispatch it. The source also includes a strict review-link
+binding primitive for a future authenticated native transport: exact paired
+HTTPS origin, canonical execution UUID, fixed API paths, and equality of the
+returned proposal ID before generating review bytes. It does not register an
+App Link, request Internet access, or accept an OAuth callback. The resulting one-use envelope is valid
 for at most 60 seconds and must be relayed through the independent approver
 client. Local Deny clears the review; server denial remains a distinct request.
 
