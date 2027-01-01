@@ -24,3 +24,11 @@ unsupported runtime is a failed/not-tested gate, not support.
 Each job emits a JSON evidence artifact including source commit, exact
 observed platform/version/architecture, candidate digest and completed
 checks. No evidence is considered PASS without the actual job and checks.
+
+Android API 35 has two independent fresh-emulator jobs; both must pass. Native display geometry is configured before boot, and the test waits for an interactive window before installing. This tests the emulator-readiness hypothesis without skipping or retrying any application assertion. Failures record bounded window-focus and resumed-activity classifications separately. A running process alone never counts as a UI pass.
+
+The emulator must also answer a framework package-manager query before install. APK installation/reinstallation uses a single bounded 180-second operation (other adb calls retain the 45-second default); install, launch and reinstall phases are recorded separately. No failed operation is retried to turn it into a pass.
+
+An intermittent API 35 first-launch timeout persisted despite native display and package-manager readiness. The lab now records bounded classifications of the actual launch, UI dump outcomes, candidate-node counts and expected-label booleans, and candidate-window surface/draw state. Raw window dumps, UI hierarchies and logs are not published. A label is accepted only in the candidate package. This is diagnostic evidence, not a claim that the intermittent issue is fixed.
+
+To distinguish foreground instability from app UI defects, the runner recognizes fixed overlay/launcher categories, waits for the actual launcher before installing, and avoids sending legacy MENU to modern unlocked launchers. The first-run label and two permission controls are observed together in a single candidate hierarchy. Individual assertions have specific messages. A first-launch failure may include a PNG of the fresh disposable test emulator, before any enrollment or external account action (no customer screens or credentials); no raw XML or window dumps are stored. This evidence does not establish a product defect or promise that the flake is resolved.
