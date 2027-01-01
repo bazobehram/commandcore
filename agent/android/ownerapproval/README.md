@@ -40,3 +40,5 @@ PKCE transport, durable request state, revocation, and a signed disposable
 Linux helper end-to-end test are all required before a release with actual
 admin approval. Existing operating-system and account permission limits remain
 unchanged.
+
+The standalone `ApprovalPkce` protocol candidate pins separately provisioned HTTPS issuer, authorization and token endpoints, exact registered HTTPS callback and target, uses S256 and random state, requests only `commandcore:owner-approval`, consumes a matching callback once, and bounds the exchange lifetime. It does not launch a system browser, exchange a token, register an OAuth client, accept an external intent, or enable network permissions. Native transport must be wired and verified separately with the independently signed companion. Do not pass credentials to the MCP requester or to the managed device.
