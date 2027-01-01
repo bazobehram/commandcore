@@ -26,6 +26,12 @@ from .mcp_task_ledger import UITaskLedger
 from .mcp_ui_diagnostics import record_ui_resource_request
 from .metrics import Metrics
 from .models import Principal
+from .owner_job_mcp import (
+    APPROVAL_DEFINITIONS,
+    APPROVAL_TOOL_NAMES,
+    APPROVAL_UI_URI,
+    OwnerJobMCP,
+)
 from .shell_receipt import SHELL_UI_URI, build_shell_card
 from .tools import (
     DEVICE_TOOLS,
@@ -735,7 +741,9 @@ class MCPHandler:
         definitions: list[dict[str, Any]] | None = None,
         name: str = "commandcore",
         icons: list[dict[str, Any]] | None = None,
+        owner_job_mcp: OwnerJobMCP | None = None,
     ):
+        self.owner_job_mcp = owner_job_mcp
         self.tools = tools
         self.metrics = metrics
         self.server_version = server_version
@@ -800,6 +808,15 @@ class MCPHandler:
                 ),
             )
         raw_definitions = [dict(x) for x in raw_definitions]
+        if owner_job_mcp is not None:
+            raw_definitions.extend(APPROVAL_DEFINITIONS)
+            for approval_name in APPROVAL_TOOL_NAMES:
+                self.ui_specs[approval_name] = (
+                    APPROVAL_UI_URI,
+                    COMMANDCORE_UI_MIME,
+                    "owner-approval-card.html",
+                    "CommandCore one-time administrator approval",
+                )
         original_watch = next(
             (x for x in raw_definitions if x["name"] == "commandcore.watch"), None
         )
@@ -1039,6 +1056,19 @@ class MCPHandler:
         self.name = name
         self.icons = icons
 
+    def _can_request_approval(self, principal):
+        return self.owner_job_mcp is not None and self.owner_job_mcp.authorized(
+            principal
+        )
+
+    def _visible_definitions(self, principal):
+        eligible = self._can_request_approval(principal)
+        return [
+            tool
+            for tool in self.definitions
+            if tool["name"] not in APPROVAL_TOOL_NAMES or eligible
+        ]
+
     async def handle(self, request: Request, principal: Principal) -> JSONResponse:
         self.metrics.inc("commandcore_mcp_requests_total")
         try:
@@ -1216,6 +1246,11 @@ class MCPHandler:
                                     "openai/widgetHeightHint": 520,
                                 }
                                 if uri == TIMELINE_UI_URI
+                                else {
+                                    "openai/widgetMinFrameHeight": 1,
+                                    "openai/widgetHeightHint": 230,
+                                }
+                                if uri == APPROVAL_UI_URI
                                 else {}
                             ),
                             "ui": {
@@ -1251,6 +1286,9 @@ class MCPHandler:
                     }
                     for uri, spec in self.ui_resources.items()
                     if uri in active_uris
+                    and (
+                        uri != APPROVAL_UI_URI or self._can_request_approval(principal)
+                    )
                 ]
             }
             return _rpc_result(req_id, _modernize(method, result) if modern else result)
@@ -1264,7 +1302,10 @@ class MCPHandler:
                 self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_error(req_id, -32602, "resources/read requires params.uri")
             spec = self.ui_resources.get(uri_input)
-            if spec is None:
+            if spec is None or (
+                uri_input == APPROVAL_UI_URI
+                and not self._can_request_approval(principal)
+            ):
                 self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_error(req_id, -32002, "Unknown UI resource")
             uri, mime, asset, _title = spec
@@ -1279,6 +1320,10 @@ class MCPHandler:
                             web_asset(asset).read_text(encoding="utf-8")
                         )
                         if uri in OPERATION_UI_URIS
+                        else self.owner_job_mcp.render_card(
+                            web_asset(asset).read_text(encoding="utf-8")
+                        )
+                        if uri == APPROVAL_UI_URI and self.owner_job_mcp is not None
                         else web_asset(asset).read_text(encoding="utf-8"),
                         "_meta": {
                             **(
@@ -1309,6 +1354,11 @@ class MCPHandler:
                                     "openai/widgetHeightHint": 520,
                                 }
                                 if uri == TIMELINE_UI_URI
+                                else {
+                                    "openai/widgetMinFrameHeight": 1,
+                                    "openai/widgetHeightHint": 230,
+                                }
+                                if uri == APPROVAL_UI_URI
                                 else {}
                             ),
                             "ui": {
@@ -1352,7 +1402,7 @@ class MCPHandler:
             return _rpc_result(req_id, _modernize(method, result) if modern else result)
 
         if method == "tools/list":
-            result = {"tools": self.definitions}
+            result = {"tools": self._visible_definitions(principal)}
             return _rpc_result(
                 req_id,
                 _with_server_info(
@@ -1375,7 +1425,9 @@ class MCPHandler:
             if not isinstance(name, str):
                 self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_error(req_id, -32602, "tools/call requires params.name")
-            if name not in {tool["name"] for tool in self.definitions}:
+            if name not in {
+                tool["name"] for tool in self._visible_definitions(principal)
+            }:
                 self.metrics.inc("commandcore_mcp_errors_total")
                 return _rpc_result(
                     req_id,
@@ -1396,7 +1448,11 @@ class MCPHandler:
                 from .auth import STANDARD_SCOPE, scope_allows
 
                 granted_scopes = getattr(principal, "scopes", frozenset())
-                required = self.tools._required_scope(name)
+                required = (
+                    STANDARD_SCOPE
+                    if name in APPROVAL_TOOL_NAMES
+                    else self.tools._required_scope(name)
+                )
                 if (
                     name == "activity.feed"
                     and bool(args.get("include_details"))
@@ -1466,7 +1522,11 @@ class MCPHandler:
                     and self.scope_challenge is not None
                     and any(tool["name"] == name for tool in TOOL_DEFINITIONS)
                 ):
-                    required = self.tools._required_scope(name)
+                    required = (
+                        STANDARD_SCOPE
+                        if name in APPROVAL_TOOL_NAMES
+                        else self.tools._required_scope(name)
+                    )
                     # Preserve operation receipts and other tool metadata when
                     # asking MCP clients to request a narrower missing scope.
                     result.setdefault("_meta", {})["mcp/www_authenticate"] = [
@@ -1519,6 +1579,9 @@ class MCPHandler:
         if name in RECEIPT_TOOLS:
             payload = dict(payload, _ui_receipt=_cc_receipt(name, payload))
         result = _tool_result(payload, modern)
+        if name in APPROVAL_TOOL_NAMES and isinstance(payload.get("message"), str):
+            # Text-only MCP hosts get the same safe pending/status and review link.
+            result["content"] = [{"type": "text", "text": payload["message"]}]
         # A host may still render the tool descriptor, so retain a bounded
         # standalone fallback. Do not request another view for a tracked step.
         if not tracked and spec and spec[0] in self.ui_resources:
@@ -1591,6 +1654,10 @@ class MCPHandler:
             return False
 
     async def _call_tools(self, principal, name, args, host_session):
+        if name in APPROVAL_TOOL_NAMES:
+            if not self._can_request_approval(principal):
+                raise ToolError("unknown_tool", "Tool unavailable on this MCP surface")
+            return await self.owner_job_mcp.call(principal, name, args)
         if name == "commandcore.finish":
             owner, tag = self._task_context(principal, args, host_session)
             return {

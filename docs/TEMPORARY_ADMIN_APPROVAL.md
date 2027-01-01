@@ -98,7 +98,7 @@ arguments private and never place proposal bodies in URLs or public audit logs.
 For disposable testing, the existing independently operated local signer can
 use --proposal instead of --request. It requires independently supplied device
 and audience pins, reviews the exact operation and signs the proposal execution
-ID with a maximum 60-second lifetime. A separate fixture-only responsive approval preview is in apps/owner-approval-preview. It uses synthetic recipients and ephemeral test keys, no network, and signs only the exact displayed bytes once. It is not bundled into the Workspace or a real owner signer.
+ID with a maximum 60-second lifetime. A separate fixture-only responsive approval preview is in tests/fixtures/owner-approval-preview. It uses synthetic recipients and ephemeral test keys, no network, and signs only the exact displayed bytes once. It is not bundled into the Workspace or a real owner signer.
 
 ## Cross-platform authorization contract
 
@@ -142,10 +142,17 @@ persistent permission profile. No new production activation is implied.
   independently verified recipient/device binding, review of exact operation, and
   owner-controlled revocation. Do not reuse managed Agent keys or trust a signing
   UI that an untrusted controller can replace.
-- [ ] Workspace/MCP request status and mobile-friendly approval link; the user must
-  be able to approve from away from home without contacting a local sudo prompt.
-  Add explicit eligibility, failure, expiry and denied feedback. No implicit
-  permission switch.
+- [x] Pilot-only compact MCP request, status and requester cancellation card with
+  host light/dark theme and readable structured/text fallback. The request tool
+  does not authorize or execute anything. Review opens an exact-request HTTPS
+  handoff, not the Workspace dashboard; no approval is represented by clicking
+  the card, an elicitation response or ordinary chat text.
+- [ ] Pair the independent signer and make direct authenticated request review
+  available from the phone (verified app link and exact operation binding). A
+  native human-only host confirmation can be used only if independently
+  verifiable by the local privileged helper. Until then, the card opens the
+  review handoff and requires the separate signer. No implicit permission switch.
+  Test real hosts with/without MCP Apps support.
 - [ ] Signed Linux helper and native Agent rollout, independent local owner-key
   provisioning and signed upgrade/rollback. Keep feature disabled until actual
   disposable-device acceptance.

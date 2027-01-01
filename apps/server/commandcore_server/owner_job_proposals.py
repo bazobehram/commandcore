@@ -211,6 +211,24 @@ class OwnerJobProposals:
                 return {"execution_id": execution_id, "status": terminal[2]}
             raise ValueError("proposal unavailable")
 
+    def approver_pending(
+        self, *, owner: str, approver_client: str, now: int | None = None
+    ):
+        now = int(time.time()) if now is None else now
+        with self._lock:
+            self._expire(now)
+            return [
+                {
+                    "execution_id": p.execution_id,
+                    "device_id": p.device_id,
+                    "tool": "shell.exec",
+                    "proposal_expires_at": p.expires_at,
+                    "status": "pending",
+                }
+                for p in self._pending.values()
+                if (p.owner, p.approver_client) == (owner, approver_client)
+            ][:MAX_PENDING]
+
     def preview(
         self,
         *,
@@ -248,6 +266,25 @@ class OwnerJobProposals:
             ):
                 raise ValueError("proposal unavailable")
             self._retire(proposal, "denied", now)
+
+    def cancel(
+        self,
+        *,
+        owner: str,
+        requester_client: str,
+        execution_id: str,
+        now: int | None = None,
+    ):
+        now = int(time.time()) if now is None else now
+        with self._lock:
+            self._expire(now)
+            proposal = self._pending.get(execution_id)
+            if proposal is None or (proposal.owner, proposal.requester_client) != (
+                owner,
+                requester_client,
+            ):
+                raise ValueError("proposal unavailable")
+            self._retire(proposal, "cancelled", now)
 
     def consume(
         self,

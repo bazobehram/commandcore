@@ -136,8 +136,12 @@ fn owner_job_policy_supported(policy: &Value) -> bool {
             "owner_job_authorization_required",
             "temporary_owner_job_authorization_enabled",
         ]
-            .iter()
-            .all(|field| policy.get(*field).is_none_or(|value| value == &json!(false)))
+        .iter()
+        .all(|field| {
+            policy
+                .get(*field)
+                .is_none_or(|value| value == &json!(false))
+        })
 }
 
 pub fn sign_privileged_probe_reply(

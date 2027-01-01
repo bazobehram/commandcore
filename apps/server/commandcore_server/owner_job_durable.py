@@ -156,7 +156,7 @@ class SQLiteOwnerJobProposals:
                         "CREATE TABLE proposals (execution_id TEXT PRIMARY KEY, owner TEXT NOT NULL,"
                         " requester_client TEXT NOT NULL, approver_client TEXT, device_id TEXT,"
                         " audience TEXT, expires_at INTEGER NOT NULL, nonce BLOB, ciphertext BLOB,"
-                        " state TEXT NOT NULL CHECK(state IN ('pending','denied','expired','submitted')),"
+                        " state TEXT NOT NULL CHECK(state IN ('pending','denied','expired','submitted','cancelled')),"
                         " terminal_expires INTEGER,"
                         " CHECK((state='pending' AND approver_client IS NOT NULL AND device_id IS NOT NULL"
                         " AND audience IS NOT NULL AND nonce IS NOT NULL AND ciphertext IS NOT NULL"
@@ -391,6 +391,27 @@ class SQLiteOwnerJobProposals:
             raise ValueError("proposal unavailable")
         return self._decode(row)
 
+    def approver_pending(self, *, owner, approver_client, now=None):
+        with self._transaction(now) as (conn, _):
+            entries = []
+            rows = conn.execute(
+                "SELECT * FROM proposals WHERE state='pending' AND owner=? AND approver_client=? "
+                "ORDER BY expires_at ASC, rowid ASC LIMIT ?",
+                (owner, approver_client, MAX_PENDING),
+            ).fetchall()
+            for row in rows:
+                p = self._decode(row)
+                entries.append(
+                    {
+                        "execution_id": p.execution_id,
+                        "device_id": p.device_id,
+                        "tool": "shell.exec",
+                        "proposal_expires_at": p.expires_at,
+                        "status": "pending",
+                    }
+                )
+            return entries
+
     def preview(self, *, owner, approver_client, execution_id, now=None):
         with self._transaction(now) as (conn, _):
             return self._get(conn, execution_id, owner, approver_client).preview()
@@ -399,6 +420,16 @@ class SQLiteOwnerJobProposals:
         with self._transaction(now) as (conn, current):
             p = self._get(conn, execution_id, owner, approver_client)
             self._retire(conn, p.execution_id, "denied", current)
+
+    def cancel(self, *, owner, requester_client, execution_id, now=None):
+        with self._transaction(now) as (conn, current):
+            row = conn.execute(
+                "SELECT execution_id FROM proposals WHERE execution_id=? AND owner=? AND requester_client=? AND state='pending'",
+                (execution_id, owner, requester_client),
+            ).fetchone()
+            if row is None:
+                raise ValueError("proposal unavailable")
+            self._retire(conn, execution_id, "cancelled", current)
 
     def consume(self, *, owner, approver_client, job, now=None):
         with self._transaction(now) as (conn, current):

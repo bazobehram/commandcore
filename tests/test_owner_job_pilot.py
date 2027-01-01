@@ -115,6 +115,7 @@ def setup(settings, *, fail=False, proposals=None):
             proposals=proposals,
         )
 
+    @app.get("/api/owner-jobs/proposals")
     @app.post("/api/owner-jobs/proposals")
     async def propose(request: Request):
         return await handle_temporary_proposal(
@@ -437,4 +438,33 @@ def test_durable_http_corrupted_record_fails_closed_without_reflecting_data(
         assert response.status_code == 503
         assert response.json() == {"error": "proposal_store_unavailable"}
         assert response.headers["cache-control"] == "no-store"
+    assert not calls
+
+
+def test_approver_inbox_is_redacted_and_isolated(settings, tmp_path):
+    settings = replace(settings, owner_job_temporary_pilot_enabled=True)
+    store = SQLiteOwnerJobProposals(tmp_path / "queue.sqlite", b"q" * 32)
+    client, calls = setup(settings, proposals=store)
+    requester = {"Authorization": "Bearer requester"}
+    approver = {"Authorization": "Bearer good"}
+    path = "/api/owner-jobs/proposals"
+    r = client.post(
+        path,
+        json={"arguments": {"command": "id -u", "timeout_ms": 1000}},
+        headers=requester,
+    )
+    assert r.status_code == 201 or r.status_code == 200, r.text
+    ident = r.json()["execution_id"]
+    for token in ("requester", "foreign", "wrong-client", "read", "bootstrap"):
+        assert client.get(
+            path, headers={"Authorization": "Bearer " + token}
+        ).status_code in (401, 403)
+    reply = client.get(path, headers=approver)
+    assert reply.status_code == 200, reply.text
+    assert [row["execution_id"] for row in reply.json()["proposals"]] == [ident]
+    assert "id -u" not in reply.text and "arguments" not in reply.text
+    store.cancel(
+        owner="alice", requester_client="requester-fixture", execution_id=ident
+    )
+    assert client.get(path, headers=approver).json()["proposals"] == []
     assert not calls

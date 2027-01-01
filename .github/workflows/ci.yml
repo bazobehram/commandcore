@@ -107,6 +107,10 @@ jobs:
         run: node tests/test_shell_widget_v25.cjs
       - name: V26 shell preview explanations and long-script regressions
         run: node tests/test_shell_widget_v26.cjs
+      - name: Administrator approval card and fixture regressions
+        run: |
+          node tests/test_owner_approval_card.cjs
+          node --test tests/fixtures/owner-approval-preview/review.test.mjs
       - name: Inline and expanded MCP widget regressions
         run: PYTHONPATH=apps/server python scripts/ui_smoke.py
 

@@ -237,6 +237,17 @@ async def handle_temporary_proposal(
     ):
         return _response(403, {"error": "forbidden"})
     try:
+        if request.method == "GET" and execution_id is None:
+            return _response(
+                200,
+                {
+                    "proposals": await asyncio.to_thread(
+                        proposals.approver_pending,
+                        owner=principal.subject,
+                        approver_client=principal.client_id,
+                    )
+                },
+            )
         if request.method == "GET":
             return _response(
                 200,

@@ -34,6 +34,7 @@ from .metrics import Metrics
 from .models import Principal
 from .owner_job_pilot import handle_pilot, handle_temporary_proposal, validate_pilot
 from .owner_job_durable import ProposalStoreUnavailable, build_owner_job_proposals
+from .owner_job_mcp import OwnerJobMCP
 from .private_owner import owner_allowed
 from .security import (
     audit_summary,
@@ -57,6 +58,11 @@ tools = ToolService(
     agents,
     settings.selection_ttl_seconds,
     public_base_url=settings.public_base_url,
+)
+owner_job_mcp = (
+    OwnerJobMCP(settings, tools, owner_job_proposals)
+    if owner_job_proposals is not None
+    else None
 )
 visible_tools = TOOL_DEFINITIONS
 visible_core_tools = CORE_TOOL_DEFINITIONS
@@ -102,6 +108,7 @@ mcp = MCPHandler(
     ),
     definitions=visible_tools,
     icons=branding_icons,
+    owner_job_mcp=owner_job_mcp,
 )
 oauth_verifier = (
     OAuthVerifier(
@@ -123,6 +130,7 @@ core_mcp = MCPHandler(
     definitions=visible_core_tools,
     name="CommandCore Core",
     icons=branding_icons,
+    owner_job_mcp=owner_job_mcp,
 )
 
 
@@ -1403,6 +1411,40 @@ async def inspect_device(
     }
 
 
+@app.get("/owner-approval", include_in_schema=False)
+async def owner_approval_handoff():
+    # Direct one-request handoff only. No cookie-based approval, signing,
+    # proposal retrieval or user information on this landing page.
+    if owner_job_mcp is None:
+        raise HTTPException(404, "not_found")
+    return HTMLResponse(
+        web_asset("owner-approval-handoff.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@app.get("/owner-approval.css", include_in_schema=False)
+async def owner_approval_styles():
+    if owner_job_mcp is None:
+        raise HTTPException(404, "not_found")
+    return Response(
+        web_asset("owner-approval-handoff.css").read_bytes(),
+        media_type="text/css",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/owner-approval.js", include_in_schema=False)
+async def owner_approval_script():
+    if owner_job_mcp is None:
+        raise HTTPException(404, "not_found")
+    return Response(
+        web_asset("owner-approval-handoff.js").read_bytes(),
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.post("/api/owner-jobs/relay")
 async def owner_job_pilot(request: Request):
     return await handle_pilot(
@@ -1414,6 +1456,7 @@ async def owner_job_pilot(request: Request):
     )
 
 
+@app.get("/api/owner-jobs/proposals", include_in_schema=False)
 @app.post("/api/owner-jobs/proposals", include_in_schema=False)
 async def owner_job_propose(request: Request):
     return await handle_temporary_proposal(
