@@ -108,7 +108,8 @@ final class ApprovalPkce {
         body.put("code_verifier", oneUseVerifier);
         // Auth server configuration, not a value obtained from the callback.
         body.put(config.targetParameter, config.target);
-        return new Exchange(config.token, form(body), monotonicMs);
+        return new Exchange(config.token, form(body), monotonicMs,
+            config.redirect.getScheme() + "://" + config.redirect.getRawAuthority());
     }
 
     synchronized void cancel() {
@@ -125,10 +126,12 @@ final class ApprovalPkce {
 
     static final class Exchange {
         final URI endpoint;
+        final String resourceOrigin;
         private String form;
         private final long issued;
-        private Exchange(URI endpoint, String form, long issued) {
+        private Exchange(URI endpoint, String form, long issued,String resourceOrigin) {
             this.endpoint = endpoint;
+            this.resourceOrigin = resourceOrigin;
             this.form = form;
             this.issued = issued;
         }

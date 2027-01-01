@@ -23,6 +23,7 @@ final class Review {
     final long issued;
     final long expires;
     private boolean used;
+    private boolean submissionClaimed;
 
     private Review(String payload, long issued, long expires) {
         this.payload = payload;
@@ -135,6 +136,12 @@ final class Review {
             else out.append(c);
         }
         return out.append('"').toString();
+    }
+
+    synchronized void claimSubmission(long now) {
+        if(!used || submissionClaimed || now<issued || now>=expires)
+            throw new IllegalStateException("Review not signed, expired or submission already attempted");
+        submissionClaimed=true;
     }
 
     synchronized String sign(byte[] seed, long now) {

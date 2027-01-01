@@ -1,6 +1,7 @@
 package app.commandcore.ownerapproval;
 
 import java.net.URI;
+import com.google.gson.JsonParser;
 import java.util.regex.Pattern;
 
 /** Exact-request link binding. This is not authentication or authorization. */
@@ -34,6 +35,16 @@ final class ReviewLink {
 
     URI relayEndpoint() {
         return URI.create(origin + "/api/owner-jobs/relay");
+    }
+
+    boolean matches(Review review) {
+        if(review==null)return false;
+        try {
+            var payload=JsonParser.parseString(review.payload).getAsJsonObject();
+            return device.equals(payload.get("device_id").getAsString())
+                && origin.equals(payload.get("audience").getAsString())
+                && executionId.equals(payload.get("execution_id").getAsString());
+        } catch(RuntimeException e) {return false;}
     }
 
     Review prepare(String authenticatedProposal, long now) throws Exception {
