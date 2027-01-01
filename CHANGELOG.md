@@ -33,6 +33,13 @@ The 0.9 release-candidate lineage includes historical private milestones.
 Dated entries below describe the state *at that time*, not every feature now
 available in the repository.
 
+## 0.9.7 — lifecycle fixes
+
+- Linux complete uninstall reports partial cleanup as a failure instead of claiming success when administrator cleanup fails.
+- Android stops retrying after authoritative confirmation that its enrolled identity was revoked; transient disconnects still retry.
+- Device Lab verifies permission changes, revocation and reinstall across selected Linux, Windows, macOS and Android targets. Physical Windows desktop and Android ARM64 acceptance remain separate. macOS FULL_CONTROL is not implemented.
+- No protocol or database migration changes are required by these fixes. Existing signed versions remain available for normal rollback. Android APK publication and native Linux/Windows signing are separate release gates.
+
 ## Unreleased
 
 ### Documentation and security
