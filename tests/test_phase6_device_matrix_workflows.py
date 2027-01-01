@@ -29,14 +29,14 @@ def test_ci_device_matrix_covers_linux_arm64_and_windows() -> None:
     assert re.search(r"(?m)^permissions:\n\s+contents:\s+read\b", raw)
     # Job-level `if:` must never reference `matrix.` (invalid in GitHub Actions)
     for match in re.finditer(r"(?m)^    if:\s*(.+)$", raw):
-        assert "matrix." not in match.group(1)
+        assert not re.search(r"(?<![\w-])matrix\.", match.group(1))
     for expected in (
         "linux-x86_64",
-        "ubuntu-24.04",
+        "ubuntu-24.04-x64",
         "linux-arm64",
-        "ubuntu-22.04-arm",
+        "ubuntu-22.04-arm64",
         "windows-x64",
-        "windows-latest",
+        "windows-server-2025-x64",
         "tests/device_matrix_runner.py",
         "if: always()",
         "timeout-minutes: 35",

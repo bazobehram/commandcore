@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/ci-device-matrix.yml"
+      - "scripts/device_lab_matrix.py"
+      - "tests/test_device_lab_matrix.py"
       - "tests/device_matrix_runner.py"
       - "tests/test_phase6_device_matrix_workflows.py"
       - "agent/rust/**"
@@ -19,18 +21,36 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/ci-device-matrix.yml"
+      - "scripts/device_lab_matrix.py"
+      - "tests/test_device_lab_matrix.py"
       - "tests/device_matrix_runner.py"
+      - "tests/test_phase6_device_matrix_workflows.py"
       - "agent/rust/**"
       - "install/**"
+      - "apps/server/commandcore_server/agent_gateway.py"
+      - "apps/server/commandcore_server/enrollment.py"
+      - "apps/server/commandcore_server/fleet.py"
+      - "apps/server/commandcore_server/permissions.py"
+      - "apps/server/commandcore_server/distribution.py"
+      - "apps/server/commandcore_server/update_policy.py"
       - "VERSION"
   workflow_dispatch:
     inputs:
       target:
-        description: "Device target to run (all, linux-x86_64, linux-arm64, windows-x64)"
+        description: "Select exact OS/CPU target, core baseline or all supported lifecycle fixtures"
         type: choice
         default: "all"
         options:
           - "all"
+          - "core"
+          - "ubuntu-22.04-x64"
+          - "ubuntu-24.04-x64"
+          - "ubuntu-26.04-x64"
+          - "ubuntu-22.04-arm64"
+          - "ubuntu-24.04-arm64"
+          - "ubuntu-26.04-arm64"
+          - "windows-server-2022-x64"
+          - "windows-server-2025-x64"
           - "linux-x86_64"
           - "linux-arm64"
           - "windows-x64"
@@ -58,32 +78,18 @@ jobs:
       include: ${{ steps.plan.outputs.include }}
       profile: ${{ steps.plan.outputs.profile }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Select matrix targets
         id: plan
         shell: bash
         env:
-          TARGET_FILTER: ${{ inputs.target || 'all' }}
+          TARGET_FILTER: ${{ inputs.target || (github.event_name == 'push' && 'all' || 'core') }}
           PROFILE_INPUT: ${{ inputs.permission_profile || 'STANDARD' }}
         run: |
           set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
-
-          all_targets = [
-              {"target": "linux-x86_64", "runs_on": "ubuntu-24.04", "is_windows": False},
-              {"target": "linux-arm64", "runs_on": "ubuntu-22.04-arm", "is_windows": False},
-              {"target": "windows-x64", "runs_on": "windows-latest", "is_windows": True},
-          ]
-          flt = os.environ.get("TARGET_FILTER", "all").strip() or "all"
-          selected = all_targets if flt == "all" else [t for t in all_targets if t["target"] == flt]
-          if not selected:
-              raise SystemExit(f"Unknown target filter: {flt}")
-          profile = os.environ.get("PROFILE_INPUT", "STANDARD").strip() or "STANDARD"
-          if profile not in ("STANDARD", "READ_ONLY"):
-              raise SystemExit(f"Unsupported profile: {profile}")
-          print("include=" + json.dumps(selected, separators=(",", ":")))
-          print("profile=" + profile)
-          PY
+          python3 scripts/device_lab_matrix.py plan --target "$TARGET_FILTER" --profile "$PROFILE_INPUT" >> "$GITHUB_OUTPUT"
 
   device-matrix:
     name: Device Matrix (${{ matrix.target }})
@@ -92,6 +98,7 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         include: ${{ fromJson(needs.plan-matrix.outputs.include) }}
     steps:
@@ -149,6 +156,30 @@ jobs:
           --mode matrix
           --report-json "${{ runner.temp }}/device-matrix-${{ matrix.target }}.json"
 
+      - name: Record exact Device Lab evidence
+        if: always()
+        env:
+          LAB_TARGET: ${{ matrix.target }}
+          LAB_PROFILE: ${{ needs.plan-matrix.outputs.profile }}
+          LAB_JOB_STATUS: ${{ job.status }}
+          LAB_LIFECYCLE: ${{ runner.temp }}/device-matrix-${{ matrix.target }}.json
+          LAB_EVIDENCE: ${{ runner.temp }}/device-lab/evidence.json
+        shell: bash
+        run: >-
+          python scripts/device_lab_matrix.py record
+          --target "$LAB_TARGET" --profile "$LAB_PROFILE"
+          --commit "$GITHUB_SHA" --job-status "$LAB_JOB_STATUS"
+          --lifecycle "$LAB_LIFECYCLE" --output "$LAB_EVIDENCE"
+
+      - name: Upload exact Device Lab evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: device-lab-evidence-${{ matrix.target }}
+          path: ${{ runner.temp }}/device-lab/evidence.json
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload device matrix verification report
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -163,3 +194,40 @@ jobs:
         shell: bash
         run: |
           rm -f "${RUNNER_TEMP}/device-matrix-${{ matrix.target }}.json" || true
+
+  summarize-matrix:
+    name: Device Lab compatibility evidence
+    needs: [plan-matrix, device-matrix]
+    if: always() && needs.plan-matrix.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Collect evidence from this run only
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        continue-on-error: true
+        with:
+          pattern: device-lab-evidence-*
+          path: ${{ runner.temp }}/device-lab-results
+          merge-multiple: false
+      - name: Fail closed on missing, failed, or mismatched results
+        env:
+          LAB_EXPECTED: ${{ needs.plan-matrix.outputs.include }}
+          LAB_PROFILE: ${{ needs.plan-matrix.outputs.profile }}
+          LAB_RESULTS: ${{ runner.temp }}/device-lab-results
+          LAB_SUMMARY: ${{ runner.temp }}/device-lab-summary.json
+        run: >-
+          python3 scripts/device_lab_matrix.py summary
+          --expected "$LAB_EXPECTED" --profile "$LAB_PROFILE"
+          --commit "$GITHUB_SHA" --reports "$LAB_RESULTS"
+          --output "$LAB_SUMMARY"
+      - name: Upload release-specific compatibility summary
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: device-lab-summary
+          path: ${{ runner.temp }}/device-lab-summary.json
+          retention-days: 30
+          if-no-files-found: warn
