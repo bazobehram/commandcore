@@ -88,7 +88,9 @@ try {
                     $report.simulated_signed_upgrade_success -eq $true -and
                     $report.uninstall_ownership_denial_matrix -eq $true -and
                     $report.signed_install_uninstall_cleanup -eq $true -and
-                    $report.real_scheduler_uninstall -eq $true
+                    $report.real_scheduler_uninstall -eq $true -and
+                    $report.complete_identity_removed -eq $true -and
+                    $report.fresh_signed_reinstall -eq $true
             }
             if (!$accepted) {
                 if (!$OnlyTask -and !$OnlyCredential -and $report.status -eq 'PASS') {
@@ -125,7 +127,7 @@ try {
                     Write-Output ('CI_WORKER_FAILURE_HINT:' + $report.hint)
                 }
                 if ($report.stage -eq 'real_task_uninstall' -and
-                    $report.real_task_phase -in @('preconditions', 'signed_reinstall', 'task_register', 'task_verify', 'uninstall', 'verify_cleanup')) {
+                    $report.real_task_phase -in @('preconditions', 'signed_reinstall', 'task_register', 'task_verify', 'uninstall', 'verify_cleanup', 'complete_reinstall', 'complete_task_register', 'complete_uninstall', 'complete_verify_cleanup', 'fresh_signed_reinstall')) {
                     Write-Output ('CI_REAL_TASK_PHASE:' + $report.real_task_phase)
                 }
                 if ($report.stage -eq 'upgrade_rollback_simulation') {

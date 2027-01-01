@@ -97,7 +97,39 @@ try {
         (Get-FileHash -LiteralPath $state -Algorithm SHA256).Hash -cne $stateHash) {
         throw 'Real Scheduled Task uninstall or identity preservation failed.'
     }
+    # Reinstall while the retained identity exists; require normal signed install.
+    $phase = 'complete_reinstall'
+    & $Installer -Server $Origin -NoEnroll -NoTask | Out-Null
+    if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $state -Algorithm SHA256).Hash -cne $stateHash) {
+        throw 'Signed reinstall lost the retained identity or marker.'
+    }
+    Set-Content -LiteralPath $launcher -Value '# disposable CI launcher' -NoNewline
+    $phase = 'complete_task_register'
+    Register-ScheduledTask -TaskName $name -Description $description -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -ErrorAction Stop | Out-Null
+    if (!(Test-OwnedFixtureTask (Get-ScheduledTask -TaskName $name -ErrorAction Stop))) {
+        throw 'Unexpected complete-uninstall fixture task.'
+    }
+    $phase = 'complete_uninstall'
+    & $Uninstaller -Complete | Out-Null
+    $phase = 'complete_verify_cleanup'
+    if ((Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) -or
+        (Test-Path -LiteralPath (Split-Path -Parent $root))) {
+        throw 'Complete uninstall left managed Agent, identity, or task remnants.'
+    }
+    $phase = 'fresh_signed_reinstall'
+    & $Installer -Server $Origin -NoEnroll -NoTask | Out-Null
+    if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or
+        (Test-Path -LiteralPath $state)) {
+        throw 'Fresh signed reinstall did not restore a clean unenrolled installation.'
+    }
+    & $Uninstaller -Complete | Out-Null
+    if ((Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) -or
+        (Test-Path -LiteralPath (Split-Path -Parent $root))) {
+        throw 'Fresh signed reinstall final cleanup failed.'
+    }
     @{status='PASS'; real_task_registered=$true; real_task_removed=$true;
+      complete_identity_removed=$true; fresh_signed_reinstall=$true;
       signed_files_removed=$true; disposable_identity_preserved=$true;
       gui_logon_tested=$false} | ConvertTo-Json -Compress
 } catch {
