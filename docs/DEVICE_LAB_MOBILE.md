@@ -24,3 +24,5 @@ unsupported runtime is a failed/not-tested gate, not support.
 Each job emits a JSON evidence artifact including source commit, exact
 observed platform/version/architecture, candidate digest and completed
 checks. No evidence is considered PASS without the actual job and checks.
+
+Android API 35 has two independent fresh-emulator jobs; both must pass. Native display geometry is configured before boot, and the test waits for an interactive window before installing. This tests the emulator-readiness hypothesis without skipping or retrying any application assertion. Failures record bounded window-focus and resumed-activity classifications separately. A running process alone never counts as a UI pass.

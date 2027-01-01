@@ -85,7 +85,7 @@ def center(bounds: str) -> tuple[str, str]:
 
 
 def tap(label: str, *, prefix=False):
-    # Size/density are set only on this disposable emulator.
+    # Size/density are configured before boot on this disposable emulator.
     def visible():
         n = find(label, prefix=prefix)
         return n if n is not None else False
@@ -124,12 +124,43 @@ def focus_category(window_dump: str) -> str:
     return "other" if package else "unknown"
 
 
+def resumed_category(activity_dump: str) -> str:
+    # Activity state is distinct from window focus: a process can be alive
+    # and resumed but have no rendered/focused window.
+    current = re.search(
+        r"(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]\s*.*?\s([\w.]+)/",
+        activity_dump,
+    )
+    return (
+        focus_category(f"mCurrentFocus=Window{{0 u0 {current.group(1)}/.Activity}}")
+        if current
+        else "unknown"
+    )
+
+
+def geometry_ready(size: str, density: str) -> bool:
+    return (
+        size.strip() == "Physical size: 1080x1920"
+        and density.strip() == "Physical density: 240"
+    )
+
+
 def failure_diagnostics() -> dict:
     # Bounded read-only diagnostics, on the verified disposable emulator only.
     # No raw dumps, preferences, UI text, or logcat enter the report.
     diagnostics = {}
     for name, probe in (
         ("focus", lambda: focus_category(adb("shell", "dumpsys", "window"))),
+        (
+            "resumed",
+            lambda: resumed_category(adb("shell", "dumpsys", "activity", "activities")),
+        ),
+        (
+            "native_geometry_ready",
+            lambda: geometry_ready(
+                adb("shell", "wm", "size"), adb("shell", "wm", "density")
+            ),
+        ),
         (
             "agent_process_running",
             lambda: bool(adb("shell", "pidof", PKG, check=False)),
@@ -190,12 +221,28 @@ def main() -> int:
         )
         assert not adb("shell", "pm", "path", PKG, check=False)
         safe = True
-        adb("shell", "wm", "size", "1080x1920")
-        adb("shell", "wm", "density", "240")
+        report["phase"] = "emulator_display_ready"
+        # Geometry is provisioned before boot. Never resize/reconfigure the
+        # display right before launching the exact candidate.
+        wait_for(
+            lambda: geometry_ready(
+                adb("shell", "wm", "size"), adb("shell", "wm", "density")
+            ),
+            timeout=60,
+            observation="native emulator display geometry",
+        )
         # Wake/dismiss only the disposable test emulator before first launch.
         adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
         adb("shell", "input", "keyevent", "82")
         adb("shell", "wm", "dismiss-keyguard", check=False)
+        wait_for(
+            lambda: (
+                focus_category(adb("shell", "dumpsys", "window"))
+                not in {"unknown", "system_ui"}
+            ),
+            timeout=60,
+            observation="interactive emulator window",
+        )
         report["phase"] = "first_install_and_launch"
         assert "Success" in adb("install", "-t", str(apk))
         launch()

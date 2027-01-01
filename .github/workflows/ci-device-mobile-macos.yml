@@ -60,7 +60,7 @@ jobs:
           retention-days: 3
 
   android-emulator:
-    name: Android API ${{ matrix.api }} first-run (x86_64 emulator)
+    name: Android API ${{ matrix.api }} first-run (x86_64 emulator)${{ matrix.repeat == 2 && ' repeat' || '' }}
     needs: android-build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -69,6 +69,9 @@ jobs:
       max-parallel: 3
       matrix:
         api: [26, 30, 33, 35, 36]
+        repeat: [1]
+        include:
+          - {api: 35, repeat: 2}
     env:
       LAB_API: ${{ matrix.api }}
       ANDROID_SERIAL: emulator-5554
@@ -97,6 +100,16 @@ jobs:
           echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           printf 'no\n' | "$SDK/avdmanager" create avd -n cc-lab -k "$IMAGE" -p "$ANDROID_AVD_HOME/cc-lab.avd" --force
+          # Set native display geometry before boot. Avoid runtime WMS
+          # configuration churn immediately before first Activity launch.
+          python3 - "$ANDROID_AVD_HOME/cc-lab.avd/config.ini" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          geometry = {"hw.lcd.width": "1080", "hw.lcd.height": "1920", "hw.lcd.density": "240", "skin.name": "1080x1920", "skin.path": "1080x1920"}
+          lines = [line for line in p.read_text().splitlines()
+                   if line.partition("=")[0].strip() not in geometry]
+          p.write_text("\n".join(lines + [f"{k}={v}" for k,v in geometry.items()]) + "\n")
+          PY
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x cc-lab
       - name: Start disposable emulator and exercise actual APK
         shell: bash
@@ -133,7 +146,7 @@ jobs:
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: always()
         with:
-          name: device-lab-android-api-${{ matrix.api }}
+          name: device-lab-android-api-${{ matrix.api }}${{ matrix.repeat == 2 && '-repeat' || '' }}
           path: ${{ runner.temp }}/mobile-evidence.json
           if-no-files-found: error
           retention-days: 14

@@ -80,3 +80,30 @@ def test_launch_error_cannot_be_reported_as_pass(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="launch did not complete"):
         lab["launch"]()
+
+
+def test_resumed_category_independent_of_window_focus():
+    categorize = lab["resumed_category"]
+    assert (
+        categorize(
+            "topResumedActivity=ActivityRecord{123 u0 app.commandcore.agent/.MainActivity t7}"
+        )
+        == "agent"
+    )
+    assert (
+        categorize(
+            "mResumedActivity: ActivityRecord{123 u0 com.android.launcher3/.Home t1}"
+        )
+        == "launcher"
+    )
+    assert categorize("topResumedActivity=null") == "unknown"
+
+
+def test_geometry_requires_native_display_without_overrides():
+    assert lab["geometry_ready"]("Physical size: 1080x1920", "Physical density: 240")
+    assert not lab["geometry_ready"](
+        "Physical size: 320x640\nOverride size: 1080x1920", "Physical density: 240"
+    )
+    assert not lab["geometry_ready"](
+        "Physical size: 1080x1920", "Physical density: 160\nOverride density: 240"
+    )
