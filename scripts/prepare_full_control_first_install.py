@@ -192,7 +192,12 @@ def prepare(
         raise ValueError("invalid Agent username")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?", version):
         raise ValueError("invalid signed helper version")
-    if arch not in ("x86_64", "arm64") or python_minor not in ("3.11", "3.12", "3.13"):
+    if arch not in ("x86_64", "arm64") or python_minor not in (
+        "3.11",
+        "3.12",
+        "3.13",
+        "3.14",
+    ):
         raise ValueError("unsupported Linux helper target")
     release_url = _url(release_url)
     with tempfile.TemporaryDirectory(prefix="cc-local-helper-") as path:
@@ -229,6 +234,10 @@ def prepare(
             [
                 "sudo",
                 "--",
+                "/bin/sh",
+                "-c",
+                'umask 077; exec "$@"',
+                "commandcore-helper-install",
                 sys.executable,
                 "-B",
                 str(scripts_dir / "install_signed_linux_helper.py"),

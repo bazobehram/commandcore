@@ -47,6 +47,7 @@ class AgentSocketClient(
     private val running = AtomicBoolean(false)
     private val shouldReconnect = AtomicBoolean(false)
     private val reconnectAttempt = AtomicInteger(0)
+    private val connectionGeneration = AtomicInteger(0)
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     @Volatile
     private var heartbeatTask: ScheduledFuture<*>? = null
@@ -108,6 +109,7 @@ class AgentSocketClient(
 
     private fun openSocket() {
         if (!shouldReconnect.get() || !running.compareAndSet(false, true)) return
+        val generation = connectionGeneration.incrementAndGet()
         onStatus("Connecting…")
         val request = Request.Builder()
             .url(identity.agentWsUrl)
@@ -118,14 +120,15 @@ class AgentSocketClient(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    onStatus("Authenticating…")
+                    if (generation == connectionGeneration.get()) onStatus("Authenticating…")
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    handleMessage(webSocket, text)
+                    if (generation == connectionGeneration.get()) handleMessage(webSocket, text)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (generation != connectionGeneration.get()) return
                     stopHeartbeat()
                     running.set(false)
                     onStatus("Disconnected ($code)")
@@ -135,7 +138,20 @@ class AgentSocketClient(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (generation != connectionGeneration.get()) return
                     stopHeartbeat()
+                    // A revoked identity is denied before the WebSocket upgrade,
+                    // which arrives as HTTP 403 rather than close code 4403.
+                    // A generic 401/403 is not proof of revocation: ask the same
+                    // origin using this device credential and require its exact ID.
+                    val revoked = response?.code in setOf(401, 403) &&
+                        confirmedRevoked(webSocket.request())
+                    if (generation != connectionGeneration.get() || !shouldReconnect.get()) return
+                    if (revoked) {
+                        disconnect()
+                        onStatus("Device revoked by control plane")
+                        return
+                    }
                     running.set(false)
                     onStatus("Connection error: ${t.message ?: "unreachable"}")
                     if (shouldReconnect.get()) {
@@ -144,6 +160,36 @@ class AgentSocketClient(
                 }
             }
         )
+    }
+
+    private fun confirmedRevoked(socketRequest: Request): Boolean {
+        return try {
+            // OkHttp normalizes ws/wss to http/https in the original request.
+            val statusUrl = socketRequest.url.newBuilder()
+                .encodedPath("/api/agent/identity-status")
+                .query(null)
+                .fragment(null)
+                .build()
+            val request = Request.Builder()
+                .url(statusUrl)
+                .header("Authorization", "Device ${identity.deviceId}:${identity.deviceToken}")
+                .build()
+            // Do not disclose the device credential to a redirected origin.
+            client.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .callTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .build()
+                .newCall(request).execute().use { result ->
+                    if (!result.isSuccessful) return false
+                    val body = JSONObject(result.body?.string().orEmpty())
+                    body.optString("status") == "revoked" &&
+                        body.optString("device_id") == identity.deviceId
+                }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun startHeartbeat(webSocket: WebSocket) {
@@ -178,6 +224,7 @@ class AgentSocketClient(
 
     fun disconnect() {
         shouldReconnect.set(false)
+        connectionGeneration.incrementAndGet()
         stopHeartbeat()
         running.set(false)
         socket?.close(1000, "user_disconnect")
@@ -213,9 +260,8 @@ class AgentSocketClient(
             }
 
             "revoked" -> {
-                shouldReconnect.set(false)
-                onStatus("Device revoked by control plane")
                 disconnect()
+                onStatus("Device revoked by control plane")
             }
 
             "job.request" -> {

@@ -34,6 +34,87 @@ def _unique_object(pairs):
     return result
 
 
+# The downloaded installer owns prerequisite handling. Never consume the
+# piped script as apt's stdin; package changes require local terminal consent.
+_LINUX_PREREQUISITES = r"""
+cc_require_prerequisites() {
+    set --
+    for cc_tool in curl python3 openssl; do
+        if ! command -v "$cc_tool" >/dev/null 2>&1; then
+            set -- "$@" "$cc_tool"
+        fi
+    done
+    [ "$#" -gt 0 ] || return 0
+    if ! command -v apt-get >/dev/null 2>&1 || ! command -v sudo >/dev/null 2>&1 ||
+       ! (exec </dev/tty) 2>/dev/null; then
+        echo "Install curl, python3 and openssl with your distribution package manager, then rerun." >&2
+        return 1
+    fi
+    echo "Missing installation prerequisites: $*"
+    sudo apt-get update </dev/tty && sudo apt-get install "$@" </dev/tty || return 1
+    for cc_tool in curl python3 openssl; do
+        command -v "$cc_tool" >/dev/null 2>&1 || {
+            echo "Required tool still unavailable: $cc_tool" >&2
+            return 1
+        }
+    done
+}
+cc_require_prerequisites || exit 1
+"""
+
+
+# The independently signed helper's root-side verifier uses these Python
+# modules before creating its offline venv. Standard enrollment does not.
+_LINUX_FULL_CONTROL_PREREQUISITES = r"""
+cc_require_full_control_prerequisites() {
+    set --
+    python3 -I -c 'from packaging.requirements import Requirement; from packaging.utils import canonicalize_name, parse_wheel_filename' >/dev/null 2>&1 || set -- "$@" python3-packaging
+    python3 -I -c 'from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey' >/dev/null 2>&1 || set -- "$@" python3-cryptography
+    [ "$#" -gt 0 ] || return 0
+    if ! command -v apt-get >/dev/null 2>&1 || ! command -v sudo >/dev/null 2>&1 ||
+       ! (exec </dev/tty) 2>/dev/null; then
+        echo "Full Control requires the packaging and cryptography modules for your system Python. Install the missing modules using your distribution package manager, then rerun." >&2
+        return 1
+    fi
+    echo "Missing Full Control Python prerequisites: $*"
+    sudo apt-get update </dev/tty && sudo apt-get install "$@" </dev/tty || return 1
+    python3 -I -c 'from packaging.requirements import Requirement; from packaging.utils import canonicalize_name, parse_wheel_filename; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey' >/dev/null 2>&1 || {
+        echo "Full Control Python prerequisites are still unavailable for the selected interpreter. Use a supported system Python and rerun." >&2
+        return 1
+    }
+}
+cc_require_full_control_prerequisites || exit 1
+"""
+
+
+# The helper verifier intentionally uses root umask 077 for its runtime.
+# A fresh machine's shared local policy directory instead needs traversal
+# by the nonroot Agent. Create only that new directory with its intended
+# mode, never chmod an existing policy, secret or runtime.
+_LINUX_FULL_CONTROL_POLICY_DIRECTORY = r"""
+cc_prepare_full_control_policy_directory() {
+    cc_policy_dir=/etc/commandcore
+    if [ -L "$cc_policy_dir" ] || { [ -e "$cc_policy_dir" ] && [ ! -d "$cc_policy_dir" ]; }; then
+        echo "Unsafe existing CommandCore policy directory; no changes made." >&2
+        return 1
+    fi
+    if [ ! -d "$cc_policy_dir" ]; then
+        if ! command -v sudo >/dev/null 2>&1 || ! (exec </dev/tty) 2>/dev/null; then
+            echo "Local administrator approval is required to prepare the Full Control policy directory." >&2
+            return 1
+        fi
+        echo "Preparing the root-owned local policy directory for Full Control."
+        sudo -- /usr/bin/mkdir -m 0755 -- "$cc_policy_dir" </dev/tty || return 1
+    fi
+    if [ ! -x "$cc_policy_dir" ]; then
+        echo "The existing CommandCore policy directory is not accessible to this user. Local administrator review is required; no permissions were changed." >&2
+        return 1
+    fi
+}
+cc_prepare_full_control_policy_directory || exit 1
+"""
+
+
 def _standard_linux_script(root: Path, public_base_url: str) -> str:
     """Only generate a Standard wrapper for an explicitly pinned signed local feed.
 
@@ -143,6 +224,7 @@ def _standard_linux_script(root: Path, public_base_url: str) -> str:
             raise ValueError("invalid or missing artifact")
     return (
         "#!/bin/sh\n# Reviewed Standard-only installation pins.\n"
+        + _LINUX_PREREQUISITES
         + "export COMMANDCORE_RELEASE_PUBLIC_KEY_B64="
         + shlex.quote(config["agent_public_key_b64"])
         + "\n"
@@ -306,6 +388,9 @@ def _standard_windows_script(root: Path, public_base_url: str) -> str:
     return body
 
 
+HELPER_PYTHON_MINORS = ("3.11", "3.12", "3.13", "3.14")
+
+
 def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, str]:
     """Validate the same-origin signed helper inventory for every advertised target."""
     origin = data["server_url"].rstrip("/")
@@ -319,7 +404,7 @@ def _helper_targets(root: Path, data: dict, public_base_url: str) -> dict[str, s
     supported = {
         f"{arch}:{minor}"
         for arch in ("arm64", "x86_64")
-        for minor in ("3.11", "3.12", "3.13")
+        for minor in HELPER_PYTHON_MINORS
     }
     if (
         not isinstance(targets, list)
@@ -614,7 +699,10 @@ def install_distribution_routes(
             "COMMANDCORE_HELPER_BOOTSTRAP_URL": data["helper_bootstrap_url"],
             "COMMANDCORE_HELPER_BOOTSTRAP_SHA256": data["helper_bootstrap_sha256"],
         }
-        prefix = "#!/bin/sh\n# Public, reviewed installation pins; never contains private keys.\n"
+        prefix = (
+            "#!/bin/sh\n# Public, reviewed installation pins; never contains private keys.\n"
+            + _LINUX_PREREQUISITES
+        )
         for name, value in exports.items():
             prefix += f"export {name}={shlex.quote(value)}\n"
         if schema == 1:
@@ -625,7 +713,21 @@ def install_distribution_routes(
             prefix += 'case "$cc_arch:$cc_python" in\n'
             for target, url in urls.items():
                 prefix += f"  {shlex.quote(target)}) export COMMANDCORE_HELPER_RELEASE_URL={shlex.quote(url)};;\n"
-            prefix += '  *) echo "No signed Full Control helper for this Python runtime" >&2; exit 1;;\nesac\n'
+            standard_url = shlex.quote(
+                data["server_url"].rstrip("/") + "/install/linux-standard-ready"
+            )
+            standard_command = f'u={standard_url}; if command -v curl >/dev/null; then curl -fsSL "$u"; else wget -qO- "$u"; fi | bash'
+            fallback = shlex.quote(
+                f"bash -o pipefail -c {shlex.quote(standard_command)}"
+            )
+            prefix += (
+                '  *) printf "%s\\n" "No signed Full Control helper for $cc_arch / Python $cc_python." >&2; '
+                'echo "Full Control was not installed. To enroll with signed Standard access, run:" >&2; '
+                f"printf '%s\\n' {fallback} >&2; exit 1;;\n"
+                "esac\n"
+            )
+        prefix += _LINUX_FULL_CONTROL_PREREQUISITES
+        prefix += _LINUX_FULL_CONTROL_POLICY_DIRECTORY
         prefix += f'set -- --server {shlex.quote(data["server_url"])} --prepare-full-control "$@"\n'
         return prefix + body
 
@@ -733,7 +835,9 @@ def install_distribution_routes(
         # Immutable, architecture- and Python-specific releases. A caller
         # cannot request secret files or arbitrary paths from the feed.
         scope = re.fullmatch(
-            r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?-linux-(x86_64|arm64)-py3(11|12|13)",
+            r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?-linux-(x86_64|arm64)-py("
+            + "|".join(minor.replace(".", "") for minor in HELPER_PYTHON_MINORS)
+            + ")",
             release_id,
         )
         if scope is None:

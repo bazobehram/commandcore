@@ -230,7 +230,7 @@ For multi-architecture production, use schema version 2: replace the
 `helper_release_url` field with `"helper_release_targets": ["arm64:3.12", "x86_64:3.12"]`.
 Publish each independently verified helper bundle, signed manifest and wheelhouse
 under `helpers/v<version>-linux-<architecture>-py<minor-without-dot>/` in the
-same distribution directory. Python 3.11 and 3.13 can be added in complete
+same distribution directory. Python 3.11, 3.13 and 3.14 can be added in complete
 architecture pairs. The wrapper checks the signed inventory and file sizes before
 advertising readiness, then selects the local architecture and Python version
 before installation. The client still verifies every downloaded asset hash;

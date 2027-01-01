@@ -180,7 +180,13 @@ def test_local_sudo_is_reached_only_after_all_signed_release_assets(monkeypatch)
             assert all(("download", name) in events for name in setup.SCRIPTS)
             assert kwargs.get("check") is True
             assert kwargs["env"]["PYTHONDONTWRITEBYTECODE"] == "1"
-            assert argv[3] == "-B"  # sudo -- python -B
+            assert argv[2:6] == [
+                "/bin/sh",
+                "-c",
+                'umask 077; exec "$@"',
+                "commandcore-helper-install",
+            ]
+            assert argv[7] == "-B"  # restrictive umask before root Python process
             return SimpleNamespace(returncode=0)
         return real_run(argv, **kwargs)
 

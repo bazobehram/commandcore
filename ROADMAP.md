@@ -141,6 +141,15 @@ All remaining pre-V1 work is organized into nine sequential, verifiable tracks. 
 - **Status:** Held until Track 8 passes.
 - **Scope:** Cut signed V1 (`1.0.0`) release, verify public legal/security disclosures and demo review environment, and complete OpenAI submission.
 
+#### Pre-V1 ChatGPT directory release (0.9.6-3, 2026-12-31)
+- **Package review:** Approved and published on 2026-12-31. This is the approved pre-V1 directory package, not an acceptance claim for CommandCore 1.0.
+- **Production evidence:** Backend 0.9.6 build `73246c3` healthy. Published Linux and Windows installer hashes matched their signed manifests; 10 Ed25519 manifests and 123 listed distribution artifacts verified. Unauthenticated MCP discovery was denied; an authorized Linux client obtained effective FULL_CONTROL.
+- **MCP scan:** Initial scan flagged external-world annotations on `mouse.click` and `keyboard.keypress`, and additional review for `agents.deliver`. PR #445 corrected the metadata without changing local approval gates or OAuth/device permissions. Production build `0433f39` passed a fresh scan with no findings and the package was published. An existing owner installed the public plugin, listed devices and read system information successfully; independent clean-account acceptance remains open.
+- **Acceptance still open:** Current real Windows evidence is for STANDARD; Windows FULL_CONTROL, panel grant switching, and final independent production and two-account acceptance must remain tracked.
+- **Release sequence:** For backend-only fixes, use a focused branch, CI and verified deployment; rescan the approved MCP connection for tool-contract changes. For plugin package changes, submit the new package version for review before publication. Preserve the immutable native release and the approved package identity. Monitor health, error rates and onboarding through the published client; reserve a separately configured development connection for staged acceptance.
+- **Post-publication hardening (candidate):** Count rejected MCP resources/tools and streaming tool errors consistently, validate malformed resource URIs, and preserve modern server-info metadata in streamed error results. Regression tests exercise both protocol paths. No scope, tool schema, connector identity, native release or deployment configuration changes.
+
+
 ## 5. Post-V1 Roadmap
 
 ### Phase 10 — Other MCP Platforms and Client Integrations

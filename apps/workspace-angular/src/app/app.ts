@@ -30,7 +30,7 @@ export class App implements OnInit, OnDestroy {
  activityFilter=signal(''); activityPage=signal(1); readonly activityPageSize=12;
  overlay=signal<'none'|'add'|'palette'|'confirm'|'pending'|'settings'|'permission-confirm'|'permission-reauthorize'|'grant-confirm'|'restore-confirm'|'audit'>('none');
  commandQuery=signal(''); typedCode=''; grantMyself=true; confirmName=''; confirmation: (()=>Promise<void>)|null=null;
- search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'|'macos'|'android'|'ios'|'docker'>('linux'); migratePrivate=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full'); lastRevokedDevice=signal<{name:string;isWindows:boolean}|null>(null);
+ search=signal(''); helperAvailable=signal(false); standardAvailable=signal(false); installChecked=signal(false); windowsInstallChecked=signal(false); windowsAvailable=signal(false); private windowsInstallSerial=0; installPlatform=signal<'linux'|'windows'|'macos'|'android'|'ios'|'docker'>('linux'); migratePrivate=signal(false); linuxStandardOnly=signal(false); windowsStandardOnly=signal(false); windowsRepairMode=signal<'enable_full'|'reset_standard'>('enable_full'); lastRevokedDevice=signal<{name:string;isWindows:boolean}|null>(null);
  updateBusy=signal(false); updateStatus=signal(''); updateError=signal('');
  cancellingJobId=signal('');
  theme=signal<'light'|'dark'>('light');
@@ -403,7 +403,7 @@ export class App implements OnInit, OnDestroy {
   this.activityPage.set(Math.min(this.activityPage(),Math.max(1,Math.ceil(this.filteredActivity().length/this.activityPageSize))));
  }catch(e){if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleActivity){this.activityError.set(this.err(e));this.activityLoaded.set(true);}}finally{if(this.sessionEpoch.isCurrent(sessionVersion)&&generation===this.staleActivity)this.activityLoading.set(false);}}
  async checkInstall(){this.installChecked.set(false);this.helperAvailable.set(false);this.standardAvailable.set(false);const available=async(path:string)=>{try{return (await fetch(path,{method:'HEAD',credentials:'same-origin',cache:'no-store'})).ok;}catch{return false;}};const [full,standard]=await Promise.all([available('/install/linux-ready'),available('/install/linux-standard-ready')]);this.helperAvailable.set(full);this.standardAvailable.set(standard);this.installChecked.set(true);}
- openAdd(platform?:'linux'|'windows'|'macos'|'android'|'ios'|'docker'){const ua=typeof navigator!=='undefined'?navigator.userAgent:'';const visitor=/Android/i.test(ua)?'android':/iPhone|iPad|iPod/i.test(ua)?'ios':/Windows/i.test(ua)?'windows':/Mac/i.test(ua)?'macos':'linux';this.installPlatform.set(platform||visitor);this.migratePrivate.set(false);this.windowsStandardOnly.set(false);this.overlay.set('add');if(this.installPlatform()==='linux')void this.checkInstall();else if(this.installPlatform()==='windows')void this.checkWindowsInstall();}
+ openAdd(platform?:'linux'|'windows'|'macos'|'android'|'ios'|'docker'){const ua=typeof navigator!=='undefined'?navigator.userAgent:'';const visitor=/Android/i.test(ua)?'android':/iPhone|iPad|iPod/i.test(ua)?'ios':/Windows/i.test(ua)?'windows':/Mac/i.test(ua)?'macos':'linux';this.installPlatform.set(platform||visitor);this.migratePrivate.set(false);this.linuxStandardOnly.set(false);this.windowsStandardOnly.set(false);this.overlay.set('add');if(this.installPlatform()==='linux')void this.checkInstall();else if(this.installPlatform()==='windows')void this.checkWindowsInstall();}
  serverOrigin():string{return typeof location!=='undefined'&&location.origin?location.origin:'https://commandcore.app';}
  macosAgentCmd():string{return 'curl -fsSL https://github.com/bazobehram/commandcore/releases/download/macos-preview/macos.sh | bash -s -- --preview --enroll --server '+this.serverOrigin();}
  dockerAgentCmd():string{return 'docker run -d --name commandcore-agent --restart unless-stopped --security-opt no-new-privileges:true -e COMMANDCORE_CONTROL_URL='+this.serverOrigin()+' -v commandcore-agent-state:/var/lib/commandcore-agent ghcr.io/bazobehram/commandcore-agent:latest';}
@@ -509,7 +509,8 @@ export class App implements OnInit, OnDestroy {
    // needs a separately reviewed machine-wide helper upgrade.
    return 'XDG_CONFIG_HOME="$HOME/.config/commandcore-public" XDG_DATA_HOME="$HOME/.local/share/commandcore-public" COMMANDCORE_SYSTEMD_CONFIG_HOME="$HOME/.config" COMMANDCORE_AGENT_BIN_DIR="$HOME/.local/share/commandcore-public/bin" COMMANDCORE_AGENT_SERVICE_NAME=commandcore-agent-public.service bash -o pipefail -c \'curl -fsSL '+location.origin+'/install/linux-standard-ready | bash\'';
   }
-  return kind==='full'?'bash -o pipefail -c \'curl -fsSL '+location.origin+'/install/linux-ready | bash\'':'bash -o pipefail -c \'curl -fsSL '+location.origin+'/install/linux-standard-ready | bash\'';
+  const endpoint=kind==='full'?'/install/linux-ready':'/install/linux-standard-ready';
+  return 'bash -o pipefail -c \'u='+location.origin+endpoint+'; if command -v curl >/dev/null; then curl -fsSL "$u"; else wget -qO- "$u"; fi | bash\'';
  }
  async copy(value:string){try{await navigator.clipboard.writeText(value);this.message('Copied to clipboard');}catch{this.message('Copy unavailable. Select the command and copy manually.');}}
  async decide(enrollment:Pending,approve:boolean){

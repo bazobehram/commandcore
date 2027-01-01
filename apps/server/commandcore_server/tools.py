@@ -582,7 +582,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "agents.deliver",
         "title": "Request approval for draft delivery",
-        "description": "Requires FULL_CONTROL; opens a native approval dialog on the device. If declined or unattended no message is sent. If approved revalidates window/process identity and attempts one submission. Does not claim an AI reply.",
+        "description": "Requires FULL_CONTROL and a local human approval for the exact prepared draft. May submit a message to an external application. Opens a native approval dialog on the device; if declined or unattended no message is sent. Revalidates window/process identity after approval and attempts one submission. Does not claim an AI reply.",
         "inputSchema": _obj(
             {**_device_ref_schema(), "draft_id": {"type": "string"}}, ["draft_id"]
         ),
@@ -667,7 +667,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "mouse.click",
         "title": "Click desktop",
-        "description": "Move the pointer to absolute screen coordinates and click. Requires STANDARD/FULL_CONTROL and an interactive desktop session.",
+        "description": "Move the pointer to absolute screen coordinates and click in the user-authorized interactive desktop. Requires STANDARD/FULL_CONTROL. A click may activate controls in external applications or websites and have consequential effects; verify the target and obtain any necessary user confirmation before clicking.",
         "inputSchema": _obj(
             {
                 **_device_ref_schema(),
@@ -690,7 +690,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "keyboard.keypress",
         "title": "Press keys",
-        "description": "Send a key or key chord to the focused desktop application.",
+        "description": "Send a key or key chord to the focused desktop application. Requires STANDARD/FULL_CONTROL. Keystrokes may submit forms, commands or messages in external applications or websites; verify the target and obtain any necessary user confirmation before triggering consequential actions.",
         "inputSchema": _obj(
             {
                 **_device_ref_schema(),
@@ -900,6 +900,11 @@ _OPEN_WORLD_HINTS = {
     "docker.exec",
     "docker.run",
     "agent.update.stage",
+    # Native input can activate controls in independently operated applications
+    # or websites, rather than only changing local pointer/keyboard state.
+    "mouse.click",
+    "keyboard.keypress",
+    "agents.deliver",
 }
 for _tool in TOOL_DEFINITIONS:
     _name = _tool["name"]

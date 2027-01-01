@@ -378,6 +378,8 @@ def main() -> None:
         p.add_argument("--" + name, required=True)
     p.add_argument("--architecture", required=True, choices=("x86_64", "arm64"))
     a = p.parse_args()
+    # The new privileged runtime must not inherit a permissive caller umask.
+    os.umask(0o077)
 
     def interrupted(signum, frame):
         raise InterruptedError("helper upgrade interrupted")

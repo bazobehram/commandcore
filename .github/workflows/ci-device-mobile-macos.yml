@@ -1,0 +1,198 @@
+name: Device Lab - Android and macOS
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ci-device-mobile-macos.yml'
+      - 'scripts/android_device_lab.py'
+      - 'scripts/macos_device_lab.py'
+      - 'tests/test_device_lab_mobile.py'
+      - 'agent/android/**'
+      - 'agent/rust/**'
+      - 'install/macos.sh'
+      - 'install/uninstall-macos.sh'
+      - 'VERSION'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ci-device-mobile-macos.yml'
+      - 'scripts/android_device_lab.py'
+      - 'scripts/macos_device_lab.py'
+      - 'tests/test_device_lab_mobile.py'
+      - 'agent/android/**'
+      - 'agent/rust/**'
+      - 'install/macos.sh'
+      - 'install/uninstall-macos.sh'
+      - 'VERSION'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-mobile-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-build:
+    name: Build exact Android debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d
+        with:
+          gradle-version: 8.11.1
+      - name: Unit tests and debug APK
+        working-directory: agent/android
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: device-lab-debug-apk
+          path: agent/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  android-emulator:
+    name: Android API ${{ matrix.api }} first-run (x86_64 emulator)${{ matrix.repeat == 2 && ' repeat' || '' }}
+    needs: android-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        api: [26, 30, 33, 35, 36]
+        repeat: [1]
+        include:
+          - {api: 35, repeat: 2}
+    env:
+      LAB_API: ${{ matrix.api }}
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: device-lab-debug-apk
+          path: ${{ runner.temp }}/apk
+      - name: Install exact Android emulator image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          IMAGE="system-images;android-${LAB_API};google_apis;x86_64"
+          "$SDK/sdkmanager" --install "emulator" "platform-tools" "$IMAGE"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/cc-android-home"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/cc-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | "$SDK/avdmanager" create avd -n cc-lab -k "$IMAGE" -p "$ANDROID_AVD_HOME/cc-lab.avd" --force
+          # Set native display geometry before boot. Avoid runtime WMS
+          # configuration churn immediately before first Activity launch.
+          python3 - "$ANDROID_AVD_HOME/cc-lab.avd/config.ini" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          geometry = {"hw.lcd.width": "1080", "hw.lcd.height": "1920", "hw.lcd.density": "240", "skin.name": "1080x1920", "skin.path": "1080x1920"}
+          lines = [line for line in p.read_text().splitlines()
+                   if line.partition("=")[0].strip() not in geometry]
+          p.write_text("\n".join(lines + [f"{k}={v}" for k,v in geometry.items()]) + "\n")
+          PY
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x cc-lab
+      - name: Start disposable emulator and exercise actual APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/emulator/emulator" -avd cc-lab -port 5554 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 100 "$RUNNER_TEMP/emulator.log" || true; fi; adb -s emulator-5554 emu kill || true; kill "$EMULATOR_PID" 2>/dev/null || true; exit "$rc"' EXIT
+          timeout 180 adb -s emulator-5554 wait-for-device
+          for attempt in $(seq 1 120); do
+            if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          python3 scripts/android_device_lab.py "$RUNNER_TEMP/apk/app-debug.apk" "$RUNNER_TEMP/mobile-evidence.json"
+      - name: Record untested target when boot or setup failed
+        if: always()
+        env:
+          LAB_STATUS: ${{ job.status }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "mobile-evidence.json"
+          if not p.exists():
+              p.write_text(json.dumps({
+                  "source_commit": os.environ["GITHUB_SHA"],
+                  "requested_api": int(os.environ["LAB_API"]),
+                  "status": "NOT_TESTED",
+                  "job_status": os.environ["LAB_STATUS"],
+                  "reason": "Emulator setup or boot failed before APK assertions"
+              }) + "\n")
+              raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        if: always()
+        with:
+          name: device-lab-android-api-${{ matrix.api }}${{ matrix.repeat == 2 && '-repeat' || '' }}
+          path: |
+            ${{ runner.temp }}/mobile-evidence.json
+            ${{ runner.temp }}/mobile-first-launch.png
+          if-no-files-found: error
+          retention-days: 14
+
+  macos-launchagent:
+    name: macOS ${{ matrix.os }} ${{ matrix.arch }} LaunchAgent lifecycle
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - {runner: macos-15, os: '15', arch: arm64}
+          - {runner: macos-15-intel, os: '15', arch: x86_64}
+          - {runner: macos-26, os: '26', arch: arm64}
+          - {runner: macos-26-intel, os: '26', arch: x86_64}
+    env:
+      LAB_OS: ${{ matrix.os }}
+      LAB_ARCH: ${{ matrix.arch }}
+      PYTHONPATH: apps/server:agent
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install test dependencies and build candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -e . -e ./agent
+          export PATH="$HOME/.cargo/bin:$PATH"
+          CHANNEL=$(python -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text())["toolchain"]["channel"])')
+          export RUSTUP_HOME="$RUNNER_TEMP/cc-rustup"
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup run "$CHANNEL" cargo build --locked --release --bin commandcore-agent-rust --manifest-path agent/rust/Cargo.toml
+      - name: Real user LaunchAgent install, enrollment, permissions, restart and uninstall
+        run: python scripts/macos_device_lab.py agent/rust/target/release/commandcore-agent-rust "$RUNNER_TEMP/mobile-evidence.json"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        if: always()
+        with:
+          name: device-lab-macos-${{ matrix.runner }}
+          path: ${{ runner.temp }}/mobile-evidence.json
+          if-no-files-found: error
+          retention-days: 14
