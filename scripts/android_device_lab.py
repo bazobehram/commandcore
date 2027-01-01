@@ -19,6 +19,8 @@ from pathlib import Path
 PKG = "app.commandcore.agent"
 SERIAL = "emulator-5554"
 ACTIVITY = PKG + "/.MainActivity"
+UI_OBSERVATIONS: dict = {"counts": {}, "last": {}}
+LAUNCH_OBSERVATION: dict = {}
 
 
 def adb(*args: str, check: bool = True, timeout: int = 45) -> str:
@@ -53,13 +55,67 @@ def wait_for(fn, timeout=40, *, observation="UI or device observation"):
     raise RuntimeError(f"{observation} timed out")
 
 
+def record_ui(kind: str, **details) -> None:
+    counts = UI_OBSERVATIONS["counts"]
+    counts[kind] = counts.get(kind, 0) + 1
+    UI_OBSERVATIONS["last"] = {"kind": kind, **details}
+
+
+def ui_tree_summary(root: ET.Element) -> dict:
+    items = list(root.iter("node"))
+    app_nodes = [item for item in items if item.get("package") == PKG]
+    return {
+        "nodes": len(items),
+        "agent_nodes": len(app_nodes),
+        "not_enrolled": any(item.get("text") == "NOT ENROLLED" for item in app_nodes),
+        "ready_to_enroll": any(
+            item.get("text") == "READY TO ENROLL" for item in app_nodes
+        ),
+        "enroll_button": any(
+            item.get("text") == "Enroll & Connect" for item in app_nodes
+        ),
+    }
+
+
+def dump_category(output: str) -> str:
+    lower = output.lower()
+    if "could not get idle state" in lower:
+        return "idle_timeout"
+    if "null root" in lower or "root node is null" in lower:
+        return "null_root"
+    if "error" in lower or "exception" in lower:
+        return "dump_error"
+    return "dump_returned"
+
+
 def nodes():
     # Some Android builds report a dump error without a nonzero exit code.
     # Never treat the previous successful dump as a new observation.
     path = "/sdcard/cc-lab.xml"
     adb("shell", "rm", "-f", path)
-    adb("shell", "uiautomator", "dump", path)
-    return ET.fromstring(adb("shell", "cat", path)).iter("node")
+    try:
+        output = adb("shell", "uiautomator", "dump", path)
+        result = dump_category(output)
+        # Keep the reason for a failed observation rather than recording only
+        # cat's missing-file error. Never accept an old or partial XML tree.
+        if result != "dump_returned":
+            record_ui(result)
+            raise ET.ParseError("UI dump did not return a hierarchy")
+        raw = adb("shell", "cat", path)
+    except subprocess.TimeoutExpired:
+        record_ui("adb_timeout")
+        raise
+    except subprocess.CalledProcessError as exc:
+        result = dump_category((exc.stdout or "") + (exc.stderr or ""))
+        record_ui(result if result != "dump_returned" else "adb_error")
+        raise
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        record_ui("xml_parse_error")
+        raise
+    record_ui("hierarchy", **ui_tree_summary(root))
+    return root.iter("node")
 
 
 def find(label: str, *, prefix=False):
@@ -67,7 +123,8 @@ def find(label: str, *, prefix=False):
         (
             n
             for n in nodes()
-            if (
+            if n.get("package") == PKG
+            and (
                 n.get("text", "").startswith(label)
                 if prefix
                 else n.get("text") == label
@@ -145,12 +202,48 @@ def geometry_ready(size: str, density: str) -> bool:
     )
 
 
+def window_observation(window_dump: str) -> dict:
+    # Only record flags from windows belonging to the candidate. The raw dump
+    # may contain other window names and must never leave this process.
+    blocks = re.split(r"(?m)^\s*Window #\d+ Window\{", window_dump)[1:]
+    agent = [block for block in blocks if PKG + "/" in block.split("\n", 1)[0]]
+    return {
+        "agent_windows": len(agent),
+        "has_surface": any("mHasSurface=true" in block for block in agent),
+        "surface_shown": any("mSurfaceShown=true" in block for block in agent),
+        "has_drawn": any("mDrawState=HAS_DRAWN" in block for block in agent),
+        "ready_to_show": any("mDrawState=READY_TO_SHOW" in block for block in agent),
+        "focus_null": bool(re.search(r"mCurrentFocus=null\b", window_dump)),
+    }
+
+
+def launch_observation(output: str) -> dict:
+    # am start output may contain activity names; retain only fixed categories.
+    status = re.search(r"(?m)^Status:\s*(\w+)", output)
+    state = re.search(r"(?m)^LaunchState:\s*(\w+)", output)
+    return {
+        "status": status.group(1)
+        if status and status.group(1) in {"ok", "timeout"}
+        else "other",
+        "state": state.group(1)
+        if state and state.group(1) in {"COLD", "WARM", "HOT"}
+        else "unknown",
+        "agent_activity": bool(
+            re.search(r"(?m)^Activity:\s*" + re.escape(PKG) + r"/", output)
+        ),
+    }
+
+
 def failure_diagnostics() -> dict:
     # Bounded read-only diagnostics, on the verified disposable emulator only.
     # No raw dumps, preferences, UI text, or logcat enter the report.
     diagnostics = {}
     for name, probe in (
         ("focus", lambda: focus_category(adb("shell", "dumpsys", "window"))),
+        (
+            "window",
+            lambda: window_observation(adb("shell", "dumpsys", "window", "windows")),
+        ),
         (
             "resumed",
             lambda: resumed_category(adb("shell", "dumpsys", "activity", "activities")),
@@ -194,7 +287,9 @@ def install_apk(apk: Path) -> None:
 
 
 def launch():
+    LAUNCH_OBSERVATION.clear()
     result = adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+    LAUNCH_OBSERVATION.update(launch_observation(result))
     if "Error:" in result or "Status: timeout" in result:
         raise RuntimeError("Android activity launch did not complete")
     # Account for slow first-run UI on a busy hosted emulator, but never
@@ -327,6 +422,11 @@ def main() -> int:
         new_key, new_ceiling = wait_for(prefs)
         assert new_key != key and new_ceiling == "STANDARD"
         report["checks"]["uninstall_reinstall_new_identity"] = True
+        report["ui_observations"] = {
+            "counts": dict(UI_OBSERVATIONS["counts"]),
+            "last": dict(UI_OBSERVATIONS["last"]),
+        }
+        report["launch_observation"] = dict(LAUNCH_OBSERVATION)
         report["status"] = "PASS"
         report["phase"] = "complete"
     except (
@@ -340,6 +440,13 @@ def main() -> int:
     ) as exc:
         report["reason"] = type(exc).__name__ + ": " + str(exc)[:300]
         if safe:
+            # Freeze the observations that led to this decision before the
+            # additional failure probes, which can see a later screen.
+            report["ui_observations"] = {
+                "counts": dict(UI_OBSERVATIONS["counts"]),
+                "last": dict(UI_OBSERVATIONS["last"]),
+            }
+            report["launch_observation"] = dict(LAUNCH_OBSERVATION)
             report["diagnostics"] = failure_diagnostics()
     finally:
         if safe:

@@ -141,3 +141,73 @@ def test_package_manager_ready_requires_framework_path(monkeypatch):
         lambda *args: "package:/system/framework/framework-res.apk",
     )
     assert lab["package_manager_ready"]()
+
+
+def test_ui_evidence_counts_only_candidate_labels():
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(
+        '<hierarchy><node package="other" text="NOT ENROLLED"/>'
+        '<node package="app.commandcore.agent" text="READY TO ENROLL"/>'
+        '<node package="app.commandcore.agent" text="Enroll &amp; Connect"/></hierarchy>'
+    )
+    assert lab["ui_tree_summary"](root) == {
+        "nodes": 3,
+        "agent_nodes": 2,
+        "not_enrolled": False,
+        "ready_to_enroll": True,
+        "enroll_button": True,
+    }
+
+
+def test_find_rejects_wrong_package(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(
+        '<hierarchy><node package="other" text="NOT ENROLLED"/></hierarchy>'
+    )
+    monkeypatch.setitem(lab["find"].__globals__, "nodes", lambda: root.iter("node"))
+    assert lab["find"]("NOT ENROLLED") is None
+
+
+def test_ui_dump_error_cannot_read_stale_tree(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    calls = []
+
+    def fake_adb(*args):
+        calls.append(args)
+        return "ERROR: could not get idle state" if "uiautomator" in args else ""
+
+    monkeypatch.setitem(lab["nodes"].__globals__, "adb", fake_adb)
+    with pytest.raises(ET.ParseError):
+        lab["nodes"]()
+    assert lab["UI_OBSERVATIONS"]["last"] == {"kind": "idle_timeout"}
+    assert not any("cat" in call for call in calls)
+    assert lab["dump_category"]("ERROR: null root node returned") == "null_root"
+
+
+def test_window_diagnostics_are_bounded_to_agent():
+    sample = """mCurrentFocus=null
+    Window #1 Window{abc u0 app.commandcore.agent/.MainActivity}:
+      mHasSurface=true mSurfaceShown=false mDrawState=READY_TO_SHOW
+    Window #2 Window{def u0 private.package/.Secret}:
+      mHasSurface=true mSurfaceShown=true mDrawState=HAS_DRAWN
+    """
+    assert lab["window_observation"](sample) == {
+        "agent_windows": 1,
+        "has_surface": True,
+        "surface_shown": False,
+        "has_drawn": False,
+        "ready_to_show": True,
+        "focus_null": True,
+    }
+
+
+def test_launch_diagnostics_do_not_reveal_activities():
+    assert lab["launch_observation"](
+        "Status: ok\nLaunchState: COLD\nActivity: app.commandcore.agent/.MainActivity"
+    ) == {"status": "ok", "state": "COLD", "agent_activity": True}
+    assert lab["launch_observation"](
+        "Status: unexpected\nActivity: private.package/.Secret"
+    ) == {"status": "other", "state": "unknown", "agent_activity": False}
