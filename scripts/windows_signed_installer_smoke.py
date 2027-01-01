@@ -266,6 +266,11 @@ def run_powershell(script: Path, env: dict[str, str], *args: str) -> None:
             "task_verify",
             "uninstall",
             "verify_cleanup",
+            "complete_reinstall",
+            "complete_task_register",
+            "complete_uninstall",
+            "complete_verify_cleanup",
+            "fresh_signed_reinstall",
         }
         if phases and phases[-1] in allowed_phases:
             print("FAIL: windows_real_task_phase=" + phases[-1])
@@ -473,7 +478,9 @@ def main() -> int:
                         "uninstall_ownership_denial_matrix": True,
                         "signed_install_uninstall_cleanup": True,
                         "real_scheduler_uninstall": True,
-                        "scope": "signed install plus real owned task register/unregister and file uninstall; upgrade Task Scheduler/health mocked, GUI logon and reboot untested",
+                        "complete_identity_removed": True,
+                        "fresh_signed_reinstall": True,
+                        "scope": "signed install plus real task register/unregister, complete identity removal and clean reinstall; upgrade Task Scheduler/health mocked, GUI logon and reboot untested",
                     }
                 )
             )

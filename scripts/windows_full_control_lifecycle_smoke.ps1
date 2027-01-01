@@ -7,6 +7,7 @@ Disposable Windows CI acceptance gate for real FULL_CONTROL helper lifecycle:
 5. Invalid/corrupt agent-policy.json fails closed (READ_ONLY + local_remote_jobs_disabled)
 6. Existing-device repair/recovery preserves device identity and restores FULL_CONTROL
 7. Clean reset to STANDARD preserves device identity and update trust
+8. Live STANDARD/FULL_CONTROL roundtrip, revocation, actual complete uninstall and new identity
 #>
 param(
     [Parameter(Mandatory=$true)][string]$Binary,
@@ -283,7 +284,9 @@ uvicorn.run(m.app, host="127.0.0.1", port=port, log_level="error")
         $tokResp = Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/enrollment-tokens') -Headers $headers -ContentType 'application/json' -Body '{"ttl_seconds":300}'
         $enrollTok1 = [string]$tokResp.token
 
-        $liveStateDir = Join-Path $workDir 'LiveState'
+        $liveAppData = Join-Path $workDir 'LiveLocalAppData'
+        $liveBase = Join-Path $liveAppData 'CommandCore'
+        $liveStateDir = Join-Path $liveBase 'State'
         New-Item -ItemType Directory -Path $liveStateDir -Force | Out-Null
         & $icacls $liveStateDir '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ('*' + $ownerSid + ':(OI)(CI)F') | Out-Null
         $liveStatePath = Join-Path $liveStateDir 'agent.json'
@@ -294,6 +297,8 @@ uvicorn.run(m.app, host="127.0.0.1", port=port, log_level="error")
         $devId1 = [string]((Get-Content -LiteralPath $liveStatePath -Raw | ConvertFrom-Json).device_id)
         Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/devices/' + $devId1 + '/approve') -Headers $headers | Out-Null
 
+        # Prepare the real helper while the server remains STANDARD.
+        & $installer -PrepareFullControl -HelperBinary $resolvedBinary -OwnerSid $ownerSid -Server $serverOrigin -ReleasePublicKey $pubKey -DiagnosticPath (Join-Path $workDir 'diag-case8.json')
         # Start live agent #1 as disposable standard user
         $runScript1 = Join-Path $workDir 'run-live1.ps1'
         "`$env:COMMANDCORE_AGENT_STATE='$liveStatePath'; `$env:COMMANDCORE_AGENT_HEALTH_FILE='$liveHealthPath'; & '$userBin' run --state '$liveStatePath'; exit `$LASTEXITCODE" | Set-Content -LiteralPath $runScript1 -Encoding UTF8
@@ -312,6 +317,36 @@ uvicorn.run(m.app, host="127.0.0.1", port=port, log_level="error")
             }
             Assert-Eq $connected1 $true 'case8.agent1_connected'
 
+            # Exercise panel API changes against a real native Agent and LocalSystem helper.
+            $deviceWait = (Get-Date).AddSeconds(15)
+            $liveDevice = $null
+            while ((Get-Date) -lt $deviceWait) {
+                $deviceList = Invoke-RestMethod -Uri ($srvUrl + '/api/devices') -Headers $headers
+                $matching = @($deviceList.devices | Where-Object { $_.id -ceq $devId1 -and $_.status -eq 'online' })
+                if ($matching.Count -eq 1 -and $matching[0].capabilities.privileged_helper -eq $true) { $liveDevice = $matching[0]; break }
+                Start-Sleep -Milliseconds 250
+            }
+            if (!$liveDevice) { throw 'case8 real helper capability not observed by server' }
+            Assert-Eq $liveDevice.permission_profile 'STANDARD' 'case8.initial_standard'
+            Assert-Eq $liveDevice.capabilities.privileged_helper $true 'case8.live_helper'
+            function Invoke-LiveMcp([string]$Name, [hashtable]$Arguments) {
+                $mcpHeaders = @{ Authorization=('Bearer ' + $apiToken); Accept='application/json, text/event-stream'; 'MCP-Protocol-Version'='2026-07-28'; 'Mcp-Method'='tools/call'; 'Mcp-Name'=$Name }
+                $body = @{ jsonrpc='2.0'; id=1; method='tools/call'; params=@{name=$Name; arguments=$Arguments; _meta=@{'io.modelcontextprotocol/protocolVersion'='2026-07-28'; 'io.modelcontextprotocol/clientInfo'=@{name='windows-lifecycle-ci';version='1.0'}; 'io.modelcontextprotocol/clientCapabilities'=@{}}} } | ConvertTo-Json -Depth 12 -Compress
+                $reply = Invoke-RestMethod -Method Post -Uri ($srvUrl + '/mcp') -Headers $mcpHeaders -ContentType 'application/json' -Body $body -TimeoutSec 30
+                if (!$reply.PSObject.Properties['result'] -or !$reply.result -or
+                    ($reply.result.PSObject.Properties['isError'] -and $reply.result.isError)) { throw 'Live MCP fixture request failed.' }
+                return $reply.result.structuredContent
+            }
+            $selection = (Invoke-LiveMcp 'devices.select' @{device=$devId1}).selection_id
+            foreach ($profile in @('STANDARD', 'FULL_CONTROL', 'STANDARD', 'FULL_CONTROL')) {
+                $setProfile = Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/devices/' + $devId1 + '/permissions') -Headers $headers -ContentType 'application/json' -Body (@{profile=$profile} | ConvertTo-Json -Compress)
+                Assert-Eq $setProfile.device.permission_profile $profile ('case8.panel.' + $profile)
+                $who = Invoke-LiveMcp 'shell.exec' @{selection_id=$selection;command='whoami /user /fo csv /nh'}
+                $expectedSid = if ($profile -eq 'FULL_CONTROL') { 'S-1-5-18' } else { $ownerSid }
+                if ([string]$who.stdout -notmatch ('"' + [regex]::Escape($expectedSid) + '"')) {
+                    throw ('case8 remote execution identity mismatch under ' + $profile)
+                }
+            }
             # Duplicate instance against the SAME state file must exit cleanly (0) without displacing agent1
             $dup = Invoke-AsStandardUser -ExePath $userBin -ArgList @('run', '--state', $liveStatePath) -StatePath $liveStatePath
             Assert-Eq $dup.ExitCode 0 'case8.dup_exits_0'
@@ -341,17 +376,30 @@ uvicorn.run(m.app, host="127.0.0.1", port=port, log_level="error")
             $agent1.Dispose()
         }
 
-        # Re-install helper + verify complete uninstall (-Complete + -RemovePrivilegedHelper) removes everything cleanly
-        & $installer -PrepareFullControl -HelperBinary $resolvedBinary -OwnerSid $ownerSid -Server $serverOrigin -ReleasePublicKey $pubKey -DiagnosticPath (Join-Path $workDir 'diag-case8.json')
+        # Run the actual complete uninstall against the isolated identity and
+        # real helper. Signed user files and a real task are separately tested
+        # in windows_real_task_uninstall_probe.ps1. Never delete the identity
+        # manually before proving the product uninstaller removed it.
         $uninstaller = Join-Path $repoRoot 'install\uninstall-windows.ps1'
-        & $uninstaller -RemovePrivilegedHelper
-        if (Get-Service -Name $svcName -ErrorAction SilentlyContinue) { throw 'case8 helper service not removed' }
-        if (Test-Path -LiteralPath (Join-Path $dataDir 'agent-policy.json')) { throw 'case8 policy not removed' }
-        if (Test-Path -LiteralPath (Join-Path $installDir 'commandcore-agent.exe')) { throw 'case8 helper exe not removed' }
+        $previousAppData = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = $liveAppData
+            & $uninstaller -Complete
+        } finally {
+            $env:LOCALAPPDATA = $previousAppData
+        }
+        if ((Test-Path -LiteralPath $liveBase) -or (Get-Service -Name $svcName -ErrorAction SilentlyContinue) -or
+            (Test-Path -LiteralPath (Join-Path $dataDir 'agent-policy.json')) -or
+            (Test-Path -LiteralPath (Join-Path $dataDir 'helper.key')) -or
+            (Test-Path -LiteralPath (Join-Path $installDir 'commandcore-agent.exe')) -or
+            (Test-Path -LiteralPath (Join-Path $installDir 'commandcore-windows-helper-service.exe'))) {
+            throw 'case8 complete uninstall left identity or helper artifacts'
+        }
 
-        # Clean fresh re-enrollment produces a brand-new device_id != devId1
-        Remove-Item -LiteralPath $liveStatePath -Force
-        Remove-Item -LiteralPath $liveHealthPath -Force -ErrorAction SilentlyContinue
+        # Fresh enrollment must use a new ID; recreate only the fixture directory.
+        New-Item -ItemType Directory -Path $liveStateDir -Force | Out-Null
+        & $icacls $liveStateDir '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ('*' + $ownerSid + ':(OI)(CI)F') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'case8 fresh state ACL failed' }
         $tokResp2 = Invoke-RestMethod -Method Post -Uri ($srvUrl + '/api/enrollment-tokens') -Headers $headers -ContentType 'application/json' -Body '{"ttl_seconds":300}'
         $e2 = Invoke-AsStandardUser -ExePath $userBin -ArgList @('enroll', [string]$tokResp2.token, '--control-url', $srvUrl, '--agent-url', $wsUrl, '--state', $liveStatePath, '--insecure') -StatePath $liveStatePath
         Assert-Eq $e2.ExitCode 0 'case8.enroll2'
