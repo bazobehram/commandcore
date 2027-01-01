@@ -16,7 +16,7 @@ import java.util.Base64
 object ProtocolV1 {
     const val PROTOCOL_VERSION = "1"
     const val AGENT_IMPLEMENTATION = "android-kotlin"
-    const val AGENT_VERSION = "0.9.6"
+    const val AGENT_VERSION = "0.9.7"
 
     data class KeyPair(
         val privateSeedB64: String,
