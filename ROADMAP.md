@@ -24,7 +24,9 @@ Both distributions must provide the same core capabilities and share the same co
 ### Explicit one-operation administrator approval (disposable pilot)
 
 Develop an independent owner-approved elevation flow without increasing a
-device's standing Standard permission. See [temporary administrator approval](docs/TEMPORARY_ADMIN_APPROVAL.md).
+device's standing Standard permission. See [temporary administrator approval](docs/TEMPORARY_ADMIN_APPROVAL.md). One product-wide approval contract will use separate
+OS-native adapters and Device Lab acceptance gates; the current Linux pilot
+remains disabled for every platform in production.
 The isolated pilot includes exact-operation binding, a distinct requester and
 approver, a bounded proposal queue and redacted lifecycle state, helper
 signature and replay checks, a branded fixture preview and separate offline

@@ -396,3 +396,24 @@ async def test_temporary_mode_invalid_signature_still_denied_by_helper(fixture):
     assert len(frames) == 1
     after = db.get_accessible_device("alice", device)
     assert svc._effective_device_profile(alice, after) == "STANDARD"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["Windows", "macOS", "Android", "iOS", "FreeBSD"])
+async def test_temporary_pilot_does_not_dispatch_unsupported_platforms(
+    fixture, platform
+):
+    svc, manager, db, devices, frames, sign, _, alice, _ = fixture
+    device = devices["alice"]
+    assert db.set_permission("alice", device, "STANDARD")
+    _set_temporary_capability(db, device)
+    with db.lock:
+        db.conn.execute("UPDATE devices SET platform=? WHERE id=?", (platform, device))
+        db.conn.commit()
+    env = sign(
+        tool="shell.exec", arguments={"command": "fixture-marker", "timeout_ms": 1000}
+    )
+    with pytest.raises(ToolError, match="temporary_owner_job_not_eligible"):
+        await svc.relay_owner_job(alice, env, temporary=True)
+    assert not frames and not manager.jobs
+    assert db.get_accessible_device("alice", device)["permission_profile"] == "STANDARD"

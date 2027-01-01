@@ -78,6 +78,31 @@ use --proposal instead of --request. It requires independently supplied device
 and audience pins, reviews the exact operation and signs the proposal execution
 ID with a maximum 60-second lifetime. A separate fixture-only responsive approval preview is in apps/owner-approval-preview. It uses synthetic recipients and ephemeral test keys, no network, and signs only the exact displayed bytes once. It is not bundled into the Workspace or a real owner signer.
 
+## Cross-platform authorization contract
+
+The approval request, review, signature, expiry, one-use execution identity,
+terminal status and audit rules are one product workflow. They do not grant
+more authority than each local operating system independently permits. A
+server-side adapter registry defaults unknown or unaccepted platforms to
+ineligible. The current disposable pilot remains Linux-only even when another
+platform claims matching capability flags. Do not use these flags as runtime
+attestation or expose an untested adapter.
+
+| Platform | Intended local adapter | Current one-operation approval state | Required acceptance |
+| --- | --- | --- | --- |
+| Linux x86_64 / ARM64 | Existing signed root helper, explicitly locally opted in | Disposable pilot | Signed fresh install and upgrade, exact one-use dispatch, offline denial, rollback and revocation |
+| Windows x64 / ARM64 where supported | Independently installed signed privileged service, OS-authenticated local IPC, restrictive service and ledger ACLs | Native one-use acceptance pending | Actual desktop UAC setup; exact signed operation, replay across service restart, denial under foreign standard user, revocation, upgrade and removal |
+| macOS Intel / Apple Silicon | Signed and approved privileged LaunchDaemon using Service Management and authenticated IPC | Native adapter missing | Actual administrator-approved install, signature and IPC identity, exact one-operation local authorization, replays, denial, reboot, removal and revocation on both architectures |
+| Android | Official runtime permissions and, for properly provisioned managed devices, DevicePolicyManager operations | Platform-permission approval only; no general root | Actual permission dialogs, deny/revoke, app sandbox isolation and supported managed-device APIs; no root or accessibility abuse |
+| iOS / iPadOS | Official user permissions and appropriately provisioned device-management operations | Platform-permission approval only; no general root | Actual device enrollment/permission and revocation acceptance; no arbitrary elevated shell |
+
+The signed operation format must identify an exact tool and arguments; future
+adapters must validate platform-specific path syntax and operation semantics
+before dispatch. The Linux shell fixture is not a portable Windows/macOS
+implementation. Unsupported operations return a clear not-eligible result.
+Separate platform tests must verify that approval never silently raises the
+persistent permission profile. No new production activation is implied.
+
 ## Release roadmap
 
 - [x] Disposable authenticated proposal queue, distinct requester/approver, bounded lifetime, immutable exact operation binding, denial and one-use relay.

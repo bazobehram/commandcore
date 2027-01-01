@@ -18,6 +18,7 @@ from .db import Database
 from .execution_timeline import LiveExecutionTimeline
 from .live_activity import LiveActivity
 from .models import Principal
+from .owner_job_capabilities import temporary_pilot_device_eligible
 from .owner_job_relay import parse_routing
 from .permissions import allowed, risk_class
 from .tool_scope_policy import required_oauth_scope
@@ -1529,7 +1530,6 @@ class ToolService:
                 # This is not a persistent grant or a general privilege override.
                 # The expressly opted-in, independently keyed helper must verify
                 # the exact operation and consume its owner signature locally.
-                caps = device.get("capabilities", {})
                 if (
                     _owner_job is None
                     or not _approved_execution_id
@@ -1539,10 +1539,7 @@ class ToolService:
                     or not device.get("is_owner")
                     or effective_profile != "STANDARD"
                     or name != "shell.exec"
-                    or caps.get("local_max_permission_profile") != "FULL_CONTROL"
-                    or caps.get("privileged_helper") is not True
-                    or caps.get("owner_job_authorization_required") is not True
-                    or caps.get("temporary_owner_job_authorization_enabled") is not True
+                    or not temporary_pilot_device_eligible(device)
                 ):
                     raise ToolError("temporary_owner_job_not_eligible")
                 # Only this signed dispatch uses the higher profile. Do not write
