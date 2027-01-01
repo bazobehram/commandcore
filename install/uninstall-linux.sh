@@ -72,17 +72,28 @@ PY
 fi
 
 if [ "$remove_helper" = yes ]; then
-  if [ -e /etc/systemd/system/commandcore-helper.service ] || [ -e /etc/commandcore/agent-policy.json ] || [ -e /etc/commandcore/helper.key ]; then
+  if [ -e /etc/systemd/system/commandcore-helper.service ] || [ -e /etc/commandcore/agent-policy.json ] || [ -e /etc/commandcore/helper.key ] || [ -e /run/commandcore/helper.sock ]; then
     if command -v sudo >/dev/null 2>&1; then
       echo 'Requesting sudo to remove CommandCore privileged helper and /etc/commandcore policy/key...'
-      sudo sh -eu -c '
+      if ! sudo sh -eu -c '
         systemctl disable --now commandcore-helper.service 2>/dev/null || true
+        if systemctl is-active --quiet commandcore-helper.service 2>/dev/null; then
+          exit 1
+        fi
         rm -f /etc/systemd/system/commandcore-helper.service
         systemctl daemon-reload 2>/dev/null || true
         rm -f /etc/commandcore/agent-policy.json /etc/commandcore/helper.key /run/commandcore/helper.sock
-      ' || echo 'Warning: privileged helper removal did not complete.' >&2
+      '; then
+        echo 'Partial uninstall: privileged helper removal did not complete. Retry with administrator approval.' >&2
+        exit 1
+      fi
+      if [ -e /etc/systemd/system/commandcore-helper.service ] || [ -e /etc/commandcore/agent-policy.json ] || [ -e /etc/commandcore/helper.key ] || [ -e /run/commandcore/helper.sock ]; then
+        echo 'Partial uninstall: CommandCore helper files remain after cleanup.' >&2
+        exit 1
+      fi
     else
-      echo 'Warning: sudo unavailable; remove commandcore-helper.service and /etc/commandcore/{agent-policy.json,helper.key} as root.' >&2
+      echo 'Partial uninstall: sudo unavailable; remove CommandCore privileged helper as root before retrying.' >&2
+      exit 1
     fi
   fi
 fi
