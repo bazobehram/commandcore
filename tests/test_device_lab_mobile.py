@@ -36,7 +36,7 @@ def test_focus_category_is_bounded():
     )
     assert (
         categorize("mCurrentFocus=Window{123 u0 com.android.systemui/.Keyguard}")
-        == "system_ui"
+        == "keyguard"
     )
     assert (
         categorize(
@@ -154,6 +154,7 @@ def test_ui_evidence_counts_only_candidate_labels():
     assert lab["ui_tree_summary"](root) == {
         "nodes": 3,
         "agent_nodes": 2,
+        "package_categories": ["agent", "other"],
         "not_enrolled": False,
         "ready_to_enroll": True,
         "enroll_button": True,
@@ -211,3 +212,49 @@ def test_launch_diagnostics_do_not_reveal_activities():
     assert lab["launch_observation"](
         "Status: unexpected\nActivity: private.package/.Secret"
     ) == {"status": "other", "state": "unknown", "agent_activity": False}
+
+
+def test_focus_classifies_overlay_without_activity_name():
+    categorize = lab["focus_category"]
+    assert (
+        categorize("  mCurrentFocus=Window{123 u0 NotificationShade}")
+        == "notification_shade"
+    )
+    assert (
+        categorize("  mCurrentFocus=Window{123 u0 Splash Screen app.commandcore.agent}")
+        == "splash"
+    )
+    assert categorize("  mCurrentFocus=Window{123 u0 InputMethod}") == "input_method"
+    assert (
+        categorize("  mCurrentFocus=Window{123 u0 private title}")
+        == "unclassified_window"
+    )
+
+
+def test_first_run_controls_require_same_candidate_hierarchy(monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    items = ET.fromstring(
+        '<hierarchy><node package="app.commandcore.agent" text="NOT ENROLLED"/>'
+        '<node package="app.commandcore.agent" text="Grant Storage"/>'
+        '<node package="other" text="Enable Screen Control"/></hierarchy>'
+    )
+    monkeypatch.setitem(
+        lab["first_run_controls_visible"].__globals__,
+        "nodes",
+        lambda: items.iter("node"),
+    )
+    assert not lab["first_run_controls_visible"]()
+    items[-1].set("package", "app.commandcore.agent")
+    assert lab["first_run_controls_visible"]()
+
+
+def test_first_launch_screenshot_only_png(monkeypatch, tmp_path):
+    png = b"\x89PNG\r\n\x1a\n" + b"test"
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=png),
+    )
+    assert lab["first_launch_screenshot"](tmp_path / "evidence.json")
+    assert (tmp_path / "mobile-first-launch.png").read_bytes() == png
