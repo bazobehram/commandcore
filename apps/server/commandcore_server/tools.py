@@ -13,7 +13,13 @@ operation_ui_context = ContextVar("operation_ui_context", default=None)
 
 from .activity import argument_summary, source
 from .agent_gateway import AgentManager
-from .auth import FULL_SCOPE, READ_SCOPE, STANDARD_SCOPE, scope_allows
+from .auth import (
+    FULL_SCOPE,
+    READ_SCOPE,
+    STANDARD_SCOPE,
+    owner_approval_scope,
+    scope_allows,
+)
 from .db import Database
 from .execution_timeline import LiveExecutionTimeline
 from .live_activity import LiveActivity
@@ -1235,7 +1241,11 @@ class ToolService:
             or not principal.issuer
             or not principal.subject
             or principal.client_id in {"", "unknown", "oauth-client"}
-            or not scope_allows(principal.scopes, FULL_SCOPE)
+            or not (
+                owner_approval_scope(principal.scopes)
+                if temporary
+                else scope_allows(principal.scopes, FULL_SCOPE)
+            )
         ):
             raise ToolError("owner_job_oauth_required")
         try:
@@ -1274,7 +1284,20 @@ class ToolService:
         )
         live_key: str | None = None
         try:
-            self._require_scope(principal, name)
+            # Only the independently signed temporary shell relay may use the
+            # approval-only scope. All public/ordinary calls retain normal checks.
+            if _temporary_owner_job:
+                if (
+                    name != "shell.exec"
+                    or _owner_job is None
+                    or not _approved_execution_id
+                    or principal.auth_kind != "oauth2"
+                    or not principal.issuer
+                    or not owner_approval_scope(principal.scopes)
+                ):
+                    raise ToolError("temporary_owner_job_not_eligible")
+            else:
+                self._require_scope(principal, name)
             if name == "execution.timeline.watch":
                 if not (
                     principal.auth_kind == "oauth2"
@@ -1535,9 +1558,9 @@ class ToolService:
                     or not _approved_execution_id
                     or principal.auth_kind != "oauth2"
                     or not principal.issuer
-                    or not scope_allows(principal.scopes, FULL_SCOPE)
+                    or not owner_approval_scope(principal.scopes)
                     or not device.get("is_owner")
-                    or effective_profile != "STANDARD"
+                    or self._non_oauth_device_profile(device) != "STANDARD"
                     or name != "shell.exec"
                     or not temporary_pilot_device_eligible(device)
                 ):

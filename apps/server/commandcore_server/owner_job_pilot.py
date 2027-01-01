@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from .auth import FULL_SCOPE, STANDARD_SCOPE, scope_allows
+from .auth import FULL_SCOPE, STANDARD_SCOPE, owner_approval_scope, scope_allows
 from .owner_job_relay import parse_routing
 from .owner_job_durable import ProposalStoreUnavailable
 from .tools import ToolError
@@ -103,7 +103,11 @@ async def handle_pilot(
         principal.issuer != settings.oauth_issuer
         or principal.subject != settings.owner_job_pilot_subject
         or principal.client_id != settings.owner_job_pilot_client_id
-        or not scope_allows(principal.scopes, FULL_SCOPE)
+        or not (
+            owner_approval_scope(principal.scopes)
+            if settings.owner_job_temporary_pilot_enabled
+            else scope_allows(principal.scopes, FULL_SCOPE)
+        )
     ):
         return _response(403, {"error": "forbidden"})
     if (
@@ -232,8 +236,9 @@ async def handle_temporary_proposal(
             return _response(503, {"error": "proposal_store_unavailable"})
         except (ValueError, TypeError, UnicodeError, RecursionError, TimeoutError):
             return _response(400, {"error": "invalid_or_full_proposal"})
-    if principal.client_id != settings.owner_job_pilot_client_id or not scope_allows(
-        principal.scopes, FULL_SCOPE
+    if (
+        principal.client_id != settings.owner_job_pilot_client_id
+        or not owner_approval_scope(principal.scopes)
     ):
         return _response(403, {"error": "forbidden"})
     try:

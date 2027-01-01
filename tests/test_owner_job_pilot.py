@@ -70,7 +70,21 @@ def setup(settings, *, fail=False, proposals=None):
 
     def authenticate(token):
         subject, client, scope, kind = {
-            "good": ("alice", "independent-fixture", "commandcore:full", "oauth2"),
+            "good": (
+                "alice",
+                "independent-fixture",
+                "commandcore:owner-approval"
+                if settings.owner_job_temporary_pilot_enabled
+                else "commandcore:full",
+                "oauth2",
+            ),
+            "overbroad": ("alice", "independent-fixture", "commandcore:full", "oauth2"),
+            "mixed": (
+                "alice",
+                "independent-fixture",
+                ("commandcore:owner-approval", "commandcore:full"),
+                "oauth2",
+            ),
             "requester": (
                 "alice",
                 "requester-fixture",
@@ -93,7 +107,17 @@ def setup(settings, *, fail=False, proposals=None):
                 "bootstrap-bearer",
             ),
         }.get(token, ("", "", "", ""))
-        return Principal(subject, client, kind, (scope,), ISSUER) if subject else None
+        return (
+            Principal(
+                subject,
+                client,
+                kind,
+                scope if isinstance(scope, tuple) else (scope,),
+                ISSUER,
+            )
+            if subject
+            else None
+        )
 
     async def relay(principal, payload, *, temporary=False):
         calls.append(
@@ -289,6 +313,16 @@ def test_temporary_mode_is_explicit_and_preserves_the_signed_envelope(settings):
     )
     assert not calls
     env = envelope(execution_id=p["execution_id"], tool="shell.exec", arguments=args)
+    for token in ("overbroad", "mixed"):
+        assert (
+            client.post(
+                "/api/owner-jobs/relay",
+                json=env,
+                headers={"Authorization": "Bearer " + token},
+            ).status_code
+            == 403
+        )
+    assert not calls
     result = client.post("/api/owner-jobs/relay", json=env, headers=headers)
     assert result.status_code == 200
     assert calls == [("alice", env, True)]
@@ -455,7 +489,15 @@ def test_approver_inbox_is_redacted_and_isolated(settings, tmp_path):
     )
     assert r.status_code == 201 or r.status_code == 200, r.text
     ident = r.json()["execution_id"]
-    for token in ("requester", "foreign", "wrong-client", "read", "bootstrap"):
+    for token in (
+        "requester",
+        "foreign",
+        "wrong-client",
+        "read",
+        "bootstrap",
+        "overbroad",
+        "mixed",
+    ):
         assert client.get(
             path, headers={"Authorization": "Bearer " + token}
         ).status_code in (401, 403)

@@ -25,7 +25,14 @@ from pydantic import BaseModel, Field
 
 from . import __version__, build_sha
 from .agent_gateway import AgentManager
-from .auth import ADMIN_SCOPE, ALL_SCOPES, OAuthSettings, OAuthVerifier, scope_allows
+from .auth import (
+    ADMIN_SCOPE,
+    ALL_SCOPES,
+    OWNER_APPROVAL_SCOPE,
+    OAuthSettings,
+    OAuthVerifier,
+    scope_allows,
+)
 from .config import Settings
 from .db import Database, token_hash
 from .fleet import FleetRolloutService
@@ -241,7 +248,7 @@ def _www_authenticate(
 
 
 def _authenticate_bearer(
-    token: str | None, client_hint: str | None = None
+    token: str | None, client_hint: str | None = None, *, owner_job_route: bool = False
 ) -> Principal | None:
     if token is None:
         return None
@@ -257,6 +264,16 @@ def _authenticate_bearer(
     if oauth_verifier is not None:
         try:
             principal = oauth_verifier.verify(token)
+            # Approval-only tokens and the configured independent temporary
+            # signer client cannot authenticate to ordinary REST/MCP endpoints.
+            if not owner_job_route and (
+                OWNER_APPROVAL_SCOPE in principal.scopes
+                or (
+                    getattr(settings, "owner_job_temporary_pilot_enabled", False)
+                    and principal.client_id == settings.owner_job_pilot_client_id
+                )
+            ):
+                return None
             return (
                 principal
                 if owner_allowed(settings.private_owner_subject, principal.subject)
@@ -294,6 +311,8 @@ def require_principal(
                 if kind == "oauth2-panel"
                 else ALL_SCOPES
             )
+            if kind == "oauth2-panel" and OWNER_APPROVAL_SCOPE in scopes:
+                raise HTTPException(403, "approval-only scope is not a panel session")
             if (
                 kind == "oauth2-panel"
                 and request.method not in SAFE_METHODS
@@ -1450,7 +1469,7 @@ async def owner_job_pilot(request: Request):
     return await handle_pilot(
         request,
         settings=settings,
-        authenticate=_authenticate_bearer,
+        authenticate=lambda token: _authenticate_bearer(token, owner_job_route=True),
         relay=tools.relay_owner_job,
         proposals=owner_job_proposals,
     )
@@ -1462,7 +1481,7 @@ async def owner_job_propose(request: Request):
     return await handle_temporary_proposal(
         request,
         settings=settings,
-        authenticate=_authenticate_bearer,
+        authenticate=lambda token: _authenticate_bearer(token, owner_job_route=True),
         proposals=owner_job_proposals,
     )
 
@@ -1476,7 +1495,7 @@ async def owner_job_review_proposal(execution_id: str, request: Request):
     return await handle_temporary_proposal(
         request,
         settings=settings,
-        authenticate=_authenticate_bearer,
+        authenticate=lambda token: _authenticate_bearer(token, owner_job_route=True),
         proposals=owner_job_proposals,
         execution_id=execution_id,
     )
@@ -1487,7 +1506,7 @@ async def owner_job_proposal_status(execution_id: str, request: Request):
     return await handle_temporary_proposal(
         request,
         settings=settings,
-        authenticate=_authenticate_bearer,
+        authenticate=lambda token: _authenticate_bearer(token, owner_job_route=True),
         proposals=owner_job_proposals,
         execution_id=execution_id,
         requester_status=True,

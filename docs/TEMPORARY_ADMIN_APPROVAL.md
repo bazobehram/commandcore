@@ -30,7 +30,8 @@ The existing disabled-by-default owner-job HTTP pilot can opt into a separate
 temporary mode only when an exact disposable device, subject and OAuth client
 are independently configured. The new mode also requires:
 
-- verified OAuth FULL scope and ownership of the online device;
+- verified independent OAuth `commandcore:owner-approval` scope (no other
+  CommandCore scopes) and ownership of the online device;
 - the normal effective device permission to be Standard (not Read Only);
 - local maximum Full Control, healthy authenticated helper, independent owner-job
   authorization required, and explicit root-owned temporary-elevation opt-in as
@@ -56,7 +57,9 @@ The disposable temporary pilot also requires a distinct requester OAuth client
 independent approver client and restricted to the same configured owner subject,
 recipient and issuer. A Standard-scoped requester creates an immutable bounded
 short shell proposal with an execution UUID and five-minute queue lifetime.
-Only the separately authenticated Full-scoped approver can review or deny it.
+Only the separately authenticated approval-only client can review or deny it.
+Its OAuth credential cannot access ordinary MCP or REST routes, and no
+standing Full Control token is required by temporary approval.
 
 - POST /api/owner-jobs/proposals creates a proposal.
 - GET or DELETE /api/owner-jobs/proposals/{execution_id} reviews or denies it
