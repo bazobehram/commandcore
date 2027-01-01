@@ -107,3 +107,37 @@ def test_geometry_requires_native_display_without_overrides():
     assert not lab["geometry_ready"](
         "Physical size: 1080x1920", "Physical density: 160\nOverride density: 240"
     )
+
+
+def test_install_has_separate_bounded_timeout_without_retry(monkeypatch):
+    calls = []
+
+    def fake_adb(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setitem(lab["install_apk"].__globals__, "adb", fake_adb)
+    with pytest.raises(subprocess.TimeoutExpired):
+        lab["install_apk"](Path("candidate.apk"))
+    assert calls == [(("install", "-t", "candidate.apk"), {"timeout": 180})]
+
+
+def test_install_requires_success(monkeypatch):
+    monkeypatch.setitem(
+        lab["install_apk"].__globals__, "adb", lambda *args, **kwargs: "Failure"
+    )
+    with pytest.raises(AssertionError):
+        lab["install_apk"](Path("candidate.apk"))
+
+
+def test_package_manager_ready_requires_framework_path(monkeypatch):
+    monkeypatch.setitem(
+        lab["package_manager_ready"].__globals__, "adb", lambda *args: ""
+    )
+    assert not lab["package_manager_ready"]()
+    monkeypatch.setitem(
+        lab["package_manager_ready"].__globals__,
+        "adb",
+        lambda *args: "package:/system/framework/framework-res.apk",
+    )
+    assert lab["package_manager_ready"]()

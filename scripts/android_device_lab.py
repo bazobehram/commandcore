@@ -21,12 +21,12 @@ SERIAL = "emulator-5554"
 ACTIVITY = PKG + "/.MainActivity"
 
 
-def adb(*args: str, check: bool = True) -> str:
+def adb(*args: str, check: bool = True, timeout: int = 45) -> str:
     return subprocess.run(
         ["adb", "-s", SERIAL, *args],
         capture_output=True,
         text=True,
-        timeout=45,
+        timeout=timeout,
         check=check,
     ).stdout.strip()
 
@@ -180,6 +180,19 @@ def failure_diagnostics() -> dict:
     return diagnostics
 
 
+def package_manager_ready() -> bool:
+    # PM can lag behind sys.boot_completed and launcher readiness. Observe a
+    # real framework package query, not just the presence of the service.
+    return adb("shell", "pm", "path", "android").startswith("package:")
+
+
+def install_apk(apk: Path) -> None:
+    # Installation writes and verifies the APK and may trigger dexopt on a
+    # cold emulator. Give this single operation a separate bounded deadline
+    # without retrying or extending any UI observation.
+    assert "Success" in adb("install", "-t", str(apk), timeout=180)
+
+
 def launch():
     result = adb("shell", "am", "start", "-W", "-n", ACTIVITY)
     if "Error:" in result or "Status: timeout" in result:
@@ -243,8 +256,15 @@ def main() -> int:
             timeout=60,
             observation="interactive emulator window",
         )
-        report["phase"] = "first_install_and_launch"
-        assert "Success" in adb("install", "-t", str(apk))
+        report["phase"] = "emulator_package_manager_ready"
+        wait_for(
+            package_manager_ready,
+            timeout=90,
+            observation="framework package manager query",
+        )
+        report["phase"] = "first_install"
+        install_apk(apk)
+        report["phase"] = "first_launch"
         launch()
         key, ceiling = wait_for(prefs, observation="local agent identity")
         assert ceiling == "STANDARD"
@@ -297,10 +317,12 @@ def main() -> int:
         wait_for(lambda: find("Enrollment error:", prefix=True) is not None)
         assert prefs()[0] == key
         report["checks"]["invalid_server_denied_without_enrollment"] = True
-        report["phase"] = "uninstall_and_reinstall"
+        report["phase"] = "uninstall"
         assert "Success" in adb("uninstall", PKG)
         assert not adb("shell", "pm", "path", PKG, check=False)
-        assert "Success" in adb("install", "-t", str(apk))
+        report["phase"] = "reinstall"
+        install_apk(apk)
+        report["phase"] = "reinstall_launch"
         launch()
         new_key, new_ceiling = wait_for(prefs)
         assert new_key != key and new_ceiling == "STANDARD"
