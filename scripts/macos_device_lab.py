@@ -147,36 +147,39 @@ def main() -> int:
                     assert not state.exists()
                     command("plutil", "-lint", plist)
                     report["checks"]["native_install_and_plist"] = True
-                    enrolling = subprocess.Popen(
-                        [
-                            str(installed),
-                            "enroll",
-                            base,
-                            "--insecure",
-                            "--no-connect",
-                            "--state",
-                            str(state),
-                        ],
-                        cwd=ROOT,
-                        env=env,
-                        stdout=elog,
-                        stderr=subprocess.STDOUT,
-                    )
-                    transcript = wait_for(
-                        lambda: (
-                            text
-                            if "Waiting for approval"
-                            in (text := (td / "enroll.log").read_text())
-                            else None
+
+                    def enroll(client):
+                        nonlocal enrolling
+                        elog.seek(0)
+                        elog.truncate()
+                        enrolling = subprocess.Popen(
+                            [
+                                str(installed),
+                                "enroll",
+                                base,
+                                "--insecure",
+                                "--no-connect",
+                                "--state",
+                                str(state),
+                            ],
+                            cwd=ROOT,
+                            env=env,
+                            stdout=elog,
+                            stderr=subprocess.STDOUT,
                         )
-                    )
-                    view = re.search(r"/enroll/#([\w-]+)", transcript).group(1)
-                    code = re.search(
-                        r"Verification code:\s*([A-Z2-9]{4}-[A-Z2-9]{4})", transcript
-                    ).group(1)
-                    with httpx.Client(
-                        base_url=base, headers=headers, timeout=10
-                    ) as client:
+                        transcript = wait_for(
+                            lambda: (
+                                text
+                                if "Waiting for approval"
+                                in (text := (td / "enroll.log").read_text())
+                                else None
+                            )
+                        )
+                        view = re.search(r"/enroll/#([\w-]+)", transcript).group(1)
+                        code = re.search(
+                            r"Verification code:\s*([A-Z2-9]{4}-[A-Z2-9]{4})",
+                            transcript,
+                        ).group(1)
                         client.post(
                             "/api/enrollment/review", json={"view_token": view}
                         ).raise_for_status()
@@ -191,11 +194,18 @@ def main() -> int:
                         ).raise_for_status()
                         assert enrolling.wait(25) == 0
                         enrolling = None
-                        did = json.loads(state.read_text())["device_id"]
+                        device_id = json.loads(state.read_text())["device_id"]
                         assert state.stat().st_mode & 0o077 == 0
+                        return device_id
+
+                    with httpx.Client(
+                        base_url=base, headers=headers, timeout=10
+                    ) as client:
+                        did = enroll(client)
                         report["checks"]["one_time_code_approval"] = True
                         command("launchctl", "bootstrap", domain, plist)
-                        wait_device_status(base, token, did, "online")
+                        observed = wait_device_status(base, token, did, "online")
+                        assert observed["permission_profile"] == "STANDARD"
                         selection = mcp_call(
                             base, token, "devices.select", {"device": did}, 1
                         )["selection_id"]
@@ -248,6 +258,19 @@ def main() -> int:
                             )["result"]["data"]
                             == "macos-lab"
                         )
+                        blocked = td / "blocked.txt"
+                        assert "error" in mcp_call(
+                            base,
+                            token,
+                            "fs.write",
+                            {
+                                "selection_id": selection,
+                                "path": str(blocked),
+                                "data": "denied",
+                            },
+                            9,
+                        )
+                        assert not blocked.exists()
                         denied = client.post(
                             f"/api/devices/{did}/permissions",
                             json={"profile": "FULL_CONTROL"},
@@ -257,6 +280,7 @@ def main() -> int:
                             f"/api/devices/{did}/permissions",
                             json={"profile": "STANDARD"},
                         ).raise_for_status()
+                        assert shell()
                         report["checks"][
                             "standard_read_only_and_full_control_denial"
                         ] = True
@@ -277,6 +301,36 @@ def main() -> int:
                             "launchagent_restart_and_real_mcp_reconnect"
                         ] = True
                         client.post(f"/api/devices/{did}/revoke").raise_for_status()
+                        old_id = did
+                        wait_for(
+                            lambda: (
+                                not any(
+                                    d["id"] == old_id
+                                    for d in client.get("/api/devices").json()[
+                                        "devices"
+                                    ]
+                                )
+                            )
+                        )
+                        assert "error" in mcp_call(
+                            base,
+                            token,
+                            "shell.exec",
+                            {"selection_id": selection, "command": "printf revoked"},
+                            6,
+                        )
+                        assert (
+                            json.loads(
+                                command(
+                                    installed,
+                                    "check-identity",
+                                    "--state",
+                                    state,
+                                    env=env,
+                                )
+                            )["status"]
+                            == "revoked"
+                        )
                         report["checks"]["revoked"] = True
                     command(
                         "bash",
@@ -297,6 +351,64 @@ def main() -> int:
                     )
                     assert probe_service.returncode != 0
                     report["checks"]["complete_scoped_user_uninstall"] = True
+                    command(
+                        "bash",
+                        ROOT / "install/macos.sh",
+                        "--binary",
+                        binary,
+                        "--server",
+                        base,
+                        "--no-start",
+                        *args,
+                        env=env,
+                    )
+                    assert (
+                        hashlib.sha256(installed.read_bytes()).hexdigest()
+                        == report["candidate_sha256"]
+                    )
+                    assert not state.exists()
+                    command("plutil", "-lint", plist)
+                    with httpx.Client(
+                        base_url=base, headers=headers, timeout=10
+                    ) as client:
+                        did = enroll(client)
+                        assert did != old_id
+                        command("launchctl", "bootstrap", domain, plist)
+                        observed = wait_device_status(base, token, did, "online")
+                        assert observed["permission_profile"] == "STANDARD"
+                        selection = mcp_call(
+                            base, token, "devices.select", {"device": did}, 7
+                        )["selection_id"]
+                        assert shell()
+                        assert not any(
+                            d["id"] == old_id
+                            for d in mcp_call(base, token, "devices.list", {}, 8)[
+                                "devices"
+                            ]
+                        )
+                        report["checks"]["clean_reinstall_and_new_identity"] = True
+                        client.post(f"/api/devices/{did}/revoke").raise_for_status()
+                    command(
+                        "bash",
+                        ROOT / "install/uninstall-macos.sh",
+                        "--complete",
+                        *args,
+                        env=env,
+                    )
+                    assert (
+                        not app.exists()
+                        and not plist.exists()
+                        and not (td / "logs").exists()
+                    )
+                    assert (
+                        subprocess.run(
+                            ["launchctl", "print", endpoint],
+                            capture_output=True,
+                            check=False,
+                        ).returncode
+                        != 0
+                    )
+                    report["checks"]["reinstalled_identity_cleanup"] = True
             finally:
                 if did and server and server.poll() is None:
                     try:
