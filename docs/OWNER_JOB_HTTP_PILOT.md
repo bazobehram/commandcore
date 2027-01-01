@@ -36,6 +36,8 @@ The temporary pilot also requires a distinct experimental requester client
 (COMMANDCORE_OWNER_JOB_TEMPORARY_REQUESTER_CLIENT_ID). Only that exact
 Standard-scoped owner client can create a bounded proposal and only the
 independent Full-scoped approver client can read/deny it. A queued proposal
-must match the signed envelope before relay; it is consumed once. Queue
-storage is bounded, volatile and intended only for a disposable single
-controller process. Production remains disabled.
+must match the signed envelope before relay; it is consumed once. Queue storage is bounded and encrypted at rest using a separate durable SQLite
+file and independent service-held random key; see TEMPORARY_ADMIN_APPROVAL.md.
+It is tested across restart and shared-host connections, not distributed
+replicas. A missing/invalid store fails closed and never falls back to volatile
+storage or authorizes another request. Production remains disabled.

@@ -116,8 +116,28 @@ impl PrivilegedHelperGate {
             return Err("replay_cache_full");
         }
         self.nonces.insert(nonce.to_owned(), expiry);
+        // This service does not yet verify independent owner signatures.
+        // Never reinterpret a signed or temporary request as an ordinary
+        // Full Control operation, even if the transport HMAC is valid.
+        if payload.get("owner_job").is_some() || payload.get("temporary_owner_job").is_some() {
+            return Err("owner_job_unsupported_on_windows");
+        }
         Ok(payload)
     }
+}
+
+/// Until the independently authorized Windows service adapter is accepted,
+/// a local policy requesting independent authorization must fail closed;
+/// a configured opt-in must not be silently ignored.
+fn owner_job_policy_supported(policy: &Value) -> bool {
+    policy.is_object()
+        && policy.get("owner_job_authorization").is_none()
+        && [
+            "owner_job_authorization_required",
+            "temporary_owner_job_authorization_enabled",
+        ]
+            .iter()
+            .all(|field| policy.get(*field).is_none_or(|value| value == &json!(false)))
 }
 
 pub fn sign_privileged_probe_reply(
@@ -367,6 +387,11 @@ pub(crate) mod service {
             )?;
             let parsed: Value =
                 serde_json::from_slice(&raw).map_err(|_| denied("invalid agent-policy.json"))?;
+            if !owner_job_policy_supported(&parsed) {
+                return Err(denied(
+                    "independent owner authorization not supported by Windows service",
+                ));
+            }
             let profile_str = parsed
                 .get("configured_max_permission_profile")
                 .and_then(Value::as_str)
@@ -685,6 +710,53 @@ mod tests {
                 .unwrap_err(),
             "invalid_mac"
         );
+    }
+
+    #[test]
+    fn unsupported_owner_approval_never_falls_back_to_ordinary_execution() {
+        let secret = b"0123456789abcdef0123456789abcdef0123456789abcdef";
+        for (field, value) in [
+            (
+                "owner_job",
+                json!({"payload_b64":"fixture","signature_b64":"fixture"}),
+            ),
+            ("owner_job", Value::Null),
+            ("temporary_owner_job", json!(true)),
+            ("temporary_owner_job", json!(false)),
+        ] {
+            let mut gate = PrivilegedHelperGate::default();
+            let mut req = json!({
+                "action":"execute", "execution_id":"fixture",
+                "tool":"shell.exec", "arguments":{"command":"fixture", "timeout_ms":1000},
+                "request_id":"11111111-1111-4111-8111-111111111111",
+                "timestamp":1_700_000_000u64, "nonce":"abcdefghijklmnopqrstuvwxyz123456",
+            });
+            req[field] = value;
+            let frame = signed_payload(req, secret);
+            assert_eq!(
+                gate.authenticate_frame(&frame, secret, 1_700_000_005)
+                    .unwrap_err(),
+                "owner_job_unsupported_on_windows"
+            );
+        }
+    }
+
+    #[test]
+    fn owner_policy_flags_are_never_silently_ignored() {
+        assert!(owner_job_policy_supported(&json!({})));
+        assert!(owner_job_policy_supported(&json!({
+            "temporary_owner_job_authorization_enabled": false,
+            "owner_job_authorization_required": false,
+        })));
+        for policy in [
+            json!({"owner_job_authorization":{}}),
+            json!({"owner_job_authorization":null}),
+            json!({"owner_job_authorization_required":true}),
+            json!({"temporary_owner_job_authorization_enabled":true}),
+            json!({"temporary_owner_job_authorization_enabled":"false"}),
+        ] {
+            assert!(!owner_job_policy_supported(&policy));
+        }
     }
 
     #[test]

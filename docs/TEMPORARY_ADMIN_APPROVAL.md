@@ -68,9 +68,31 @@ Only the separately authenticated Full-scoped approver can review or deny it.
 
 The requester can GET /api/owner-jobs/proposals/{execution_id}/status for redacted pending, denied, expired or submitted state. Submitted means claimed for dispatch, not execution success. Terminal metadata retains no command or signature and is purged after at most five minutes or the bounded receipt limit. Only the original requester can read the status.
 
-The queue is deliberately bounded and in-memory for a single disposable
-controller process. Restart loses pending requests safely; it cannot authorize
-a new request. It is not a production multi-replica request store. Keep command
+The hosted disposable pilot now requires a separate encrypted durable SQLite
+queue (`COMMANDCORE_OWNER_JOB_QUEUE_DB`) and a distinct 32-byte random encryption
+key in a service-account-only file (`COMMANDCORE_OWNER_JOB_QUEUE_KEY_FILE`,
+canonical Base64, mode 0600, parent 0700). The queue must use a dedicated private
+directory and must not share the controller's main database. There is no
+fallback to volatile storage when enabled; invalid/missing key, permissions,
+store schema or corrupt authenticated payload fail closed. The existing volatile
+class remains useful for isolated unit fixtures only.
+
+Pending command arguments are AES-GCM encrypted with immutable owner/client,
+recipient, execution ID, audience, expiry and exact configured issuer/pilot binding as associated data. Changing the configured owner, client, recipient or issuer cannot reopen old pending proposals; a separately initialized queue is required. The
+controller atomically consumes each proposal before dispatch, across SQLite
+connections on one host; restart preserves only unexpired pending requests and
+redacted short-lived terminal receipts. A crash after claim never authorizes a
+retry, even if dispatch did not finish. The local helper still independently
+verifies the signed envelope and consumes its separate replay ledger. A failed
+relay is not a successful operation. Terminal rows discard ciphertext, nonce and
+approval-specific routing metadata and are bounded; a periodic sweep purges
+expired records. Clock rollback cannot revive observed expired approvals.
+
+This is single-host SQLite, not a distributed multi-replica queue. Do not restore
+old queue snapshots with pending approvals, copy the encryption key to clients,
+enable the pilot against personal devices, or treat encrypted storage as a
+replacement for independently signed local helper authorization. Secure-delete
+and short retention do not erase existing external backups. Keep command
 arguments private and never place proposal bodies in URLs or public audit logs.
 
 For disposable testing, the existing independently operated local signer can
@@ -85,7 +107,11 @@ terminal status and audit rules are one product workflow. They do not grant
 more authority than each local operating system independently permits. A
 server-side adapter registry defaults unknown or unaccepted platforms to
 ineligible. The current disposable pilot remains Linux-only even when another
-platform claims matching capability flags. Do not use these flags as runtime
+platform claims matching capability flags. Until independent signed Windows
+service admission is implemented and accepted, the Windows privileged service
+rejects any owner-job or temporary-owner-job transport fields and any policy
+requiring the unsupported independent authorization, rather than treating them
+as ordinary Full Control. Existing ordinary Windows requests remain unchanged. Do not use these flags as runtime
 attestation or expose an untested adapter.
 
 | Platform | Intended local adapter | Current one-operation approval state | Required acceptance |

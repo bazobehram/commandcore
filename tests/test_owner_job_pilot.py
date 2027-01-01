@@ -1,5 +1,6 @@
 import base64
 import json
+import sqlite3
 import time
 import uuid
 from dataclasses import replace
@@ -13,6 +14,7 @@ from commandcore_server.owner_job_pilot import (
     validate_pilot,
 )
 from commandcore_server.owner_job_proposals import OwnerJobProposals
+from commandcore_server.owner_job_durable import SQLiteOwnerJobProposals
 from commandcore_server.tools import ToolError
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -61,10 +63,10 @@ def envelope(**overrides):
     }
 
 
-def setup(settings, *, fail=False):
+def setup(settings, *, fail=False, proposals=None):
     calls = []
     app = FastAPI()
-    proposals = OwnerJobProposals()
+    proposals = proposals if proposals is not None else OwnerJobProposals()
 
     def authenticate(token):
         subject, client, scope, kind = {
@@ -362,4 +364,77 @@ def test_temporary_requester_status_is_redacted_and_isolated(settings):
         "execution_id": p["execution_id"],
         "status": "denied",
     }
+    assert not calls
+
+
+def test_durable_http_proposal_survives_restart_and_failed_dispatch_never_retries(
+    settings, tmp_path
+):
+    tmp_path.chmod(0o700)
+    path = tmp_path / "owner-queue.sqlite3"
+    key = b"p" * 32
+    temporary = replace(settings, owner_job_temporary_pilot_enabled=True)
+    client, calls = setup(temporary, proposals=SQLiteOwnerJobProposals(path, key))
+    args = {"command": "fixture-only", "timeout_ms": 1000}
+    requester = {"Authorization": "Bearer requester"}
+    approver = {"Authorization": "Bearer good"}
+    p = client.post(
+        "/api/owner-jobs/proposals", json={"arguments": args}, headers=requester
+    ).json()
+    assert not calls
+    review = "/api/owner-jobs/proposals/" + p["execution_id"]
+    client, calls = setup(
+        temporary, fail=True, proposals=SQLiteOwnerJobProposals(path, key)
+    )
+    assert client.get(review, headers=approver).json() == p
+    env = envelope(execution_id=p["execution_id"], tool="shell.exec", arguments=args)
+    result = client.post("/api/owner-jobs/relay", json=env, headers=approver)
+    assert result.status_code == 409
+    assert len(calls) == 1 and "sensitive fixture output" not in result.text
+    client, calls = setup(temporary, proposals=SQLiteOwnerJobProposals(path, key))
+    assert client.get(review + "/status", headers=requester).json() == {
+        "execution_id": p["execution_id"],
+        "status": "submitted",
+    }
+    assert (
+        client.post("/api/owner-jobs/relay", json=env, headers=approver).status_code
+        == 409
+    )
+    assert not calls
+
+
+def test_durable_http_corrupted_record_fails_closed_without_reflecting_data(
+    settings, tmp_path
+):
+    tmp_path.chmod(0o700)
+    path = tmp_path / "owner-queue.sqlite3"
+    temporary = replace(settings, owner_job_temporary_pilot_enabled=True)
+    client, calls = setup(temporary, proposals=SQLiteOwnerJobProposals(path, b"q" * 32))
+    args = {"command": "fixture-secret-argument", "timeout_ms": 1000}
+    requester = {"Authorization": "Bearer requester"}
+    approver = {"Authorization": "Bearer good"}
+    p = client.post(
+        "/api/owner-jobs/proposals", json={"arguments": args}, headers=requester
+    ).json()
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "UPDATE proposals SET ciphertext=? WHERE execution_id=?",
+            (b"tampered", p["execution_id"]),
+        )
+    review = "/api/owner-jobs/proposals/" + p["execution_id"]
+    responses = [
+        client.get(review, headers=approver),
+        client.get(review + "/status", headers=requester),
+        client.post(
+            "/api/owner-jobs/relay",
+            json=envelope(
+                execution_id=p["execution_id"], tool="shell.exec", arguments=args
+            ),
+            headers=approver,
+        ),
+    ]
+    for response in responses:
+        assert response.status_code == 503
+        assert response.json() == {"error": "proposal_store_unavailable"}
+        assert response.headers["cache-control"] == "no-store"
     assert not calls

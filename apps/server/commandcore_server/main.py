@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -32,7 +33,7 @@ from .mcp import MCPHandler
 from .metrics import Metrics
 from .models import Principal
 from .owner_job_pilot import handle_pilot, handle_temporary_proposal, validate_pilot
-from .owner_job_proposals import OwnerJobProposals
+from .owner_job_durable import ProposalStoreUnavailable, build_owner_job_proposals
 from .private_owner import owner_allowed
 from .security import (
     audit_summary,
@@ -47,9 +48,7 @@ from .web_assets import web_asset, web_page
 settings = Settings()
 settings.validate()
 validate_pilot(settings)
-owner_job_proposals = (
-    OwnerJobProposals() if settings.owner_job_temporary_pilot_enabled else None
-)
+owner_job_proposals = build_owner_job_proposals(settings)
 db = Database(settings.db_path)
 metrics = Metrics()
 agents = AgentManager(db, metrics, settings.max_job_output_bytes)
@@ -376,9 +375,27 @@ async def heartbeat_monitor() -> None:
         db.expire_stale_devices(time.time() - settings.heartbeat_timeout_seconds)
 
 
+async def owner_job_queue_cleanup():
+    # The pilot queue has no command retention beyond its short pending TTL.
+    warned = False
+    while True:
+        try:
+            await asyncio.to_thread(owner_job_proposals.sweep)
+            warned = False
+        except ProposalStoreUnavailable:
+            if not warned:
+                logging.getLogger(__name__).warning(
+                    "Temporary owner-job queue cleanup unavailable"
+                )
+                warned = True
+        await asyncio.sleep(30)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     tasks = [asyncio.create_task(heartbeat_monitor())]
+    if owner_job_proposals is not None:
+        tasks.append(asyncio.create_task(owner_job_queue_cleanup()))
     try:
         yield
     finally:

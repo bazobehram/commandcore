@@ -74,6 +74,61 @@ class Proposal:
         }
 
 
+def new_proposal(
+    *,
+    owner: str,
+    requester_client: str,
+    approver_client: str,
+    device_id: str,
+    audience: str,
+    arguments: dict[str, Any],
+    now: int,
+) -> Proposal:
+    for value in (owner, requester_client, approver_client):
+        if not isinstance(value, str) or not value or len(value.encode("utf-8")) > 1024:
+            raise ValueError("invalid proposal identity")
+    if requester_client == approver_client:
+        raise ValueError("different requester and independent approver required")
+    device = uuid.UUID(device_id)
+    if (
+        str(device) != device_id
+        or device.version != 4
+        or not isinstance(audience, str)
+        or not audience.startswith("https://")
+        or len(audience.encode("utf-8")) > 2048
+    ):
+        raise ValueError("invalid recipient")
+    return Proposal(
+        str(uuid.uuid4()),
+        owner,
+        requester_client,
+        approver_client,
+        device_id,
+        audience,
+        now + PROPOSAL_TTL,
+        _arguments_json(arguments),
+    )
+
+
+def matches_operation(
+    proposal: Proposal, owner: str, approver_client: str, job: dict[str, Any], now: int
+) -> bool:
+    return (
+        (proposal.owner, proposal.approver_client) == (owner, approver_client)
+        and job.get("execution_id") == proposal.execution_id
+        and job.get("device_id") == proposal.device_id
+        and job.get("audience") == proposal.audience
+        and job.get("tool") == "shell.exec"
+        and job.get("profile") == "FULL_CONTROL"
+        and _arguments_json(job.get("arguments")) == proposal.arguments_json
+        and type(job.get("expires_at")) is int
+        and now < job["expires_at"] <= proposal.expires_at
+        and type(job.get("issued_at")) is int
+        and 0 <= now - job["issued_at"] < 60
+        and 0 < job["expires_at"] - job["issued_at"] <= 60
+    )
+
+
 class OwnerJobProposals:
     def __init__(self):
         self._pending: dict[str, Proposal] = {}
@@ -111,31 +166,15 @@ class OwnerJobProposals:
         arguments: dict[str, Any],
         now: int | None = None,
     ) -> dict[str, Any]:
-        if (
-            not owner
-            or not requester_client
-            or not approver_client
-            or requester_client == approver_client
-        ):
-            raise ValueError("different requester and independent approver required")
-        device = uuid.UUID(device_id)
-        if (
-            str(device) != device_id
-            or device.version != 4
-            or not audience.startswith("https://")
-        ):
-            raise ValueError("invalid recipient")
-        arguments_json = _arguments_json(arguments)
         now = int(time.time()) if now is None else now
-        proposal = Proposal(
-            str(uuid.uuid4()),
-            owner,
-            requester_client,
-            approver_client,
-            device_id,
-            audience,
-            now + PROPOSAL_TTL,
-            arguments_json,
+        proposal = new_proposal(
+            owner=owner,
+            requester_client=requester_client,
+            approver_client=approver_client,
+            device_id=device_id,
+            audience=audience,
+            arguments=arguments,
+            now=now,
         )
         with self._lock:
             self._expire(now)
@@ -227,20 +266,8 @@ class OwnerJobProposals:
         with self._lock:
             self._expire(now)
             proposal = self._pending.get(job.get("execution_id"))
-            if (
-                proposal is None
-                or (proposal.owner, proposal.approver_client)
-                != (owner, approver_client)
-                or job.get("device_id") != proposal.device_id
-                or job.get("audience") != proposal.audience
-                or job.get("tool") != "shell.exec"
-                or job.get("profile") != "FULL_CONTROL"
-                or _arguments_json(job.get("arguments")) != proposal.arguments_json
-                or type(job.get("expires_at")) is not int
-                or job["expires_at"] <= now
-                or type(job.get("issued_at")) is not int
-                or not 0 <= now - job["issued_at"] < 60
-                or not 0 < job["expires_at"] - job["issued_at"] <= 60
+            if proposal is None or not matches_operation(
+                proposal, owner, approver_client, job, now
             ):
                 raise ValueError("proposal unavailable or operation mismatch")
             self._retire(proposal, "submitted", now)

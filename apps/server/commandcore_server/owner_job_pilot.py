@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from .auth import FULL_SCOPE, STANDARD_SCOPE, scope_allows
 from .owner_job_relay import parse_routing
+from .owner_job_durable import ProposalStoreUnavailable
 from .tools import ToolError
 
 MAX_BODY = 96 * 1024
@@ -128,11 +129,14 @@ async def handle_pilot(
             if proposals is None:
                 return _response(409, {"error": "proposal_store_unavailable"})
             try:
-                proposals.consume(
+                await asyncio.to_thread(
+                    proposals.consume,
                     owner=principal.subject,
                     approver_client=principal.client_id,
                     job=job,
                 )
+            except ProposalStoreUnavailable:
+                return _response(503, {"error": "proposal_store_unavailable"})
             except (ValueError, TypeError, UnicodeError):
                 return _response(409, {"error": "proposal_unavailable_or_mismatch"})
             result = await relay(principal, envelope, temporary=True)
@@ -182,12 +186,15 @@ async def handle_temporary_proposal(
         try:
             return _response(
                 200,
-                proposals.requester_status(
+                await asyncio.to_thread(
+                    proposals.requester_status,
                     owner=principal.subject,
                     requester_client=principal.client_id,
                     execution_id=execution_id,
                 ),
             )
+        except ProposalStoreUnavailable:
+            return _response(503, {"error": "proposal_store_unavailable"})
         except ValueError:
             return _response(404, {"error": "proposal_unavailable"})
     if request.method == "POST":
@@ -211,7 +218,8 @@ async def handle_temporary_proposal(
             data = json.loads(bytes(body).decode("utf-8"), object_pairs_hook=_unique)
             if not isinstance(data, dict) or set(data) != {"arguments"}:
                 raise ValueError("invalid proposal")
-            result = proposals.create(
+            result = await asyncio.to_thread(
+                proposals.create,
                 owner=principal.subject,
                 requester_client=principal.client_id,
                 approver_client=settings.owner_job_pilot_client_id,
@@ -220,6 +228,8 @@ async def handle_temporary_proposal(
                 arguments=data["arguments"],
             )
             return _response(201, result)
+        except ProposalStoreUnavailable:
+            return _response(503, {"error": "proposal_store_unavailable"})
         except (ValueError, TypeError, UnicodeError, RecursionError, TimeoutError):
             return _response(400, {"error": "invalid_or_full_proposal"})
     if principal.client_id != settings.owner_job_pilot_client_id or not scope_allows(
@@ -230,19 +240,23 @@ async def handle_temporary_proposal(
         if request.method == "GET":
             return _response(
                 200,
-                proposals.preview(
+                await asyncio.to_thread(
+                    proposals.preview,
                     owner=principal.subject,
                     approver_client=principal.client_id,
                     execution_id=execution_id,
                 ),
             )
         if request.method == "DELETE":
-            proposals.deny(
+            await asyncio.to_thread(
+                proposals.deny,
                 owner=principal.subject,
                 approver_client=principal.client_id,
                 execution_id=execution_id,
             )
             return _response(200, {"status": "denied"})
+    except ProposalStoreUnavailable:
+        return _response(503, {"error": "proposal_store_unavailable"})
     except ValueError:
         return _response(404, {"error": "proposal_unavailable"})
     return _response(405, {"error": "method_not_allowed"})
