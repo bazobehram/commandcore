@@ -17,7 +17,8 @@ macOS 15/26 Intel and Apple Silicon: local candidate installation, real
 device-initiated enrollment against a disposable localhost server, LaunchAgent
 bootstrap, MCP file read/write and shell, READ_ONLY and FULL_CONTROL-ceiling
 rejections, actual LaunchAgent process replacement and MCP reconnection,
-revocation, and scoped uninstall. No notarization, TCC/GUI permissions,
+revocation and cached-selection denial, complete scoped uninstall, then a second
+installer run, fresh identity with actual MCP reconnect, and second cleanup. No notarization, TCC/GUI permissions,
 privileged helper or machine reboot claim. A missing GUI launchd domain or
 unsupported runtime is a failed/not-tested gate, not support.
 
