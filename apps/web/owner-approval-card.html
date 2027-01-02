@@ -11,7 +11,7 @@
 <header><span class="mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 256 256"><path d="M119 111C91 129 62 126 53 109V86M114 125C78 152 39 160 26 134L25 120M119 137C95 177 54 199 43 190M126 141C114 190 92 216 78 218M147 144C153 190 171 216 180 218M158 136C186 182 210 197 220 191M160 126C199 152 226 158 234 137V120M163 113C191 128 216 123 219 104L220 87" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round"/><path d="M136 39C102 39 88 63 92 94c1 18 18 35 19 54h50c2-23 19-34 19-57 0-28-17-52-44-52Z" fill="currentColor"/><ellipse cx="120" cy="101" rx="6" ry="9.5" fill="var(--sf)"/><ellipse cx="153" cy="101" rx="6" ry="9.5" fill="var(--sf)"/></svg></span><strong>Administrator approval</strong><span id="state" role="status">Waiting</span></header>
 <p id="description" role="status">Waiting for the request. No administrator operation has run.</p>
 <dl id="details" hidden><dt>Device</dt><dd id="device">—</dd><dt>Request</dt><dd id="identity">—</dd><dt>Expires</dt><dd id="expiry">—</dd><dt>Scope</dt><dd>One short operation only</dd></dl>
-<div id="preview-wrap" hidden><p>Command preview — review the exact operation in the paired signer.</p><pre id="preview"></pre></div>
+<div id="preview-wrap" hidden><p>Command preview — review the exact operation in CommandCore.</p><pre id="preview"></pre></div>
 <div class="buttons"><a id="review" class="action" href="#" target="_blank" rel="noopener noreferrer" hidden>Approve once…</a><button id="cancel" type="button" hidden>Deny / cancel request</button><button id="refresh" type="button" hidden>Check status</button></div>
 <p id="notice">Approval is not granted by the chat or by this card. Independent owner confirmation is required.</p>
 </main>
@@ -35,18 +35,18 @@ function reviewUrl(v,id){try{const u=new URL(v),expected=new URL(by("card").data
 function expired(){return current?.status==="pending"&&current.proposal_expires_at<=Date.now()/1000;}
 function showButtons(){const active=current?.status==="pending"&&!expired();by("review").hidden=!active||!current.url;by("cancel").hidden=!active;by("cancel").disabled=busy;by("refresh").hidden=!bound;by("refresh").disabled=busy;}
 function render(raw){const p=unwrap(raw);
- if(!p||p.approval_receipt_version!==1||p.grants_permission!==false||p.approval_requires_independent_signer!==true||p.execution_confirmed!==false||typeof p.execution_id!=="string"||!validId.test(p.execution_id)||!Object.hasOwn(labels,p.status))return;
+ if(!p||p.approval_receipt_version!==1||p.grants_permission!==false||(p.approval_requires_independent_signer!==true&&!(p.approval_requires_independent_signer===false&&p.approval_method==="authenticated_owner_session"))||p.execution_confirmed!==false||typeof p.execution_id!=="string"||!validId.test(p.execution_id)||!Object.hasOwn(labels,p.status))return;
  if(bound&&bound!==p.execution_id)return;
  if(current&&current.status!=="pending"&&p.status!==current.status)return;
  if(p.status==="pending"&&!Number.isSafeInteger(p.proposal_expires_at))return;
  bound=p.execution_id;const old=current||{};current={...old,...p,url:p.status==="pending"?reviewUrl(p.review_url,bound):null};
  by("state").textContent=expired()?"Expired":labels[p.status];by("state").dataset.terminal=String(p.status!=="pending"||expired());
- by("description").textContent=p.status==="pending"?"Requested, not authorized. Your independently authenticated signer must approve the exact command.":safeText(p.message,500);
+ by("description").textContent=p.status==="pending"?"Requested, not authorized. Review and approve the exact command in CommandCore.":safeText(p.message,500);
  by("details").hidden=false;by("identity").textContent=bound;
  by("device").textContent=safeText(current.device_label||current.device_id,128)||"Previously selected device";
  by("expiry").textContent=Number.isSafeInteger(current.proposal_expires_at)?new Date(current.proposal_expires_at*1000).toLocaleTimeString():"—";
  const preview=current.command_preview;
- by("preview-wrap").hidden=!preview;by("preview").textContent=preview?safeText(preview.command,3000)||"Preview withheld. Review the exact bytes on the independent signer.":"";
+ by("preview-wrap").hidden=!preview;by("preview").textContent=preview?safeText(preview.command,3000)||"Preview withheld. Review the exact bytes in CommandCore.":"";
  if(current.url)by("review").href=current.url;else by("review").removeAttribute("href");
  showButtons();reportH();
 }

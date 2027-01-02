@@ -18,7 +18,6 @@ from .owner_job_durable import ProposalStoreUnavailable
 from .shell_receipt import _cc_safe_shell_display
 from .tools import ToolError
 
-
 APPROVAL_UI_URI = "ui://commandcore/owner-approval-request-v1.html"
 APPROVAL_TOOL_NAMES = frozenset(
     {"owner_jobs.request", "owner_jobs.status", "owner_jobs.cancel"}
@@ -53,9 +52,9 @@ APPROVAL_DEFINITIONS = [
     _definition(
         "owner_jobs.request",
         "Request one-time administrator approval",
-        "Ask the independently authenticated owner to authorize one short command on the selected disposable pilot device. "
-        "Does not elevate, sign or execute anything. Present the pending request and wait for the owner's independent confirmation. "
-        "Never retry a command as administrator without the signed approval.",
+        "Ask the authenticated device owner to authorize one exact short command on the selected eligible device. "
+        "Does not elevate, sign or execute anything. Present the pending request and wait for the owner's confirmation in the trusted review surface. "
+        "Never retry a command as administrator without a new verified approval.",
         {
             "device_id": {"type": "string", "description": "Exact enrolled device ID."},
             "selection_id": {
@@ -139,7 +138,7 @@ class OwnerJobMCP:
             raise ValueError("invalid request identity")
         raw = args["execution_id"]
         if not isinstance(raw, str):
-            raise ValueError("invalid request identity")
+            raise TypeError("invalid request identity")
         i = uuid.UUID(raw)
         if i.version != 4 or str(i) != raw:
             raise ValueError("invalid request identity")

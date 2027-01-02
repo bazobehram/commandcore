@@ -155,6 +155,9 @@ class Settings:
         "COMMANDCORE_AGENT_UPDATE_MANIFEST_URL", ""
     ).strip()
 
+    owner_account_consent_enabled: bool = _bool(
+        "COMMANDCORE_OWNER_ACCOUNT_CONSENT_ENABLED", False
+    )
     owner_job_pilot_enabled: bool = _bool("COMMANDCORE_OWNER_JOB_PILOT_ENABLED", False)
     owner_job_temporary_pilot_enabled: bool = _bool(
         "COMMANDCORE_OWNER_JOB_TEMPORARY_PILOT_ENABLED", False

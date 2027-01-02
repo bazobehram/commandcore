@@ -46,3 +46,13 @@ function payload(overrides={}){return {approval_receipt_version:1,grants_permiss
  assert.equal(t.sent.filter(m=>m.method==="tools/call").length,0);
 }
 console.log("PASS: theme switching, independent review link, cancellation only, foreign origin, expiry and stale result rejection");
+{
+ const t=env();
+ t.receive(payload({approval_requires_independent_signer:false}));
+ assert.equal(t.get("review").hidden,true);
+ t.receive(payload({approval_requires_independent_signer:false,approval_method:"authenticated_owner_session"}));
+ assert.equal(t.get("review").hidden,false);
+ t.get("review").click({preventDefault(){}});
+ assert.equal(t.sent.at(-1).method,"ui/open-link");
+ assert.equal(t.sent.filter(m=>m.method==="tools/call").length,0);
+}

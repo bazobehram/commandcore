@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -609,13 +610,24 @@ class AgentManager:
         owner_job: dict[str, Any] | None = None,
         approved_execution_id: str | None = None,
         temporary_owner_job: bool = False,
+        browser_consent_guard: Callable[[], bool] | None = None,
     ) -> JobResult:
         device_id = str(device["id"])
         async with self._lock:
             conn = self.connections.get(device_id)
         if not conn:
             raise RuntimeError("device_offline")
-        if (owner_job is None) != (approved_execution_id is None) or (
+        if browser_consent_guard is not None:
+            if (
+                owner_job is not None
+                or temporary_owner_job
+                or not approved_execution_id
+                or tool != "shell.exec"
+                or device["permission_profile"] != "FULL_CONTROL"
+                or not browser_consent_guard()
+            ):
+                raise RuntimeError("invalid_browser_consent_route")
+        elif (owner_job is None) != (approved_execution_id is None) or (
             temporary_owner_job and owner_job is None
         ):
             raise RuntimeError("invalid_owner_job_route")
@@ -674,13 +686,22 @@ class AgentManager:
             short_shell = tool == "shell.exec" and timeout_ms <= 10_000
             send_budget = SHORT_SHELL_SEND_SECONDS if short_shell else 15.0
 
+            consent_denied = False
+
             async def send_request() -> None:
+                nonlocal consent_denied
                 async with conn.send_lock:
                     async with self._lock:
                         if self.connections.get(device_id) is not conn:
                             raise RuntimeError(
                                 "agent connection replaced before dispatch"
                             )
+                    if (
+                        browser_consent_guard is not None
+                        and not browser_consent_guard()
+                    ):
+                        consent_denied = True
+                        raise RuntimeError("browser_consent_no_longer_valid")
                     await conn.websocket.send_json(payload)
 
             try:
@@ -692,12 +713,16 @@ class AgentManager:
                 # leaking an exception and leaving the DB job in `running`.
                 result = JobResult(
                     execution_id=execution_id,
-                    status="agent_disconnected",
+                    status="error" if consent_denied else "agent_disconnected",
                     result=None,
                     exit_code=None,
                     stdout="".join(pending.stdout_parts),
                     stderr="".join(pending.stderr_parts),
-                    error="agent disconnected before job dispatch completed",
+                    error=(
+                        "Owner approval no longer valid before dispatch"
+                        if consent_denied
+                        else "agent disconnected before job dispatch completed"
+                    ),
                 )
                 self.db.finish_job(
                     execution_id, result.status, result.exit_code, result.error
