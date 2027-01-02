@@ -1,6 +1,6 @@
 """Protected-ledger preflight for delegated controller assertions.
 
-Source-level pilot only: not invoked by the live helper. The root-owned local
+Disposable opt-in helper admission pilot; no production provisioning. The root-owned local
 policy must explicitly enable this separate trust domain. Never substitute a
 controller signature for the independent owner-approval gate.
 """
@@ -24,7 +24,8 @@ def authorize_controller_dispatch(policy: dict, request: dict) -> dict:
     # Supporting combined modes requires separate explicit local provisioning
     # and adapter acceptance; there is no automatic mode switch.
     if (
-        policy.get("configured_max_permission_profile") != "FULL_CONTROL"
+        policy.get("controller_job_authorization_required") is not True
+        or policy.get("configured_max_permission_profile") != "FULL_CONTROL"
         or policy.get("remote_jobs_enabled", True) is not True
         or "owner_job_authorization" in policy
         or "owner_job" in request

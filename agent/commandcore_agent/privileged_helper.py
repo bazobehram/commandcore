@@ -18,11 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .controller_job_guard import authorize_controller_dispatch
 from .executor import Executor
 from .helper_client import DEFAULT_SECRET, DEFAULT_SOCKET, _canonical
 from .local_policy import load_local_policy, normalize_profile
-from .root_trust import check_root_directory, read_root_file
 from .owner_job_guard import authorize as authorize_owner_job
+from .root_trust import check_root_directory, read_root_file
 
 MAX_FRAME = 32 * 1024 * 1024
 REPLAY_WINDOW_SECONDS = 60
@@ -247,11 +248,26 @@ class HelperServer:
             configured = normalize_profile(
                 str(self.policy.get("configured_max_permission_profile", "STANDARD"))
             )
+            controller_mode = (
+                "controller_job_authorization_required" in self.policy
+                or "controller_job_authorization" in self.policy
+            )
             if action == "probe":
                 root_ready = (
                     configured == "FULL_CONTROL"
                     and os.geteuid() == 0
                     and self.policy.get("remote_jobs_enabled", True) is True
+                    and (
+                        not controller_mode
+                        or (
+                            self.policy.get("controller_job_authorization_required")
+                            is True
+                            and isinstance(
+                                self.policy.get("controller_job_authorization"), dict
+                            )
+                            and "owner_job_authorization" not in self.policy
+                        )
+                    )
                 )
                 status = "ok"
                 await self._write(
@@ -263,10 +279,12 @@ class HelperServer:
                         if root_ready
                         else ("READ_ONLY" if configured == "READ_ONLY" else "STANDARD"),
                         "helper_version": __version__,
+                        "controller_job_authorization_required": controller_mode,
                         "owner_job_authorization_required": "owner_job_authorization"
                         in self.policy,
                         "temporary_owner_job_authorization_enabled": (
                             root_ready
+                            and not controller_mode
                             and "owner_job_authorization" in self.policy
                             and self.policy.get(
                                 "temporary_owner_job_authorization_enabled"
@@ -316,13 +334,36 @@ class HelperServer:
                 )
                 return
 
-            if "temporary_owner_job" in msg and (
-                msg.get("temporary_owner_job") is not True
-                or self.policy.get("temporary_owner_job_authorization_enabled")
-                is not True
-                or "owner_job_authorization" not in self.policy
-                or "owner_job" not in msg
-                or tool != "shell.exec"
+            # The independently provisioned opt-in is a separate admission
+            # mode. Presence of either local setting (even malformed/revoked)
+            # or a controller assertion cannot fall through to legacy or owner
+            # authorization. The proof is never used for temporary elevation.
+            controller_route = controller_mode or "controller_job" in msg
+            if controller_route:
+                try:
+                    job = authorize_controller_dispatch(self.policy, msg)
+                except (ValueError, OSError, TypeError, KeyError, sqlite3.Error):
+                    await self._write(
+                        writer,
+                        {
+                            "type": "error",
+                            "error": "controller_job_authorization_denied",
+                        },
+                    )
+                    return
+                arguments = job["arguments"]
+
+            if (
+                not controller_route
+                and "temporary_owner_job" in msg
+                and (
+                    msg.get("temporary_owner_job") is not True
+                    or self.policy.get("temporary_owner_job_authorization_enabled")
+                    is not True
+                    or "owner_job_authorization" not in self.policy
+                    or "owner_job" not in msg
+                    or tool != "shell.exec"
+                )
             ):
                 await self._write(
                     writer,
@@ -332,7 +373,9 @@ class HelperServer:
                     },
                 )
                 return
-            if "owner_job_authorization" in self.policy or "owner_job" in msg:
+            if not controller_route and (
+                "owner_job_authorization" in self.policy or "owner_job" in msg
+            ):
                 try:
                     job = authorize_owner_job(self.policy, msg)
                 except (ValueError, OSError, TypeError, KeyError, sqlite3.Error):

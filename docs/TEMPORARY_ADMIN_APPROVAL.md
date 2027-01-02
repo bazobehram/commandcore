@@ -58,8 +58,11 @@ an assertion to one exact Full Control operation, recipient, freshness,
 current local ceiling and protected one-use ledger. Rotation invalidates old
 assertions. It verifies only; it cannot issue a grant or authorize a temporary
 Standard operation, and the standalone guard rejects a configured
-independent-owner mode rather than altering its guarantees. It is not wired
-to an Agent, server issuer, helper or installer. A future integration must
+independent-owner mode rather than altering its guarantees. A disposable
+helper admission route requires an explicit local root-owned policy. The
+candidate denies missing or ambiguous assertions and rejects revoked or
+malformed configuration; legacy policy is unchanged. It is not wired to an
+Agent, server issuer or installer. A future integration must
 verify the current server-side account/device/client grant before issuance,
 protect the signing key independently, establish a locally approved trust
 record and support explicit revocation and independent owner approval as a

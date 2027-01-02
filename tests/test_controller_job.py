@@ -107,6 +107,7 @@ def test_protected_guard_consumption_and_strict_mode_separation(
     initialize_ledger(ledger)
     policy = {
         "configured_max_permission_profile": "FULL_CONTROL",
+        "controller_job_authorization_required": True,
         "controller_job_authorization": {
             "public_key_b64": base64.b64encode(scope["public_key"]).decode(),
             "device_id": scope["device_id"],

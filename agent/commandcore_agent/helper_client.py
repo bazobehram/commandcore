@@ -127,6 +127,10 @@ class HelperClient:
                     str(result.get("max_permission_profile", "STANDARD"))
                 ),
                 "helper_version": str(result.get("helper_version", "unknown")),
+                "controller_job_authorization_required": result.get(
+                    "controller_job_authorization_required"
+                )
+                is True,
                 "owner_job_authorization_required": result.get(
                     "owner_job_authorization_required"
                 )
