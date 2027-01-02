@@ -33,6 +33,12 @@ The 0.9 release-candidate lineage includes historical private milestones.
 Dated entries below describe the state *at that time*, not every feature now
 available in the repository.
 
+## 0.9.8 — administrator approval readiness
+
+- Publish updated native Agent candidates with explicit helper authorization capability reporting.
+- The optional account-session one-operation consent path remains disabled by default; it does not change standing FULL_CONTROL or READ_ONLY permissions. Real owner-session and signed-device acceptance remain release gates for enabling it.
+- Existing signed versions remain available for rollback.
+
 ## 0.9.7 — lifecycle fixes
 
 - Linux complete uninstall reports partial cleanup as a failure instead of claiming success when administrator cleanup fails.
