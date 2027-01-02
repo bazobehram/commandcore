@@ -50,6 +50,21 @@ is required. It cannot be performed remotely by an unprivileged Agent. Do not
 disable no-new-privileges, enable unrestricted sudo, store a sudo password, or
 expose the signing key to the controller.
 
+## Separate ordinary delegated-dispatch reference
+
+The source-only controller dispatch verifier uses a distinct signature domain
+and locally pinned controller public key and random grant identity. It binds
+an assertion to one exact Full Control operation, recipient, freshness,
+current local ceiling and protected one-use ledger. Rotation invalidates old
+assertions. It verifies only; it cannot issue a grant or authorize a temporary
+Standard operation, and the standalone guard rejects a configured
+independent-owner mode rather than altering its guarantees. It is not wired
+to an Agent, server issuer, helper or installer. A future integration must
+verify the current server-side account/device/client grant before issuance,
+protect the signing key independently, establish a locally approved trust
+record and support explicit revocation and independent owner approval as a
+distinct path. Do not treat this reference as a released security feature.
+
 ## Implemented slice: disposable, one-operation relay
 
 The existing disabled-by-default owner-job HTTP pilot can opt into a separate
