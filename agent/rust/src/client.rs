@@ -560,9 +560,10 @@ async fn run_connection(
                         let mut span = crate::activity::Span::new(&msg);
                         let output = OutputSink::new(eid.clone(), out_tx.clone());
                         let capture = output.clone();
-                        let owner_job = msg.get("owner_job").filter(|v| !v.is_null()).cloned();
-                        let temporary_owner_job = msg.get("temporary_owner_job").and_then(Value::as_bool) == Some(true);
-                        let outcome = exec.execute_with_owner_job(&eid, &profile, &tool, args, output, OwnerJobRequest { envelope: owner_job, temporary: temporary_owner_job }).await;
+                        let outcome = match OwnerJobRequest::from_wire(&msg) {
+                            Ok(authorization) => exec.execute_with_owner_job(&eid, &profile, &tool, args, output, authorization).await,
+                            Err(error) => json!({"status":"error","error":error}),
+                        };
                         crate::activity::emit("RESULT", crate::activity::result(&msg, &outcome, started.elapsed().as_millis(), capture.preview().await));
                         span.complete();
                         let mut payload = serde_json::Map::new();

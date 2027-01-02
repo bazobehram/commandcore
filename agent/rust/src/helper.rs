@@ -382,6 +382,36 @@ impl HelperClient {
         owner_job: Option<Value>,
         temporary_owner_job: bool,
     ) -> Result<Value> {
+        self.execute_with_authorization(
+            execution_id,
+            tool,
+            arguments,
+            output,
+            owner_job,
+            temporary_owner_job,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn execute_with_authorization(
+        &self,
+        execution_id: &str,
+        tool: &str,
+        arguments: Value,
+        output: &OutputSink,
+        owner_job: Option<Value>,
+        temporary_owner_job: bool,
+        controller_job: Option<Value>,
+    ) -> Result<Value> {
+        if controller_job
+            .as_ref()
+            .is_some_and(|proof| !proof.is_object())
+            || (controller_job.is_some() && (owner_job.is_some() || temporary_owner_job))
+        {
+            return Err(anyhow!("invalid_authorization_envelope"));
+        }
         #[cfg(all(windows, not(feature = "windows-helper-ipc-experimental")))]
         {
             let _ = (
@@ -391,6 +421,7 @@ impl HelperClient {
                 output,
                 owner_job,
                 temporary_owner_job,
+                controller_job,
             );
             Err(anyhow!(
                 "Windows privileged helper operations require windows-helper-ipc-experimental"
@@ -408,6 +439,9 @@ impl HelperClient {
                 "tool":tool,
                 "arguments":arguments,
             });
+            if let Some(envelope) = controller_job {
+                payload["controller_job"] = envelope;
+            }
             if let Some(envelope) = owner_job {
                 payload["owner_job"] = envelope;
             }
@@ -467,6 +501,7 @@ pub async fn runtime_capabilities(version: &str) -> Value {
         "mouse":desk["mouse"],
         "clipboard":desk["clipboard"],
         "privileged_helper":helper_ok,
+        "controller_job_authorization_required":helper_ok && probe.get("controller_job_authorization_required").and_then(Value::as_bool).unwrap_or(false),
         "owner_job_authorization_required":probe.get("owner_job_authorization_required").and_then(Value::as_bool).unwrap_or(false),
         "temporary_owner_job_authorization_enabled":helper_ok && probe.get("temporary_owner_job_authorization_enabled").and_then(Value::as_bool).unwrap_or(false),
         "agent_update":true,"agent_update_version":"1",
@@ -502,6 +537,80 @@ pub async fn runtime_capabilities(version: &str) -> Value {
 mod tests {
     use super::*;
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn controller_envelope_is_preserved_in_authenticated_helper_frame() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::UnixListener,
+            sync::mpsc,
+            time::{timeout, Duration},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let socket = root.path().join("test.sock");
+        let secret = root.path().join("test-only-helper.key");
+        fs::write(&secret, b"0123456789abcdef0123456789abcdef").unwrap();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let helper = HelperClient {
+            socket_path: socket,
+            secret_path: secret,
+        };
+        let proof = json!({"payload_b64":"fixture","signature_b64":"fixture"});
+        let expected = proof.clone();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut line = String::new();
+            BufReader::new(read).read_line(&mut line).await.unwrap();
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(frame["controller_job"], expected);
+            assert_eq!(frame["permission_profile"], "FULL_CONTROL");
+            assert_eq!(frame["execution_id"], "fixture");
+            assert_eq!(frame["arguments"], json!({"command":"fixture"}));
+            assert!(frame.get("owner_job").is_none());
+            assert!(frame.get("temporary_owner_job").is_none());
+            assert!(frame["mac"].as_str().is_some());
+            write
+                .write_all(b"{\"type\":\"error\",\"error\":\"fixture_no_execution\"}\n")
+                .await
+                .unwrap();
+        });
+        let (tx, _rx) = mpsc::channel(2);
+        let output = OutputSink::new("fixture", tx);
+        assert!(helper
+            .execute_with_authorization(
+                "fixture",
+                "shell.exec",
+                json!({"command":"fixture"}),
+                &output,
+                Some(proof.clone()),
+                false,
+                Some(proof.clone()),
+            )
+            .await
+            .is_err());
+        let result = timeout(
+            Duration::from_secs(3),
+            helper.execute_with_authorization(
+                "fixture",
+                "shell.exec",
+                json!({"command":"fixture"}),
+                &output,
+                None,
+                false,
+                Some(proof),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result["error"], "fixture_no_execution");
+        timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 
     #[test]
     fn helper_secret_normalization_matches_python_bytes_strip() {
