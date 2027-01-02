@@ -16,7 +16,7 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
 
-/** Biometric-per-use hardware-backed wrapping key; no private-key export. */
+/** Hardware-enforced authentication per use; no private-key export. */
 final class Vault {
     private static final String ALIAS="commandcore.ownerapproval.wrap.v1";
     private final SharedPreferences prefs;
@@ -36,18 +36,27 @@ final class Vault {
         if(!Review.validPair(device,audience)) throw new IllegalArgumentException("Invalid pairing");
         return ("commandcore-ownerapproval-v1\0"+device+"\0"+audience).getBytes(StandardCharsets.UTF_8);
     }
-    private static void requireHardware(SecretKey key) throws Exception {
+    private static int requireHardware(SecretKey key) throws Exception {
         if(key==null) throw new IllegalStateException("Key unavailable");
         KeyInfo info=(KeyInfo)SecretKeyFactory.getInstance(key.getAlgorithm(),"AndroidKeyStore")
             .getKeySpec(key,KeyInfo.class);
         if(!info.isInsideSecureHardware() || !info.isUserAuthenticationRequirementEnforcedBySecureHardware() || !info.isUserAuthenticationRequired()
-            || info.getUserAuthenticationValidityDurationSeconds()>0)
+            || !AuthenticationPolicy.perUse(info.getUserAuthenticationValidityDurationSeconds()))
             throw new IllegalStateException("Hardware-backed per-use authentication unavailable");
+        int keyTypes=info.getUserAuthenticationType();
+        AuthenticationPolicy.promptTypes(keyTypes);
+        return keyTypes;
+    }
+    int promptAuthenticators() throws Exception {
+        return AuthenticationPolicy.promptTypes(requireHardware((SecretKey)store.getKey(ALIAS,null)));
     }
 
-    Cipher beginPair(String device,String audience) throws Exception {
+    Cipher beginPair(String device,String audience,int keyTypes) throws Exception {
         if(paired()) throw new IllegalStateException("Already paired");
         aad(device,audience);
+        AuthenticationPolicy.promptTypes(keyTypes);
+        if((keyTypes & KeyProperties.AUTH_DEVICE_CREDENTIAL)==0)
+            throw new IllegalStateException("Device credential required for new pairing");
         // A canceled first-run setup may leave an unused alias. Never remove
         // a paired key automatically, including after biometric invalidation.
         if(store.containsAlias(ALIAS)) store.deleteEntry(ALIAS);
@@ -57,10 +66,9 @@ final class Vault {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setRandomizedEncryptionRequired(true)
             .setUserAuthenticationRequired(true)
-            .setUserAuthenticationParameters(0,KeyProperties.AUTH_BIOMETRIC_STRONG)
-            .setInvalidatedByBiometricEnrollment(true).build());
+            .setUserAuthenticationParameters(0,keyTypes).build());
         SecretKey key=g.generateKey();
-        requireHardware(key);
+        if(requireHardware(key)!=keyTypes) throw new IllegalStateException("Key authentication policy mismatch");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,key);
         return cipher;

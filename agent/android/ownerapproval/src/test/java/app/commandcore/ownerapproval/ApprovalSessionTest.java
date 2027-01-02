@@ -28,14 +28,14 @@ public class ApprovalSessionTest {
     @Test public void explicitReviewThenOneSignedSubmission() throws Exception {
         Factory f=new Factory();f.add(200,CRED);f.add(200,PROPOSAL);f.add(200,"{}");
         try(ApprovalSession s=start(f)){
-            assertThrows(IllegalStateException.class,()->s.beginBiometric(""));
+            assertThrows(IllegalStateException.class,()->s.beginAuthentication(""));
             s.load(callback(s));
             assertEquals(ApprovalSession.State.REVIEW_READY,s.state());
             String displayed=s.exactReview();
             assertTrue(displayed.contains("id -u"));
-            Review r=s.beginBiometric(displayed);
-            assertEquals(ApprovalSession.State.BIOMETRIC_PENDING,s.state());
-            assertThrows(IllegalStateException.class,()->s.beginBiometric(displayed));
+            Review r=s.beginAuthentication(displayed);
+            assertEquals(ApprovalSession.State.AUTHENTICATION_PENDING,s.state());
+            assertThrows(IllegalStateException.class,()->s.beginAuthentication(displayed));
             String envelope=r.sign(new byte[32],1001); // test fixture, not biometric proof
             wall.incrementAndGet();
             s.submitSigned(r,envelope);
@@ -57,7 +57,7 @@ public class ApprovalSessionTest {
         f.add(200,CRED);f.add(200,PROPOSAL);
         try(ApprovalSession s=start(f)){
             s.load(callback(s));
-            assertThrows(IllegalArgumentException.class,()->s.beginBiometric("different"));
+            assertThrows(IllegalArgumentException.class,()->s.beginAuthentication("different"));
             assertEquals(ApprovalSession.State.CANCELLED,s.state());
             assertEquals(2,f.calls.size());
         }
@@ -66,7 +66,7 @@ public class ApprovalSessionTest {
     @Test public void cancelledExpiredAndAmbiguousSessionsNeverSubmitAgain() throws Exception {
         Factory f=new Factory();f.add(200,CRED);f.add(200,PROPOSAL);
         try(ApprovalSession s=start(f)){
-            s.load(callback(s));Review r=s.beginBiometric(s.exactReview());s.close();
+            s.load(callback(s));Review r=s.beginAuthentication(s.exactReview());s.close();
             assertThrows(IllegalStateException.class,()->s.submitSigned(r,""));
             assertEquals(2,f.calls.size());
         }
@@ -79,7 +79,7 @@ public class ApprovalSessionTest {
         }
         wall.set(1000);f.add(200,CRED);f.add(200,PROPOSAL);f.add(503,"");
         try(ApprovalSession s=start(f)){
-            s.load(callback(s));Review r=s.beginBiometric(s.exactReview());
+            s.load(callback(s));Review r=s.beginAuthentication(s.exactReview());
             String signed=r.sign(new byte[32],1001);wall.set(1001);
             assertThrows(IOException.class,()->s.submitSigned(r,signed));
             assertEquals(ApprovalSession.State.UNCONFIRMED,s.state());

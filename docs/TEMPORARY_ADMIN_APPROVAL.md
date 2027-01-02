@@ -24,9 +24,9 @@ only where the helper can independently verify the human authorization.
 A generic widget callback, unsigned elicitation answer or ordinary chat text
 does not constitute that proof. On other hosts use a secure exact-request
 handoff, with an independent authenticated approver (a device credential/PIN
-or biometric as supported, not a mandatory biometric). The current Android
-pilot is biometric-only; this is a compatibility limitation, not a new
-requirement on users. No new approval or permission release is implied.
+or biometric as supported, not a mandatory biometric). The Android source candidate uses hardware-enforced authentication per use
+with a secure device credential and optional strong biometrics. Physical
+PIN-only acceptance is pending; no new approval or permission release is implied.
 
 ## User flow
 
@@ -186,7 +186,7 @@ persistent permission profile. No new production activation is implied.
 - [x] Fixture-only mobile review preview and exact-byte signing protocol tests (no real keys, no network).
 - [x] Standalone Android offline signer source and branded native review screen
   (Android 11+, separate application ID, no Internet/Agent service, hardware-enforced
-  biometric AES-GCM wrapping, exact scoped payload). Source candidate only; never
+  per-use AES-GCM wrapping with optional biometrics, exact scoped payload). Source candidate only; never
   trust the CI debug build on a real device. See agent/android/ownerapproval/README.md.
 - [ ] Independent phone signer release and physical device acceptance with secure key storage, direct human authentication,
   independently verified recipient/device binding, review of exact operation, and

@@ -79,21 +79,26 @@ public final class ApprovalActivity extends Activity {
         return b;
     }
     private long now(){return System.currentTimeMillis()/1000L;}
-    private boolean biometricsReady(){
+    private boolean authenticatorReady(int types){
         BiometricManager m=getSystemService(BiometricManager.class);
-        return m!=null && m.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)==BiometricManager.BIOMETRIC_SUCCESS;
+        return m!=null && m.canAuthenticate(types)==BiometricManager.BIOMETRIC_SUCCESS;
     }
     private interface Done {void call(Cipher cipher) throws Exception;}
-    private void authenticate(Cipher cipher,String title,Done done,Runnable reset) {
-        if(!active || biometric!=null || !biometricsReady()) {
-            status.setText("Strong biometric authentication is unavailable."); reset.run(); return;
+    private void authenticate(Cipher cipher,String title,Done done,Runnable reset) throws Exception {
+        int authenticators=vault.promptAuthenticators();
+        if(!active || biometric!=null || !authenticatorReady(authenticators)) {
+            status.setText("Secure device authentication is unavailable."); reset.run(); return;
         }
         CancellationSignal signal=new CancellationSignal();
         biometric=signal;cancelReset=reset;
-        new BiometricPrompt.Builder(this).setTitle(title)
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButton("Cancel",getMainExecutor(),(d,w)->cancelAuth()).build()
-            .authenticate(new BiometricPrompt.CryptoObject(cipher),signal,getMainExecutor(),
+        try {
+            BiometricPrompt.Builder builder=new BiometricPrompt.Builder(this).setTitle(title)
+                .setAllowedAuthenticators(authenticators).setConfirmationRequired(true);
+            // Device credential uses the system's own fallback control. Legacy
+            // biometric-only paired keys keep their existing authentication policy.
+            if((authenticators & BiometricManager.Authenticators.DEVICE_CREDENTIAL)==0)
+                builder.setNegativeButton("Cancel",getMainExecutor(),(d,w)->cancelAuth());
+            builder.build().authenticate(new BiometricPrompt.CryptoObject(cipher),signal,getMainExecutor(),
                 new BiometricPrompt.AuthenticationCallback(){
                     @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result){
                         if(biometric!=signal || signal.isCanceled() || !active) return;
@@ -111,6 +116,10 @@ public final class ApprovalActivity extends Activity {
                         status.setText("Authentication canceled or unavailable."); reset.run();
                     }
                 });
+        } catch(RuntimeException e) {
+            cancelAuth();
+            status.setText("Secure device authentication could not start. Nothing was signed.");
+        }
     }
     private void pairingPage(){
         text("Pair a disposable device",22,true);
@@ -122,14 +131,16 @@ public final class ApprovalActivity extends Activity {
             String d=device.getText().toString().trim(), a=audience.getText().toString().trim();
             if(!Review.validPair(d,a)){status.setText("Enter a canonical device UUID and HTTPS origin.");return;}
             try {
-                if(!biometricsReady())throw new IllegalStateException();
-                Cipher c=vault.beginPair(d,a);
+                int keyTypes=AuthenticationPolicy.pairingTypes(
+                    authenticatorReady(BiometricManager.Authenticators.BIOMETRIC_STRONG),
+                    authenticatorReady(BiometricManager.Authenticators.DEVICE_CREDENTIAL));
+                Cipher c=vault.beginPair(d,a,keyTypes);
                 device.setEnabled(false);audience.setEnabled(false);create[0].setEnabled(false);
                 authenticate(c,"Create owner key",verified->{
                     vault.finishPair(verified,d,a);
                     recreate();
                 },()->{device.setEnabled(true);audience.setEnabled(true);create[0].setEnabled(true);});
-            } catch(Exception e){status.setText("No hardware-backed biometric key was created.");}
+            } catch(Exception e){status.setText("No hardware-backed per-use key was created.");}
         });
     }
     private void requestPage(){
@@ -157,7 +168,7 @@ public final class ApprovalActivity extends Activity {
             invalidateReview();
             status.setText("Review cleared. No operation signed. Deny the pending request in the approver client.");
         });
-        approve=button("Approve once with biometrics",()->{
+        approve=button("Approve once",()->{
             Review captured=pending;
             if(captured==null || captured.expires<=now()){invalidateReview();status.setText("Request expired.");return;}
             approve.setEnabled(false);

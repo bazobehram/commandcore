@@ -9,7 +9,8 @@ candidate as a trusted owner signer.
 The pilot allows a human to independently enter the trusted device UUID
 and HTTPS controller origin, create an Ed25519 key, export only the public
 key, paste the exact queued proposal, inspect the exact escaped signed
-payload, and confirm one bounded operation using strong biometrics.
+payload, and confirm one bounded operation using its secure Android lock-screen credential
+(PIN, pattern, or password), or strong biometrics when enrolled.
 The signer does not dispatch it. The source also includes a strict review-link
 binding primitive for a future authenticated native transport: exact paired
 HTTPS origin, canonical execution UUID, fixed API paths, and equality of the
@@ -19,9 +20,12 @@ for at most 60 seconds and must be relayed through the independent approver
 client. Local Deny clears the review; server denial remains a distinct request.
 
 The 32-byte seed is AES-256-GCM wrapped with an Android Keystore key that
-requires hardware-enforced per-use strong biometric authentication and is
-invalidated by biometric enrollment changes. Pairing pins are authenticated
-as associated data. The seed is decrypted only after biometric approval,
+requires hardware-enforced authentication for each use. New pairings support
+secure device credentials alone, or credentials plus strong biometrics when
+enrolled. Existing biometric-only keys keep their original policy; no key is
+silently broadened or re-paired. Devices without a secure lock-screen credential
+or hardware-enforced per-use authentication are unsupported. Pairing pins are authenticated
+as associated data. The seed is decrypted only after successful per-use authentication,
 used in the isolated application process, and the caller's seed buffer is
 cleared. This is not hardware-resident Ed25519 signing; the crypto provider
 may retain temporary copies in process memory. Rooted/compromised phones
@@ -35,7 +39,8 @@ Run from `agent/android`:
 
 The pinned Android candidate CI compiles and tests the separate module but
 **does not publish the companion**. Release signing with a distinct identity,
-Android hardware biometric acceptance, user-authenticated independent OAuth
+physical Android hardware acceptance including a phone without configured
+biometrics and cancellation/background/replay tests, user-authenticated independent OAuth
 PKCE transport, durable request state, revocation, and a signed disposable
 Linux helper end-to-end test are all required before a release with actual
 admin approval. Existing operating-system and account permission limits remain
@@ -45,4 +50,4 @@ The standalone `ApprovalPkce` protocol candidate pins separately provisioned HTT
 
 A narrow native `ApprovalTransport` candidate exchanges a single-use PKCE form with its pinned issuer endpoint, holds the short-lived approval-only bearer in memory, and binds its use to the independently registered callback origin (which must be the paired controller origin). It uses default HTTPS certificate verification, disables redirects, bounds JSON, rejects broad/malformed token responses, checks exact ReviewLink plus signed bytes, and consumes the locally signed review before a single submission attempt. An HTTP acknowledgement is not an execution result; timeout or failure is unconfirmed, never automatically retry. Fake HTTPS connection tests cover origin, token scope, proposal substitution, expiry and send-once behavior. The offline app still has no INTERNET permission or callback registration; native UI and real independent client provisioning remain acceptance prerequisites.
 
-The pure `ApprovalSession` candidate connects independently paired link/configuration, a one-use browser callback, credential exchange, exact fetched review, deliberate biometric initiation against the unchanged visible payload, and a single signed-envelope submission. Cancelling before submission discards credentials and review; once submission begins, cancellation/failure is unconfirmed and requires requester status, never another send. This session is not wired to the Activity and does not sign, register an App Link, or prove human consent. The hardware-backed Vault and signed helper remain mandatory. Synthetic fixture tests exercise normal state transitions, mismatched callbacks/config/display, cancellation, expiry and ambiguous submission.
+The pure `ApprovalSession` candidate connects independently paired link/configuration, a one-use browser callback, credential exchange, exact fetched review, deliberate authentication initiation against the unchanged visible payload, and a single signed-envelope submission. Cancelling before submission discards credentials and review; once submission begins, cancellation/failure is unconfirmed and requires requester status, never another send. This session is not wired to the Activity and does not sign, register an App Link, or prove human consent. The hardware-backed Vault and signed helper remain mandatory. Synthetic fixture tests exercise normal state transitions, mismatched callbacks/config/display, cancellation, expiry and ambiguous submission.

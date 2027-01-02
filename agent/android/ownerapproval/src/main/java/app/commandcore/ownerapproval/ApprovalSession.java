@@ -10,7 +10,7 @@ import java.util.function.LongSupplier;
  * A locally authenticated Vault must create the exact envelope before submission.
  */
 final class ApprovalSession implements AutoCloseable {
-    enum State { AUTHORIZING, LOADING, REVIEW_READY, BIOMETRIC_PENDING, SUBMITTING,
+    enum State { AUTHORIZING, LOADING, REVIEW_READY, AUTHENTICATION_PENDING, SUBMITTING,
                  ACKNOWLEDGED, UNCONFIRMED, CANCELLED }
     private final ApprovalPkce pkce;
     private final ReviewLink link;
@@ -76,13 +76,13 @@ final class ApprovalSession implements AutoCloseable {
     }
 
     /** Require a deliberate UI action against the entire unchanged display. */
-    synchronized Review beginBiometric(String displayedExactPayload){
+    synchronized Review beginAuthentication(String displayedExactPayload){
         require(State.REVIEW_READY);
         checkReview();
         if(!review.payload.equals(displayedExactPayload)){
             close();throw new IllegalArgumentException("Displayed review changed");
         }
-        state=State.BIOMETRIC_PENDING;
+        state=State.AUTHENTICATION_PENDING;
         return review;
     }
 
@@ -92,7 +92,7 @@ final class ApprovalSession implements AutoCloseable {
     void submitSigned(Review captured,String envelope) throws Exception {
         ApprovalTransport.Access credential;
         synchronized(this){
-            require(State.BIOMETRIC_PENDING);
+            require(State.AUTHENTICATION_PENDING);
             checkReview();
             if(captured!=review){close();throw new IllegalArgumentException("Stale review");}
             credential=access;
