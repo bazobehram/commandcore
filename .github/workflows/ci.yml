@@ -130,7 +130,7 @@ jobs:
         env:
           PYTHONPATH: apps/server:agent
       - name: Root policy ownership and local configuration failure gates
-        run: sudo -E "$(which python)" -m pytest tests/test_root_trust.py tests/test_full_control_configuration.py tests/test_privileged_helper.py -q
+        run: sudo -E "$(which python)" -m pytest tests/test_root_trust.py tests/test_full_control_configuration.py tests/test_privileged_helper.py tests/test_controller_job_helper.py tests/test_owner_job_guard.py -q
         env:
           PYTHONPATH: apps/server:agent
 

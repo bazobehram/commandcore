@@ -7,10 +7,10 @@ import os
 import time
 
 import pytest
-from commandcore_agent.controller_job import signing_message
-from commandcore_agent.helper_client import HelperClient
 from commandcore_agent.cli import _job_authorization_kwargs
+from commandcore_agent.controller_job import signing_message
 from commandcore_agent.executor import Executor
+from commandcore_agent.helper_client import HelperClient
 from commandcore_agent.owner_job import DOMAIN
 from commandcore_agent.owner_job_guard import initialize_ledger
 from commandcore_agent.privileged_helper import HelperServer
@@ -327,3 +327,153 @@ async def test_explicit_combined_mode_keeps_two_authorities_separate(tmp_path):
     finally:
         server.close()
         await server.wait_closed()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.geteuid() != 0, reason="root-owned disposable helper fixture")
+async def test_disposable_current_grant_to_helper_exact_operation(tmp_path):
+    """Joined lab path only: no production issuer, key, or dispatch endpoint."""
+    from commandcore_server.auth import FULL_SCOPE
+    from commandcore_server.controller_issue_policy import (
+        ControllerRecipient,
+        require_current_controller_grant,
+    )
+    from commandcore_server.db import Database
+    from commandcore_server.models import Principal
+
+    db = Database(str(tmp_path / "server.sqlite"))
+    caps = {
+        "local_max_permission_profile": "FULL_CONTROL",
+        "privileged_helper": True,
+        "controller_job_authorization_required": True,
+        "remote_jobs_enabled": True,
+    }
+    dev = db.register_device(
+        owner_id="fixture-owner",
+        display_name="fixture",
+        hostname="fixture",
+        platform="Linux",
+        architecture="x86_64",
+        agent_version="0.9.6",
+        agent_protocol_version="1",
+        public_key_b64="AA==",
+        capabilities=caps,
+        auto_approve=True,
+    )
+    did = dev["device_id"]
+    db.mark_online(
+        did,
+        ip="127.0.0.1",
+        agent_version="0.9.6",
+        agent_protocol_version="1",
+        capabilities=caps,
+    )
+    assert db.set_permission("fixture-owner", did, "FULL_CONTROL")
+    assert db.upsert_device_grant(
+        "fixture-owner", did, "fixture-client", "FULL_CONTROL", "fixture-owner"
+    )
+    recipient = ControllerRecipient(did, "fixture-owner", 1, "https://issuer.example/")
+    principal = Principal(
+        "fixture-client",
+        "fixture-app",
+        "oauth2",
+        (FULL_SCOPE,),
+        recipient.oauth_issuer,
+        int(time.time()) + 120,
+    )
+    directory = tmp_path / "ledger"
+    directory.mkdir(mode=0o700)
+    ledger = directory / "spent.sqlite"
+    initialize_ledger(ledger)
+    key = Ed25519PrivateKey.generate()
+    grant_id = "c" * 64
+    audience = "fixture-controller"
+    secret = tmp_path / "helper.key"
+    secret.write_bytes(b"fixture-only" * 4)
+    secret.chmod(0o640)
+    policy = tmp_path / "policy.json"
+    policy.write_text(
+        json.dumps(
+            {
+                "configured_max_permission_profile": "FULL_CONTROL",
+                "allowed_helper_uids": [os.getuid()],
+                "controller_job_authorization_required": True,
+                "controller_job_authorization": {
+                    "public_key_b64": base64.b64encode(
+                        key.public_key().public_bytes_raw()
+                    ).decode(),
+                    "device_id": did,
+                    "audience": audience,
+                    "grant_id": grant_id,
+                    "ledger_path": str(ledger),
+                },
+            }
+        )
+    )
+    sock = tmp_path / "helper.sock"
+    target = tmp_path / "marker"
+    helper = HelperServer(str(sock), str(secret), str(policy), None)
+    client = HelperClient(str(sock), str(secret), timeout=2)
+    executor = Executor(helper_client=client, enforce_local_ceiling=False)
+
+    def fixture_issue(eid, nonce, value):
+        now = int(time.time())
+        # Test harness only; the production issuer must also serialize
+        # authorization and dispatch and protect the signing key.
+        with db.lock:
+            require_current_controller_grant(db, principal, recipient, now=now)
+            job = {
+                "version": 1,
+                "device_id": did,
+                "audience": audience,
+                "execution_id": eid,
+                "nonce": nonce,
+                "issued_at": now,
+                "expires_at": now + 30,
+                "profile": "FULL_CONTROL",
+                "tool": "fs.write",
+                "arguments": {"path": str(target), "data": value},
+            }
+            data = json.dumps(job).encode()
+            return {
+                "payload_b64": base64.b64encode(data).decode(),
+                "signature_b64": base64.b64encode(
+                    key.sign(signing_message(grant_id, data))
+                ).decode(),
+            }
+
+    async def output(stream, data):
+        pass
+
+    async def execute(eid, value, proof):
+        return await executor.execute(
+            eid,
+            "FULL_CONTROL",
+            "fs.write",
+            {"path": str(target), "data": value},
+            output,
+            **_job_authorization_kwargs({"controller_job": proof}),
+        )
+
+    server = await asyncio.start_unix_server(helper.handle, path=str(sock))
+    try:
+        proof = fixture_issue("first", "1" * 64, "approved")
+        assert (await execute("first", "changed", proof))["status"] == "error"
+        assert not target.exists()
+        assert (await execute("first", "approved", proof))["status"] == "ok"
+        assert target.read_text() == "approved"
+        assert (await execute("first", "approved", proof))["status"] == "error"
+        assert db.upsert_device_grant(
+            "fixture-owner", did, "fixture-client", "STANDARD", "fixture-owner"
+        )
+        with pytest.raises(ValueError):
+            fixture_issue("denied", "2" * 64, "denied")
+        assert target.read_text() == "approved"
+        assert db.revoke_device_grant("fixture-owner", did, "fixture-client")
+        with pytest.raises(ValueError):
+            fixture_issue("revoked", "3" * 64, "revoked")
+        assert target.read_text() == "approved"
+    finally:
+        server.close()
+        await server.wait_closed()
+        db.conn.close()

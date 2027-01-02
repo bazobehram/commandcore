@@ -191,7 +191,9 @@ persistent permission profile. No new production activation is implied.
 - [ ] Independent phone signer release and physical device acceptance with secure key storage, direct human authentication,
   independently verified recipient/device binding, review of exact operation, and
   owner-controlled revocation. Do not reuse managed Agent keys or trust a signing
-  UI that an untrusted controller can replace.
+  UI that an untrusted controller can replace. A physical phone without any
+  biometric enrollment must be able to approve once and deny through an
+  independently authenticated supported method; biometrics are optional.
 - [x] Pilot-only compact MCP request, status and requester cancellation card with
   host light/dark theme and readable structured/text fallback. The request tool
   does not authorize or execute anything. Review opens an exact-request HTTPS
@@ -202,7 +204,11 @@ persistent permission profile. No new production activation is implied.
   native human-only host confirmation can be used only if independently
   verifiable by the local privileged helper. Until then, the card opens the
   review handoff and requires the separate signer. No implicit permission switch.
-  Test real hosts with/without MCP Apps support. The Android source now
+  Test real hosts with/without MCP Apps support separately: record inline UI
+  rendering and independently authenticated fallback acceptance as distinct
+  results. Opening an elicitation URL, abandoning the handoff, or a generic
+  remembered host write confirmation is not the exact-operation decision;
+  none may execute a pending request. The Android source now
   validates exact review-link origin and request ID against independently
   paired identity, including returned proposal ID. The offline application
   does not yet receive links or connect to a server. Register a distinct
