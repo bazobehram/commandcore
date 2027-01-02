@@ -11,6 +11,7 @@ class Principal:
     auth_kind: str = "bootstrap-bearer"
     scopes: tuple[str, ...] = ()
     issuer: str = ""
+    expires_at: int | None = None
 
 
 @dataclass

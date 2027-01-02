@@ -94,4 +94,5 @@ class OAuthVerifier:
             auth_kind="oauth2",
             scopes=scopes,
             issuer=self.settings.issuer,
+            expires_at=payload["exp"] if type(payload["exp"]) is int else None,
         )
