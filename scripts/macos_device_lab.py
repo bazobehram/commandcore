@@ -395,19 +395,26 @@ def main() -> int:
                         *args,
                         env=env,
                     )
-                    assert (
-                        not app.exists()
-                        and not plist.exists()
-                        and not (td / "logs").exists()
-                    )
-                    assert (
-                        subprocess.run(
+                    # Record only safe booleans and the service query exit code.
+                    # Keep the original strict acceptance conditions, while
+                    # distinguishing leftover files from a registered service.
+                    cleanup = {
+                        "app_absent": not app.exists(),
+                        "plist_absent": not plist.exists(),
+                        "logs_absent": not (td / "logs").exists(),
+                        "service_query_exit": subprocess.run(
                             ["launchctl", "print", endpoint],
                             capture_output=True,
                             check=False,
-                        ).returncode
-                        != 0
+                        ).returncode,
+                    }
+                    report["reinstall_cleanup_observation"] = cleanup
+                    assert (
+                        cleanup["app_absent"]
+                        and cleanup["plist_absent"]
+                        and cleanup["logs_absent"]
                     )
+                    assert cleanup["service_query_exit"] != 0
                     report["checks"]["reinstalled_identity_cleanup"] = True
             finally:
                 if did and server and server.poll() is None:
