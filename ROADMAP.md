@@ -35,6 +35,8 @@ or real root acceptance is claimed. Treat protected signing, independent
 OAuth/owner authentication, durable state, cancellation/revocation and
 disposable-device acceptance as release gates.
 
+A separate, disabled [app-free account consent candidate](docs/BROWSER_OWNER_CONSENT.md) reuses the existing first-party account session and legacy locally authorized helper. It does not replace independently keyed policy or claim verified human presence.
+
 ## 2. Target Infrastructure and Architecture
 
 ### Primary Development Environment

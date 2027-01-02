@@ -4,6 +4,7 @@ import base64
 import hashlib
 import secrets
 import time
+import uuid
 from typing import Literal
 from urllib.parse import urlencode
 
@@ -33,6 +34,14 @@ def _panel_return_path(destination: str | None) -> str:
     """Never redirect OAuth callbacks to external or untrusted URL destinations."""
     if destination == "enroll":
         return "/enroll/"
+    if destination and destination.startswith("approval:"):
+        value = destination.removeprefix("approval:")
+        try:
+            parsed = uuid.UUID(value)
+            if parsed.version == 4 and str(parsed) == value:
+                return "/owner-approval?" + urlencode({"execution_id": value})
+        except ValueError:
+            pass
     return "/"
 
 
@@ -289,8 +298,8 @@ def install_routes(
         )
         response.set_cookie(
             "commandcore_login_destination",
-            "enroll"
-            if request.query_params.get("return_to") == "enroll"
+            request.query_params.get("return_to", "devices")
+            if _panel_return_path(request.query_params.get("return_to")) != "/"
             else "devices",
             httponly=True,
             secure=settings.panel_cookie_secure,

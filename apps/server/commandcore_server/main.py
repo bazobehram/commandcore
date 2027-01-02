@@ -8,7 +8,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
 from fastapi import (
@@ -24,10 +24,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import __version__, build_sha
+from .account_owner_consent import BrowserOwnerConsent, review_page
 from .agent_gateway import AgentManager
 from .auth import (
     ADMIN_SCOPE,
     ALL_SCOPES,
+    FULL_SCOPE,
     OWNER_APPROVAL_SCOPE,
     OAuthSettings,
     OAuthVerifier,
@@ -39,9 +41,9 @@ from .fleet import FleetRolloutService
 from .mcp import MCPHandler
 from .metrics import Metrics
 from .models import Principal
-from .owner_job_pilot import handle_pilot, handle_temporary_proposal, validate_pilot
 from .owner_job_durable import ProposalStoreUnavailable, build_owner_job_proposals
 from .owner_job_mcp import OwnerJobMCP
+from .owner_job_pilot import handle_pilot, handle_temporary_proposal, validate_pilot
 from .private_owner import owner_allowed
 from .security import (
     audit_summary,
@@ -56,6 +58,18 @@ from .web_assets import web_asset, web_page
 settings = Settings()
 settings.validate()
 validate_pilot(settings)
+if settings.owner_account_consent_enabled and (
+    settings.owner_job_pilot_enabled
+    or settings.owner_job_temporary_pilot_enabled
+    or not settings.oauth_enabled
+    or settings.public_bootstrap_enabled
+    or not settings.panel_oauth_client_id
+    or not settings.panel_cookie_secure
+    or not settings.public_base_url.startswith("https://")
+):
+    raise RuntimeError(
+        "browser owner consent requires secure, separate OAuth panel mode"
+    )
 owner_job_proposals = build_owner_job_proposals(settings)
 db = Database(settings.db_path)
 metrics = Metrics()
@@ -69,6 +83,8 @@ tools = ToolService(
 owner_job_mcp = (
     OwnerJobMCP(settings, tools, owner_job_proposals)
     if owner_job_proposals is not None
+    else BrowserOwnerConsent(settings, tools)
+    if settings.owner_account_consent_enabled
     else None
 )
 visible_tools = TOOL_DEFINITIONS
@@ -407,7 +423,12 @@ async def owner_job_queue_cleanup():
     warned = False
     while True:
         try:
-            await asyncio.to_thread(owner_job_proposals.sweep)
+            queue = (
+                owner_job_mcp.proposals
+                if isinstance(owner_job_mcp, BrowserOwnerConsent)
+                else owner_job_proposals
+            )
+            await asyncio.to_thread(queue.sweep)
             warned = False
         except ProposalStoreUnavailable:
             if not warned:
@@ -421,7 +442,9 @@ async def owner_job_queue_cleanup():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     tasks = [asyncio.create_task(heartbeat_monitor())]
-    if owner_job_proposals is not None:
+    if owner_job_proposals is not None or isinstance(
+        owner_job_mcp, BrowserOwnerConsent
+    ):
         tasks.append(asyncio.create_task(owner_job_queue_cleanup()))
     try:
         yield
@@ -1430,16 +1453,139 @@ async def inspect_device(
     }
 
 
+def _browser_consent_session(request):
+    # Do not fall back to a tool bearer, bootstrap credential or client hint.
+    if request.headers.get("authorization"):
+        return None
+    cookie = request.cookies.get(settings.panel_cookie_name, "")
+    claims = panel_session_claims(secret=settings.session_secret, token=cookie)
+    if (
+        not claims
+        or claims.get("auth_kind") != "oauth2-panel"
+        or not owner_allowed(settings.private_owner_subject, str(claims.get("sub", "")))
+        or claims.get("exp", 0) <= time.time()
+        or not scope_allows(claims.get("scopes") or (), FULL_SCOPE)
+    ):
+        return None
+    return Principal(
+        str(claims["sub"]),
+        settings.panel_oauth_client_id,
+        "oauth2-panel",
+        tuple(claims["scopes"]),
+        settings.oauth_issuer,
+        int(claims["exp"]),
+    ), cookie
+
+
+def _browser_consent_csrf(cookie, execution_id):
+    return hmac.new(
+        settings.session_secret.encode(),
+        ("owner-consent:" + execution_id + ":" + cookie).encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _consent_page(execution_id, status=200, **kwargs):
+    return HTMLResponse(
+        review_page(execution_id, **kwargs),
+        status_code=status,
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "X-Frame-Options": "DENY",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @app.get("/owner-approval", include_in_schema=False)
-async def owner_approval_handoff():
-    # Direct one-request handoff only. No cookie-based approval, signing,
-    # proposal retrieval or user information on this landing page.
+async def owner_approval_handoff(request: Request):
     if owner_job_mcp is None:
         raise HTTPException(404, "not_found")
+    if isinstance(owner_job_mcp, BrowserOwnerConsent):
+        try:
+            execution_id = owner_job_mcp._execution_id(dict(request.query_params))
+            session = _browser_consent_session(request)
+            if session is None:
+                return _consent_page(execution_id)
+            principal, cookie = session
+            proposal, device = owner_job_mcp.review(principal, execution_id)
+            return _consent_page(
+                execution_id,
+                proposal=proposal,
+                device=device,
+                csrf=_browser_consent_csrf(cookie, execution_id),
+            )
+        except (ValueError, TypeError, KeyError):
+            return _consent_page(
+                "", status=404, message="Request unavailable or expired."
+            )
     return HTMLResponse(
         web_asset("owner-approval-handoff.html").read_text(encoding="utf-8"),
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
+
+
+@app.post("/owner-approval", include_in_schema=False)
+async def owner_approval_decide(request: Request):
+    if not isinstance(owner_job_mcp, BrowserOwnerConsent):
+        raise HTTPException(404, "not_found")
+    session = _browser_consent_session(request)
+    if (
+        session is None
+        or not request.headers.get("origin")
+        or not _same_origin(request)
+        or request.headers.get("content-type", "").split(";")[0]
+        != "application/x-www-form-urlencoded"
+    ):
+        raise HTTPException(403, "authenticated same-origin owner review required")
+    principal, cookie = session
+    try:
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > 2048:
+                raise ValueError("invalid decision")
+        values = parse_qs(body.decode("ascii"), strict_parsing=True, max_num_fields=3)
+        if set(values) != {"execution_id", "csrf", "decision"} or any(
+            len(v) != 1 for v in values.values()
+        ):
+            raise ValueError("invalid decision")
+        execution_id = owner_job_mcp._execution_id(
+            {"execution_id": values["execution_id"][0]}
+        )
+        if not hmac.compare_digest(
+            values["csrf"][0], _browser_consent_csrf(cookie, execution_id)
+        ):
+            raise HTTPException(403, "invalid confirmation")
+        decision = values["decision"][0]
+        if decision == "deny":
+            owner_job_mcp.deny(principal, execution_id)
+            return _consent_page(execution_id, message="Denied. No command ran.")
+        if decision != "approve":
+            raise ValueError("invalid decision")
+        result = await owner_job_mcp.approve(
+            principal,
+            execution_id,
+            lambda: _browser_consent_session(request) is not None,
+        )
+        return _consent_page(
+            execution_id,
+            message=f"Execution status: {result.status}; exit code: {result.exit_code}.",
+        )
+    except (ValueError, TypeError, KeyError, UnicodeError):
+        return _consent_page(
+            "",
+            status=409,
+            message="Request unavailable or expired. Check status before creating another.",
+        )
+    except RuntimeError:
+        return _consent_page(
+            "",
+            status=409,
+            message="Execution unavailable. Check the request status before creating another.",
+        )
 
 
 @app.get("/owner-approval.css", include_in_schema=False)
