@@ -37,6 +37,14 @@ Do not use this path for an independently keyed helper or represent it as
 equivalent to the independent cryptographic pilot.
 
 Candidate flag: COMMANDCORE_OWNER_ACCOUNT_CONSENT_ENABLED=false by default.
+For a limited acceptance rollout, configure both
+`COMMANDCORE_OWNER_ACCOUNT_CONSENT_PILOT_SUBJECT` (the exact OAuth owner subject)
+and `COMMANDCORE_OWNER_ACCOUNT_CONSENT_PILOT_DEVICE_ID` (one canonical UUID).
+A partial or invalid scope refuses startup; all other subjects and devices
+remain ineligible, including before dispatch. The flag is still required.
+Use a disposable enrolled device which the actual owner has personally
+approved; never change a real device's grant to force pilot acceptance.
+
 Only test it in an isolated HTTPS OAuth deployment; it is mutually exclusive
 with the independent pilot. No rollout claim is made until real-device and
 signed-in host acceptance, security review and supported platform evidence.

@@ -26,6 +26,8 @@ ORIGIN = "https://fixture.invalid"
 def consent():
     settings = SimpleNamespace(
         owner_account_consent_enabled=True,
+        owner_account_consent_pilot_subject="",
+        owner_account_consent_pilot_device_id="",
         oauth_issuer=ISSUER,
         public_base_url=ORIGIN,
         panel_oauth_client_id="panel",
@@ -224,6 +226,36 @@ async def test_concurrent_review_and_invalid_request(consent):
         return_exceptions=True,
     )
     assert sum(isinstance(x, JobResult) for x in results) == 1
+    assert service.tools.agents.dispatch.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_account_consent_pilot_exact_subject_and_device(consent):
+    service, device = consent
+    service.settings.owner_account_consent_pilot_subject = "alice"
+    service.settings.owner_account_consent_pilot_device_id = DEVICE
+    assert service.authorized(requester())
+    assert not service.authorized(requester(subject="bob"))
+    # Even an owner with a valid grant cannot request a different device.
+    device["id"] = "99999999-9999-4999-8999-999999999999"
+    with pytest.raises(ToolError):
+        await request(service)
+    device["id"] = DEVICE
+    key = (await request(service))["execution_id"]
+    service.settings.owner_account_consent_pilot_device_id = (
+        "99999999-9999-4999-8999-999999999999"
+    )
+    with pytest.raises(ValueError):
+        await service.approve(owner(), key, lambda: True)
+    service.tools.agents.dispatch.assert_not_called()
+    service.settings.owner_account_consent_pilot_device_id = DEVICE
+    service.settings.owner_account_consent_pilot_subject = "bob"
+    with pytest.raises(ValueError):
+        await service.approve(owner(), key, lambda: True)
+    service.tools.agents.dispatch.assert_not_called()
+    service.settings.owner_account_consent_pilot_subject = "alice"
+    result = await service.approve(owner(), key, lambda: True)
+    assert result.status == "ok"
     assert service.tools.agents.dispatch.call_count == 1
 
 
