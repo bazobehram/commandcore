@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .controller_job_guard import authorize_controller_dispatch
+from .controller_job_guard import authorize_controller_dispatch, controller_policy_mode
 from .executor import Executor
 from .helper_client import DEFAULT_SECRET, DEFAULT_SOCKET, _canonical
 from .local_policy import load_local_policy, normalize_profile
@@ -248,26 +248,17 @@ class HelperServer:
             configured = normalize_profile(
                 str(self.policy.get("configured_max_permission_profile", "STANDARD"))
             )
-            controller_mode = (
-                "controller_job_authorization_required" in self.policy
-                or "controller_job_authorization" in self.policy
-            )
+            try:
+                authorization_mode = controller_policy_mode(self.policy)
+            except (ValueError, OSError, TypeError, KeyError):
+                authorization_mode = "invalid"
+            controller_mode = authorization_mode != "legacy"
             if action == "probe":
                 root_ready = (
                     configured == "FULL_CONTROL"
                     and os.geteuid() == 0
                     and self.policy.get("remote_jobs_enabled", True) is True
-                    and (
-                        not controller_mode
-                        or (
-                            self.policy.get("controller_job_authorization_required")
-                            is True
-                            and isinstance(
-                                self.policy.get("controller_job_authorization"), dict
-                            )
-                            and "owner_job_authorization" not in self.policy
-                        )
-                    )
+                    and authorization_mode != "invalid"
                 )
                 status = "ok"
                 await self._write(
@@ -284,7 +275,7 @@ class HelperServer:
                         in self.policy,
                         "temporary_owner_job_authorization_enabled": (
                             root_ready
-                            and not controller_mode
+                            and authorization_mode in {"legacy", "combined"}
                             and "owner_job_authorization" in self.policy
                             and self.policy.get(
                                 "temporary_owner_job_authorization_enabled"
@@ -338,7 +329,18 @@ class HelperServer:
             # mode. Presence of either local setting (even malformed/revoked)
             # or a controller assertion cannot fall through to legacy or owner
             # authorization. The proof is never used for temporary elevation.
-            controller_route = controller_mode or "controller_job" in msg
+            # Combined mode is a separately explicit local administrator
+            # choice with two distinct trust keys/ledgers. Owner envelopes
+            # take only the independent path; asserted ordinary grants take
+            # only the controller path. Mixed envelopes fail closed.
+            independent_route = (
+                authorization_mode == "combined"
+                and "owner_job" in msg
+                and "controller_job" not in msg
+            )
+            controller_route = (
+                controller_mode and not independent_route or "controller_job" in msg
+            )
             if controller_route:
                 try:
                     job = authorize_controller_dispatch(self.policy, msg)

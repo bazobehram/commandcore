@@ -57,8 +57,11 @@ and locally pinned controller public key and random grant identity. It binds
 an assertion to one exact Full Control operation, recipient, freshness,
 current local ceiling and protected one-use ledger. Rotation invalidates old
 assertions. It verifies only; it cannot issue a grant or authorize a temporary
-Standard operation, and the standalone guard rejects a configured
-independent-owner mode rather than altering its guarantees. A disposable
+Standard operation. An existing independent-owner mode is never implicitly
+changed: a separately explicit root-owned combined-mode opt-in permits two
+distinct keys and ledgers bound to the same recipient. In combined mode each
+proof follows its own admission route; missing, mixed, swapped or malformed
+proof is denied. A disposable
 helper admission route requires an explicit local root-owned policy. The
 candidate denies missing or ambiguous assertions and rejects revoked or
 malformed configuration; legacy policy is unchanged. It is not wired to an

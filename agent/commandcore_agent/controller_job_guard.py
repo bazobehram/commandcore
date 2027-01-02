@@ -14,45 +14,80 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .controller_job import verify_controller_dispatch
+from .controller_job import GRANT_ID, verify_controller_dispatch
 from .owner_job_guard import _ledger
+
+
+def _config(value, *, controller):
+    fields = {"public_key_b64", "device_id", "audience", "ledger_path"}
+    if controller:
+        fields.add("grant_id")
+    if (
+        not isinstance(value, dict)
+        or set(value) != fields
+        or any(not isinstance(v, str) or not v for v in value.values())
+    ):
+        raise ValueError("invalid local authorization policy")
+    key = base64.b64decode(value["public_key_b64"], validate=True)
+    if (
+        len(key) != 32
+        or base64.b64encode(key).decode("ascii") != value["public_key_b64"]
+    ):
+        raise ValueError("invalid public key")
+    path = Path(value["ledger_path"])
+    if not path.is_absolute() or path.resolve() != path:
+        raise ValueError("invalid ledger identity")
+    if controller and not GRANT_ID.fullmatch(value["grant_id"]):
+        raise ValueError("invalid grant identity")
+    return key, path
+
+
+def controller_policy_mode(policy: dict) -> str:
+    """Return legacy, delegated or explicitly combined; ambiguity fails closed."""
+    fields = {
+        "controller_job_authorization_required",
+        "controller_job_authorization",
+        "combined_owner_controller_authorization_enabled",
+    }
+    if not fields.intersection(policy):
+        return "legacy"
+    if policy.get("controller_job_authorization_required") is not True:
+        raise ValueError("controller authorization not enabled")
+    config = policy.get("controller_job_authorization")
+    key, path = _config(config, controller=True)
+    if "owner_job_authorization" not in policy:
+        if "combined_owner_controller_authorization_enabled" in policy:
+            raise ValueError("combined mode requires independent owner configuration")
+        return "delegated"
+    if policy.get("combined_owner_controller_authorization_enabled") is not True:
+        raise ValueError("combined mode requires explicit independent local opt-in")
+    owner = policy["owner_job_authorization"]
+    owner_key, owner_path = _config(owner, controller=False)
+    if (
+        key == owner_key
+        or path == owner_path
+        or config["device_id"] != owner["device_id"]
+        or config["audience"] != owner["audience"]
+    ):
+        raise ValueError(
+            "authorities must have distinct keys and ledgers, same recipient"
+        )
+    return "combined"
 
 
 def authorize_controller_dispatch(policy: dict, request: dict) -> dict:
     """Verify and consume one asserted ordinary job before any dispatch."""
-    # This standalone pilot must not weaken an existing owner-only guarantee.
-    # Supporting combined modes requires separate explicit local provisioning
-    # and adapter acceptance; there is no automatic mode switch.
     if (
-        policy.get("controller_job_authorization_required") is not True
+        controller_policy_mode(policy) not in {"delegated", "combined"}
         or policy.get("configured_max_permission_profile") != "FULL_CONTROL"
         or policy.get("remote_jobs_enabled", True) is not True
-        or "owner_job_authorization" in policy
         or "owner_job" in request
         or "temporary_owner_job" in request
         or request.get("permission_profile") != "FULL_CONTROL"
     ):
         raise ValueError("controller dispatch not permitted in this mode")
-    config = policy.get("controller_job_authorization")
-    if (
-        not isinstance(config, dict)
-        or set(config)
-        != {
-            "public_key_b64",
-            "device_id",
-            "audience",
-            "grant_id",
-            "ledger_path",
-        }
-        or any(not isinstance(v, str) or not v for v in config.values())
-    ):
-        raise ValueError("invalid local controller grant")
-    key = base64.b64decode(config["public_key_b64"], validate=True)
-    if (
-        len(key) != 32
-        or base64.b64encode(key).decode("ascii") != config["public_key_b64"]
-    ):
-        raise ValueError("invalid controller public key")
+    config = policy["controller_job_authorization"]
+    key, _ = _config(config, controller=True)
     job = verify_controller_dispatch(
         request.get("controller_job"),
         public_key=key,
