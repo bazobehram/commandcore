@@ -10,6 +10,16 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0-pilot"
+        buildConfigField("boolean", "OWNER_APPROVAL_LAB", "false")
+    }
+    buildFeatures { buildConfig = true }
+    buildTypes {
+        create("lab") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".lab"
+            versionNameSuffix = "-lab"
+            buildConfigField("boolean", "OWNER_APPROVAL_LAB", "true")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

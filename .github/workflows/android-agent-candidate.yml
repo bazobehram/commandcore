@@ -44,6 +44,45 @@ jobs:
       - name: Test independent offline owner signer (pilot)
         working-directory: agent/android
         run: gradle :ownerapproval:testDebugUnitTest :ownerapproval:assembleDebug --no-daemon
+      - name: Build isolated owner approval hardware lab
+        working-directory: agent/android
+        run: gradle :ownerapproval:assembleLab --no-daemon
+      - name: Sign disposable lab APK with per-run test certificate
+        run: |
+          set -euo pipefail
+          OUT="dist/owner-approval-hardware-lab"
+          mkdir -p "$OUT"
+          APK="agent/android/ownerapproval/build/outputs/apk/lab/ownerapproval-lab-unsigned.apk"
+          test -f "$APK"
+          TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
+          if [ ! -x "$TOOLS/apksigner" ]; then
+            sdkmanager "build-tools;35.0.0"
+          fi
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          export LAB_KEY_PASSWORD="$(openssl rand -hex 24)"
+          keytool -genkeypair -keystore "$TMP/lab.p12" -storetype PKCS12 \
+            -storepass:env LAB_KEY_PASSWORD -keypass:env LAB_KEY_PASSWORD \
+            -alias lab -keyalg RSA -keysize 2048 -validity 30 \
+            -dname "CN=CommandCore disposable hardware lab"
+          "$TOOLS/zipalign" -f 4 "$APK" "$TMP/aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$TMP/lab.p12" --ks-key-alias lab \
+            --ks-pass env:LAB_KEY_PASSWORD --key-pass env:LAB_KEY_PASSWORD \
+            --out "$OUT/commandcore-approval-hardware-lab.apk" "$TMP/aligned.apk"
+          unset LAB_KEY_PASSWORD
+          "$TOOLS/apksigner" verify --verbose --print-certs "$OUT/commandcore-approval-hardware-lab.apk" > "$OUT/CERTIFICATE.txt"
+          "$TOOLS/aapt" dump badging "$OUT/commandcore-approval-hardware-lab.apk" > "$TMP/badging.txt"
+          grep -q "package: name='app.commandcore.ownerapproval.lab'" "$TMP/badging.txt"
+          "$TOOLS/aapt" dump permissions "$OUT/commandcore-approval-hardware-lab.apk" > "$TMP/permissions.txt"
+          ! grep -q 'android.permission.INTERNET' "$TMP/permissions.txt"
+          (cd "$OUT" && sha256sum commandcore-approval-hardware-lab.apk > SHA256SUMS)
+          printf '%s\n' "source_sha=$GITHUB_SHA" "purpose=DISPOSABLE_OFFLINE_HARDWARE_TEST_ONLY" "production_trust=NONE" > "$OUT/LAB_METADATA.txt"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: owner-approval-hardware-lab
+          path: dist/owner-approval-hardware-lab/
+          if-no-files-found: error
+          retention-days: 7
       - name: Build unsigned debug APK candidate
         working-directory: agent/android
         run: gradle :app:assembleDebug --no-daemon --stacktrace

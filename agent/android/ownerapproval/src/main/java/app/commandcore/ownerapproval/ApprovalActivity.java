@@ -42,12 +42,16 @@ public final class ApprovalActivity extends Activity {
         mark.setImageResource(R.drawable.commandcore_mark);
         column.addView(mark,new LinearLayout.LayoutParams(dp(52),dp(52)));
         text("CommandCore",22,true);
-        text("OWNER APPROVAL • DISPOSABLE PILOT",12,true);
-        text("Independent offline signer. Never use a debug build or this pilot with a production device or real production key.",14,false);
+        text(BuildConfig.OWNER_APPROVAL_LAB ? "OWNER APPROVAL • HARDWARE LAB" : "OWNER APPROVAL • DISPOSABLE PILOT",12,true);
+        text(BuildConfig.OWNER_APPROVAL_LAB ? "Offline hardware test only. No real device, server, or operation. This test key cannot be used for production." : "Independent offline signer. Never use a debug build or this pilot with a production device or real production key.",14,false);
         status=text("",14,false);
         try {
             vault=new Vault(this);
-            if(vault.paired()) requestPage(); else pairingPage();
+            if(vault.paired()) {
+                if(BuildConfig.OWNER_APPROVAL_LAB && (!LabFixture.DEVICE.equals(vault.device()) || !LabFixture.ORIGIN.equals(vault.audience())))
+                    throw new IllegalStateException("Invalid lab pairing");
+                requestPage();
+            } else pairingPage();
         } catch(Exception e) { status.setText("Secure key storage unavailable. No approval can be made."); }
     }
 
@@ -123,50 +127,59 @@ public final class ApprovalActivity extends Activity {
     }
     private void pairingPage(){
         text("Pair a disposable device",22,true);
-        text("Obtain the immutable device ID and HTTPS origin independently from the trusted local administrator. Do not copy them from an incoming request.",14,false);
+        text(BuildConfig.OWNER_APPROVAL_LAB ? "Create a disposable key using your Android screen-lock credential. Biometrics are not required." : "Obtain the immutable device ID and HTTPS origin independently from the trusted local administrator. Do not copy them from an incoming request.",14,false);
         EditText device=field("Device UUID",36,false);
         EditText audience=field("https://controller.example",256,false);
+        if(BuildConfig.OWNER_APPROVAL_LAB){
+            device.setText(LabFixture.DEVICE);device.setEnabled(false);
+            audience.setText(LabFixture.ORIGIN);audience.setEnabled(false);
+        }
         final Button[] create=new Button[1];
         create[0]=button("Create independent owner key",()->{
-            String d=device.getText().toString().trim(), a=audience.getText().toString().trim();
+            String d=BuildConfig.OWNER_APPROVAL_LAB ? LabFixture.DEVICE : device.getText().toString().trim();
+            String a=BuildConfig.OWNER_APPROVAL_LAB ? LabFixture.ORIGIN : audience.getText().toString().trim();
             if(!Review.validPair(d,a)){status.setText("Enter a canonical device UUID and HTTPS origin.");return;}
             try {
                 int keyTypes=AuthenticationPolicy.pairingTypes(
-                    authenticatorReady(BiometricManager.Authenticators.BIOMETRIC_STRONG),
+                    !BuildConfig.OWNER_APPROVAL_LAB && authenticatorReady(BiometricManager.Authenticators.BIOMETRIC_STRONG),
                     authenticatorReady(BiometricManager.Authenticators.DEVICE_CREDENTIAL));
                 Cipher c=vault.beginPair(d,a,keyTypes);
                 device.setEnabled(false);audience.setEnabled(false);create[0].setEnabled(false);
                 authenticate(c,"Create owner key",verified->{
                     vault.finishPair(verified,d,a);
                     recreate();
-                },()->{device.setEnabled(true);audience.setEnabled(true);create[0].setEnabled(true);});
+                },()->{device.setEnabled(!BuildConfig.OWNER_APPROVAL_LAB);audience.setEnabled(!BuildConfig.OWNER_APPROVAL_LAB);create[0].setEnabled(true);});
             } catch(Exception e){status.setText("No hardware-backed per-use key was created.");}
         });
     }
     private void requestPage(){
         text("Review one administrator operation",22,true);
         text("Paired device: "+vault.device()+"\nController: "+vault.audience(),14,false);
-        TextView pub=text("Owner public key (not secret):\n"+vault.publicKey(),13,false);
-        pub.setTextIsSelectable(true);
-        text("Paste proposal JSON from the independent approver client. This app has no Internet permission and cannot dispatch an operation.",14,false);
-        input=field("Proposal JSON",32768,true);
+        if(BuildConfig.OWNER_APPROVAL_LAB){
+            text("Start a fresh synthetic operation. Deny it or approve once with your screen-lock PIN, pattern or password; no command executes.",14,false);
+        } else {
+            TextView pub=text("Owner public key (not secret):\n"+vault.publicKey(),13,false);
+            pub.setTextIsSelectable(true);
+            text("Paste proposal JSON from the independent approver client. This app has no Internet permission and cannot dispatch an operation.",14,false);
+            input=field("Proposal JSON",32768,true);
+        }
         exact=text("",13,false);
         exact.setTypeface(Typeface.MONOSPACE);
         exact.setTextIsSelectable(true);
-        reviewButton=button("Review exact operation",()->{
+        reviewButton=button(BuildConfig.OWNER_APPROVAL_LAB ? "Start test operation" : "Review exact operation",()->{
             invalidateReview();
             try {
-                pending=Review.prepare(input.getText().toString(),vault.device(),vault.audience(),now());
+                pending=BuildConfig.OWNER_APPROVAL_LAB ? LabFixture.fresh(now()) : Review.prepare(input.getText().toString(),vault.device(),vault.audience(),now());
                 exact.setText(pending.payload);
-                input.setEnabled(false);reviewButton.setEnabled(false);
+                if(input!=null)input.setEnabled(false);reviewButton.setEnabled(false);
                 approve.setEnabled(true);
-                status.setText("Review the entire exact payload. Root operations can modify the whole computer. Expires within 60 seconds.");
+                status.setText(BuildConfig.OWNER_APPROVAL_LAB ? "Review the synthetic payload. No execution is possible. Expires within 60 seconds." : "Review the entire exact payload. Root operations can modify the whole computer. Expires within 60 seconds.");
             } catch(Exception e){status.setText("Invalid, expired, unsupported or mismatched proposal.");}
         });
         button("Deny / clear",()->{
             cancelAuth();
             invalidateReview();
-            status.setText("Review cleared. No operation signed. Deny the pending request in the approver client.");
+            status.setText(BuildConfig.OWNER_APPROVAL_LAB ? "DENIED — no signature created." : "Review cleared. No operation signed. Deny the pending request in the approver client.");
         });
         approve=button("Approve once",()->{
             Review captured=pending;
@@ -178,8 +191,14 @@ public final class ApprovalActivity extends Activity {
                         throw new IllegalStateException("Review changed");
                     String envelope=vault.approve(verified,captured,now());
                     invalidateReview();
-                    output.setText(envelope);
-                    status.setText("Signed once. Relay the envelope before expiry. This app did not execute anything.");
+                    if(BuildConfig.OWNER_APPROVAL_LAB){
+                        if(!LabFixture.verify(captured,envelope,vault.publicKey()))throw new IllegalStateException("Lab signature mismatch");
+                        output.setText("PASS: exact test signature verified locally. No network or command execution.");
+                        status.setText("Approved once using the secure device credential.");
+                    } else {
+                        output.setText(envelope);
+                        status.setText("Signed once. Relay the envelope before expiry. This app did not execute anything.");
+                    }
                 },()->{if(pending==captured)invalidateReview();});
             } catch(Exception e){invalidateReview();status.setText("Key unavailable; no operation signed.");}
         });
