@@ -2,6 +2,32 @@
 
 Status: **disposable pilot, not a released product or production permission change**.
 
+## Product permission model
+
+Ordinary FULL_CONTROL remains an explicit account grant constrained by the
+locally installed, authorized privileged helper and the current local ceiling.
+The normal route needs no additional per-operation owner signature unless an
+independent owner-authorization policy has explicitly been configured locally.
+The Agent itself need not run as root. Missing helpers, revoked permissions,
+or lower local ceilings must fail closed; never silently install or bypass
+them. STANDARD uses the ordinary execution identity, and READ_ONLY denies
+write/execute tools. The STANDARD path described below is a separate opt-in,
+one-operation approval, not a permanent grant or a default Full Control change.
+These routing profiles are not themselves OS-level isolation; do not claim
+that an ordinary execution identity with separate administrator privileges is
+sandboxed by the profile.
+
+The desired user experience is a compact, deliberate Approve once / Deny
+confirmation with the exact operation and device. Biometrics must not be a
+product requirement. A trusted host can provide native in-chat confirmation
+only where the helper can independently verify the human authorization.
+A generic widget callback, unsigned elicitation answer or ordinary chat text
+does not constitute that proof. On other hosts use a secure exact-request
+handoff, with an independent authenticated approver (a device credential/PIN
+or biometric as supported, not a mandatory biometric). The current Android
+pilot is biometric-only; this is a compatibility limitation, not a new
+requirement on users. No new approval or permission release is implied.
+
 ## User flow
 
 1. A normal Agent operates under the user's chosen Standard access. It cannot silently elevate, install its own helper, or request a password in chat.
