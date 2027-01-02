@@ -151,6 +151,7 @@ class HelperClient:
         *,
         owner_job: dict[str, Any] | None = None,
         temporary_owner_job: bool = False,
+        controller_job: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload = {
             "action": "execute",
@@ -159,6 +160,14 @@ class HelperClient:
             "tool": tool,
             "arguments": arguments,
         }
+        if controller_job is not None:
+            if (
+                owner_job is not None
+                or temporary_owner_job
+                or not isinstance(controller_job, dict)
+            ):
+                return {"status": "error", "error": "invalid_authorization_envelope"}
+            payload["controller_job"] = controller_job
         if owner_job is not None:
             payload["owner_job"] = owner_job
         if temporary_owner_job:
@@ -215,6 +224,8 @@ async def build_runtime_capabilities(base: dict[str, Any]) -> dict[str, Any]:
     capabilities.update(
         {
             "privileged_helper": helper_ok,
+            "controller_job_authorization_required": helper_ok
+            and probe.get("controller_job_authorization_required") is True,
             "owner_job_authorization_required": probe.get(
                 "owner_job_authorization_required"
             )

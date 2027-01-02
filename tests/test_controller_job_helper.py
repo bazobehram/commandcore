@@ -9,6 +9,8 @@ import time
 import pytest
 from commandcore_agent.controller_job import signing_message
 from commandcore_agent.helper_client import HelperClient
+from commandcore_agent.cli import _job_authorization_kwargs
+from commandcore_agent.executor import Executor
 from commandcore_agent.owner_job import DOMAIN
 from commandcore_agent.owner_job_guard import initialize_ledger
 from commandcore_agent.privileged_helper import HelperServer
@@ -149,6 +151,30 @@ async def test_delegated_helper_demands_exact_assertion_and_never_owner_fallback
         rotated = sign("rotated", "3" * 64, "rotated")
         assert (await call("rotated", "rotated", rotated))["status"] == "ok"
         assert target.read_text() == "rotated"
+        executor = Executor(helper_client=client, enforce_local_ceiling=False)
+
+        async def output(stream, data):
+            pass
+
+        args = {"path": str(target), "data": "wire"}
+        assert (
+            await executor.execute("wire", "FULL_CONTROL", "fs.write", args, output)
+        )["error"] == "controller_job_required"
+        assert target.read_text() == "rotated"
+        kwargs = _job_authorization_kwargs(
+            {"controller_job": sign("wire", "4" * 64, "wire")}
+        )
+        assert (
+            await executor.execute(
+                "wire", "FULL_CONTROL", "fs.write", args, output, **kwargs
+            )
+        )["status"] == "ok"
+        assert target.read_text() == "wire"
+        assert (
+            await executor.execute(
+                "wire", "FULL_CONTROL", "fs.write", args, output, **kwargs
+            )
+        )["error"] == denied
     finally:
         server.close()
         await server.wait_closed()
