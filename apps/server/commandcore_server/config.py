@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+from uuid import UUID
 
 
 def _bool(name: str, default: bool = False) -> bool:
@@ -158,6 +159,12 @@ class Settings:
     owner_account_consent_enabled: bool = _bool(
         "COMMANDCORE_OWNER_ACCOUNT_CONSENT_ENABLED", False
     )
+    owner_account_consent_pilot_subject: str = os.getenv(
+        "COMMANDCORE_OWNER_ACCOUNT_CONSENT_PILOT_SUBJECT", ""
+    )
+    owner_account_consent_pilot_device_id: str = os.getenv(
+        "COMMANDCORE_OWNER_ACCOUNT_CONSENT_PILOT_DEVICE_ID", ""
+    )
     owner_job_pilot_enabled: bool = _bool("COMMANDCORE_OWNER_JOB_PILOT_ENABLED", False)
     owner_job_temporary_pilot_enabled: bool = _bool(
         "COMMANDCORE_OWNER_JOB_TEMPORARY_PILOT_ENABLED", False
@@ -178,6 +185,22 @@ class Settings:
     )
 
     def validate(self) -> None:
+        subject = self.owner_account_consent_pilot_subject
+        device = self.owner_account_consent_pilot_device_id
+        if bool(subject) != bool(device):
+            raise RuntimeError(
+                "owner account consent pilot requires both subject and device ID"
+            )
+        if subject:
+            try:
+                if (
+                    not 1 <= len(subject) <= 256
+                    or any(c.isspace() or ord(c) < 32 for c in subject)
+                    or str(UUID(device)) != device
+                ):
+                    raise ValueError("invalid pilot scope")
+            except ValueError as exc:
+                raise RuntimeError("invalid owner account consent pilot scope") from exc
         try:
             panel_oauth_endpoints(self)
         except ValueError as exc:

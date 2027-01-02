@@ -63,9 +63,22 @@ class BrowserOwnerConsent(OwnerJobMCP):
     def __init__(self, settings, tools):
         super().__init__(settings, tools, BrowserProposals())
 
+    def _pilot_subject_allowed(self, principal):
+        subject = self.settings.owner_account_consent_pilot_subject
+        return not subject or principal.subject == subject
+
+    def _device_eligible(self, principal, device):
+        pilot_device = self.settings.owner_account_consent_pilot_device_id
+        return bool(
+            self._pilot_subject_allowed(principal)
+            and (not pilot_device or device.get("id") == pilot_device)
+            and eligible(device)
+        )
+
     def authorized(self, principal):
         return bool(
             self.settings.owner_account_consent_enabled
+            and self._pilot_subject_allowed(principal)
             and principal.auth_kind == "oauth2"
             and principal.issuer == self.settings.oauth_issuer
             and principal.client_id
@@ -133,7 +146,7 @@ class BrowserOwnerConsent(OwnerJobMCP):
                 raise ValueError("invalid or expiring request")
             device = self.tools._resolve_device(principal, args)
             if (
-                not eligible(device)
+                not self._device_eligible(principal, device)
                 or self.tools._effective_device_profile(principal, device) != "STANDARD"
             ):
                 raise ToolError("temporary_owner_job_not_eligible")
@@ -176,7 +189,7 @@ class BrowserOwnerConsent(OwnerJobMCP):
         device = self.tools.db.get_accessible_device(
             principal.subject, proposal["device_id"]
         )
-        if not device or not eligible(device):
+        if not device or not self._device_eligible(principal, device):
             raise ValueError("device no longer eligible")
         return proposal, device
 
@@ -190,7 +203,9 @@ class BrowserOwnerConsent(OwnerJobMCP):
             device = self.tools.db.get_accessible_device(
                 principal.subject, proposal["device_id"]
             )
-            return device if device and eligible(device) else None
+            return (
+                device if device and self._device_eligible(principal, device) else None
+            )
 
         device = current_device()
         if device is None:
