@@ -210,3 +210,58 @@ async def test_fs_patch_is_atomic_preserves_mode_and_rejects_symlink_by_default(
     )
     assert denied["status"] == "error"
     assert "refuses symlinks" in denied["error"]
+
+
+@pytest.mark.asyncio
+async def test_controller_proof_only_routes_to_opted_in_helper():
+    from unittest.mock import AsyncMock
+
+    helper = AsyncMock()
+    helper.probe.return_value = {
+        "available": True,
+        "max_permission_profile": "FULL_CONTROL",
+        "controller_job_authorization_required": True,
+    }
+    helper.execute.return_value = {"status": "ok"}
+    executor = Executor(helper_client=helper, enforce_local_ceiling=False)
+    output = AsyncMock()
+    args = {"command": "fixture"}
+    envelope = {"payload_b64": "fixture", "signature_b64": "fixture"}
+    for profile, kw in (
+        ("STANDARD", {"controller_job": envelope}),
+        ("READ_ONLY", {"controller_job": envelope}),
+        ("FULL_CONTROL", {"controller_job": envelope, "owner_job": envelope}),
+        ("FULL_CONTROL", {"controller_job": envelope, "temporary_owner_job": True}),
+        ("FULL_CONTROL", {}),
+    ):
+        result = await executor.execute(
+            "fixture", profile, "shell.exec", args, output, **kw
+        )
+        assert result["status"] == "error"
+    helper.execute.assert_not_awaited()
+    assert (
+        await executor.execute(
+            "fixture",
+            "FULL_CONTROL",
+            "shell.exec",
+            args,
+            output,
+            controller_job=envelope,
+        )
+    )["status"] == "ok"
+    helper.execute.assert_awaited_once_with(
+        "fixture", "shell.exec", args, output, controller_job=envelope
+    )
+    helper.execute.reset_mock()
+    helper.probe.return_value["controller_job_authorization_required"] = False
+    assert (
+        await executor.execute(
+            "fixture",
+            "FULL_CONTROL",
+            "shell.exec",
+            args,
+            output,
+            controller_job=envelope,
+        )
+    )["status"] == "error"
+    helper.execute.assert_not_awaited()

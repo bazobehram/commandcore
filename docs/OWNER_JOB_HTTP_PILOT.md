@@ -24,3 +24,24 @@ route for personal devices based on synthetic tests alone. Existing public MCP
 discovery and ordinary operations are unchanged. The feature is not the
 complete owner-facing product and does not sandbox approved root operations.
 
+
+The separate COMMANDCORE_OWNER_JOB_TEMPORARY_PILOT_ENABLED flag defaults off
+and requires this same independently configured disposable pilot. It permits
+a single signed short shell operation while persistent access remains Standard,
+only if the compatible helper advertises explicit local temporary opt-in.
+See TEMPORARY_ADMIN_APPROVAL.md. No production activation or phone signing UI
+is implied by this test-only addition.
+
+The temporary pilot also requires a distinct experimental requester client
+(COMMANDCORE_OWNER_JOB_TEMPORARY_REQUESTER_CLIENT_ID). Only that exact
+Standard-scoped owner client can create a bounded proposal and only the
+independent approval-only client can read/deny it. The temporary signer
+requires only the dedicated `commandcore:owner-approval` resource scope; a
+normal Full bearer or a token mixing other CommandCore scopes is rejected.
+The approval-only bearer and configured signer client are refused by normal
+MCP/REST authentication even if an OAuth provider issues broader scopes. A queued proposal
+must match the signed envelope before relay; it is consumed once. Queue storage is bounded and encrypted at rest using a separate durable SQLite
+file and independent service-held random key; see TEMPORARY_ADMIN_APPROVAL.md.
+It is tested across restart and shared-host connections, not distributed
+replicas. A missing/invalid store fails closed and never falls back to volatile
+storage or authorizes another request. Production remains disabled.

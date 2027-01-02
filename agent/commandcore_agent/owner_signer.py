@@ -189,6 +189,81 @@ def prepare_job(raw: bytes, *, device_id: str, audience: str, now: int) -> dict:
     }
 
 
+def prepare_proposal_job(
+    raw: bytes, *, device_id: str, audience: str, now: int
+) -> dict:
+    """Turn a queued disposable proposal into one independently reviewable job.
+
+    The trusted recipient is supplied independently, never taken from the
+    untrusted proposal. The queue identity is bound into the signed payload.
+    """
+    if len(raw) > MAX_PAYLOAD:
+        raise ValueError("proposal too large")
+    proposal = json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=_unique,
+        parse_int=_parse_integer,
+        parse_float=_reject_number,
+        parse_constant=_reject_number,
+    )
+    _validate_json(proposal)
+    fields = {
+        "execution_id",
+        "device_id",
+        "audience",
+        "tool",
+        "arguments",
+        "proposal_expires_at",
+    }
+    if not isinstance(proposal, dict) or set(proposal) != fields:
+        raise ValueError("invalid queued proposal")
+    if (
+        proposal["device_id"] != device_id
+        or proposal["audience"] != audience
+        or proposal["tool"] != "shell.exec"
+    ):
+        raise ValueError("proposal recipient or operation mismatch")
+    execution_id = proposal["execution_id"]
+    if (
+        not isinstance(execution_id, str)
+        or str(uuid.UUID(execution_id)) != execution_id
+        or uuid.UUID(execution_id).version != 4
+    ):
+        raise ValueError("invalid queued execution identity")
+    expiry = proposal["proposal_expires_at"]
+    if type(expiry) is not int or not now < expiry <= now + 300:
+        raise ValueError("proposal expired or invalid lifetime")
+    args = proposal["arguments"]
+    if (
+        not isinstance(args, dict)
+        or not {"command", "timeout_ms"} <= set(args)
+        or set(args) - {"command", "timeout_ms", "cwd"}
+    ):
+        raise ValueError("unsupported queued shell arguments")
+    command = args["command"]
+    if (
+        not isinstance(command, str)
+        or not command.strip()
+        or "\0" in command
+        or len(command.encode("utf-8", errors="strict")) > 8192
+    ):
+        raise ValueError("invalid queued shell command")
+    if "cwd" in args and (
+        not isinstance(args["cwd"], str)
+        or not args["cwd"].startswith("/")
+        or "\0" in args["cwd"]
+        or len(args["cwd"].encode("utf-8", errors="strict")) > 4096
+    ):
+        raise ValueError("invalid queued working directory")
+    request = json.dumps(
+        {"tool": "shell.exec", "arguments": args}, ensure_ascii=True
+    ).encode("ascii")
+    job = prepare_job(request, device_id=device_id, audience=audience, now=now)
+    job["execution_id"] = execution_id
+    job["expires_at"] = min(job["expires_at"], expiry)
+    return job
+
+
 def approve(
     key_path: Path,
     request_path: Path,
@@ -196,6 +271,7 @@ def approve(
     *,
     device_id: str,
     audience: str,
+    queued_proposal: bool = False,
 ) -> None:
     _tty()
     output_path = _protected_parent(output_path)
@@ -212,7 +288,8 @@ def approve(
     )
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError("Ed25519 owner key required")
-    job = prepare_job(raw, device_id=device_id, audience=audience, now=int(time.time()))
+    prepare = prepare_proposal_job if queued_proposal else prepare_job
+    job = prepare(raw, device_id=device_id, audience=audience, now=int(time.time()))
     # ASCII escaped, no terminal control sequences or bidi rendering tricks.
     # This exact byte sequence, including every argument, is shown and signed.
     payload = json.dumps(job, ensure_ascii=True, indent=2, sort_keys=True).encode(
@@ -252,8 +329,11 @@ def main() -> int:
     init = commands.add_parser("init")
     init.add_argument("--key", type=Path, required=True)
     sign = commands.add_parser("sign")
-    for name in ("key", "request", "output"):
+    for name in ("key", "output"):
         sign.add_argument("--" + name, type=Path, required=True)
+    proposal_input = sign.add_mutually_exclusive_group(required=True)
+    proposal_input.add_argument("--request", type=Path)
+    proposal_input.add_argument("--proposal", type=Path)
     sign.add_argument("--device-id", required=True)
     sign.add_argument("--audience", required=True)
     args = parser.parse_args()
@@ -263,10 +343,11 @@ def main() -> int:
         else:
             approve(
                 args.key,
-                args.request,
+                args.proposal or args.request,
                 args.output,
                 device_id=args.device_id,
                 audience=args.audience,
+                queued_proposal=args.proposal is not None,
             )
             print("Signed envelope written locally; do not log or post it publicly.")
         return 0

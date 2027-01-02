@@ -94,6 +94,7 @@ def test_oauth_verifier_checks_standard_claims(monkeypatch):
     principal = verifier.verify(token)
     assert principal.subject == "user-1"
     assert principal.client_id == "client-7"
+    assert principal.expires_at is not None and principal.expires_at > int(time.time())
     assert STANDARD_SCOPE in principal.scopes
 
     bad = jwt.encode(

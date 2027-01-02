@@ -48,6 +48,27 @@ from .state import (
 AGENT_PROTOCOL_VERSION = "1"
 
 
+def _job_authorization_kwargs(msg: dict[str, Any]) -> dict[str, Any]:
+    """Preserve the proof domain; never drop a malformed assertion on ingress."""
+    owner = "owner_job" in msg
+    controller = "controller_job" in msg
+    temporary = "temporary_owner_job" in msg
+    if controller:
+        if owner or temporary or not isinstance(msg["controller_job"], dict):
+            raise ValueError("invalid authorization envelope")
+        return {"controller_job": msg["controller_job"]}
+    if owner and not isinstance(msg["owner_job"], dict):
+        raise ValueError("invalid authorization envelope")
+    if temporary and (not owner or msg["temporary_owner_job"] is not True):
+        raise ValueError("invalid authorization envelope")
+    if owner:
+        return {
+            "owner_job": msg["owner_job"],
+            **({"temporary_owner_job": True} if temporary else {}),
+        }
+    return {}
+
+
 def _new_keypair() -> tuple[str, str]:
     private = Ed25519PrivateKey.generate()
     private_bytes = private.private_bytes(
@@ -293,18 +314,21 @@ async def run_agent(args: argparse.Namespace) -> int:
                         )
 
                     try:
-                        if msg.get("owner_job") is not None:
+                        try:
+                            authorization = _job_authorization_kwargs(msg)
+                        except ValueError:
+                            outcome = {
+                                "status": "error",
+                                "error": "invalid_authorization_envelope",
+                            }
+                        else:
                             outcome = await executor.execute(
                                 execution_id,
                                 profile,
                                 tool,
                                 arguments,
                                 output,
-                                owner_job=msg["owner_job"],
-                            )
-                        else:
-                            outcome = await executor.execute(
-                                execution_id, profile, tool, arguments, output
+                                **authorization,
                             )
                     except asyncio.CancelledError:
                         activity.emit(

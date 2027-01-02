@@ -94,6 +94,19 @@ except HTTPException as error:
 
 main.settings.private_owner_subject = ""
 assert main._authenticate_bearer("bob").subject == "bob"
+
+# Dedicated signer credentials cannot become a general-purpose MCP/REST
+# bearer, even if the provider accidentally issues broader scopes.
+main.settings.owner_job_temporary_pilot_enabled = True
+main.settings.owner_job_pilot_client_id = "fixture-signer"
+main.oauth_verifier = SimpleNamespace(verify=lambda token: Principal(
+    "alice", "fixture-signer" if token != "other" else "ordinary-client",
+    "oauth2", ("commandcore:owner-approval",) if token != "broad" else ("commandcore:full",),
+    "https://issuer.invalid/",
+))
+for token in ("approval", "broad", "other"):
+    assert main._authenticate_bearer(token) is None
+    assert main._authenticate_bearer(token, owner_job_route=True) is not None
 """
     env = os.environ.copy()
     env.update(

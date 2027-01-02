@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -24,14 +25,23 @@ from pydantic import BaseModel, Field
 
 from . import __version__, build_sha
 from .agent_gateway import AgentManager
-from .auth import ADMIN_SCOPE, ALL_SCOPES, OAuthSettings, OAuthVerifier, scope_allows
+from .auth import (
+    ADMIN_SCOPE,
+    ALL_SCOPES,
+    OWNER_APPROVAL_SCOPE,
+    OAuthSettings,
+    OAuthVerifier,
+    scope_allows,
+)
 from .config import Settings
 from .db import Database, token_hash
 from .fleet import FleetRolloutService
 from .mcp import MCPHandler
 from .metrics import Metrics
 from .models import Principal
-from .owner_job_pilot import handle_pilot, validate_pilot
+from .owner_job_pilot import handle_pilot, handle_temporary_proposal, validate_pilot
+from .owner_job_durable import ProposalStoreUnavailable, build_owner_job_proposals
+from .owner_job_mcp import OwnerJobMCP
 from .private_owner import owner_allowed
 from .security import (
     audit_summary,
@@ -46,6 +56,7 @@ from .web_assets import web_asset, web_page
 settings = Settings()
 settings.validate()
 validate_pilot(settings)
+owner_job_proposals = build_owner_job_proposals(settings)
 db = Database(settings.db_path)
 metrics = Metrics()
 agents = AgentManager(db, metrics, settings.max_job_output_bytes)
@@ -54,6 +65,11 @@ tools = ToolService(
     agents,
     settings.selection_ttl_seconds,
     public_base_url=settings.public_base_url,
+)
+owner_job_mcp = (
+    OwnerJobMCP(settings, tools, owner_job_proposals)
+    if owner_job_proposals is not None
+    else None
 )
 visible_tools = TOOL_DEFINITIONS
 visible_core_tools = CORE_TOOL_DEFINITIONS
@@ -99,6 +115,7 @@ mcp = MCPHandler(
     ),
     definitions=visible_tools,
     icons=branding_icons,
+    owner_job_mcp=owner_job_mcp,
 )
 oauth_verifier = (
     OAuthVerifier(
@@ -120,6 +137,7 @@ core_mcp = MCPHandler(
     definitions=visible_core_tools,
     name="CommandCore Core",
     icons=branding_icons,
+    owner_job_mcp=owner_job_mcp,
 )
 
 
@@ -230,7 +248,7 @@ def _www_authenticate(
 
 
 def _authenticate_bearer(
-    token: str | None, client_hint: str | None = None
+    token: str | None, client_hint: str | None = None, *, owner_job_route: bool = False
 ) -> Principal | None:
     if token is None:
         return None
@@ -246,6 +264,16 @@ def _authenticate_bearer(
     if oauth_verifier is not None:
         try:
             principal = oauth_verifier.verify(token)
+            # Approval-only tokens and the configured independent temporary
+            # signer client cannot authenticate to ordinary REST/MCP endpoints.
+            if not owner_job_route and (
+                OWNER_APPROVAL_SCOPE in principal.scopes
+                or (
+                    getattr(settings, "owner_job_temporary_pilot_enabled", False)
+                    and principal.client_id == settings.owner_job_pilot_client_id
+                )
+            ):
+                return None
             return (
                 principal
                 if owner_allowed(settings.private_owner_subject, principal.subject)
@@ -283,6 +311,8 @@ def require_principal(
                 if kind == "oauth2-panel"
                 else ALL_SCOPES
             )
+            if kind == "oauth2-panel" and OWNER_APPROVAL_SCOPE in scopes:
+                raise HTTPException(403, "approval-only scope is not a panel session")
             if (
                 kind == "oauth2-panel"
                 and request.method not in SAFE_METHODS
@@ -372,9 +402,27 @@ async def heartbeat_monitor() -> None:
         db.expire_stale_devices(time.time() - settings.heartbeat_timeout_seconds)
 
 
+async def owner_job_queue_cleanup():
+    # The pilot queue has no command retention beyond its short pending TTL.
+    warned = False
+    while True:
+        try:
+            await asyncio.to_thread(owner_job_proposals.sweep)
+            warned = False
+        except ProposalStoreUnavailable:
+            if not warned:
+                logging.getLogger(__name__).warning(
+                    "Temporary owner-job queue cleanup unavailable"
+                )
+                warned = True
+        await asyncio.sleep(30)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     tasks = [asyncio.create_task(heartbeat_monitor())]
+    if owner_job_proposals is not None:
+        tasks.append(asyncio.create_task(owner_job_queue_cleanup()))
     try:
         yield
     finally:
@@ -1382,13 +1430,86 @@ async def inspect_device(
     }
 
 
+@app.get("/owner-approval", include_in_schema=False)
+async def owner_approval_handoff():
+    # Direct one-request handoff only. No cookie-based approval, signing,
+    # proposal retrieval or user information on this landing page.
+    if owner_job_mcp is None:
+        raise HTTPException(404, "not_found")
+    return HTMLResponse(
+        web_asset("owner-approval-handoff.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@app.get("/owner-approval.css", include_in_schema=False)
+async def owner_approval_styles():
+    if owner_job_mcp is None:
+        raise HTTPException(404, "not_found")
+    return Response(
+        web_asset("owner-approval-handoff.css").read_bytes(),
+        media_type="text/css",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/owner-approval.js", include_in_schema=False)
+async def owner_approval_script():
+    if owner_job_mcp is None:
+        raise HTTPException(404, "not_found")
+    return Response(
+        web_asset("owner-approval-handoff.js").read_bytes(),
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.post("/api/owner-jobs/relay")
 async def owner_job_pilot(request: Request):
     return await handle_pilot(
         request,
         settings=settings,
-        authenticate=_authenticate_bearer,
+        authenticate=lambda token: _authenticate_bearer(token, owner_job_route=True),
         relay=tools.relay_owner_job,
+        proposals=owner_job_proposals,
+    )
+
+
+@app.get("/api/owner-jobs/proposals", include_in_schema=False)
+@app.post("/api/owner-jobs/proposals", include_in_schema=False)
+async def owner_job_propose(request: Request):
+    return await handle_temporary_proposal(
+        request,
+        settings=settings,
+        authenticate=lambda token: _authenticate_bearer(token, owner_job_route=True),
+        proposals=owner_job_proposals,
+    )
+
+
+@app.api_route(
+    "/api/owner-jobs/proposals/{execution_id}",
+    methods=["GET", "DELETE"],
+    include_in_schema=False,
+)
+async def owner_job_review_proposal(execution_id: str, request: Request):
+    return await handle_temporary_proposal(
+        request,
+        settings=settings,
+        authenticate=lambda token: _authenticate_bearer(token, owner_job_route=True),
+        proposals=owner_job_proposals,
+        execution_id=execution_id,
+    )
+
+
+@app.get("/api/owner-jobs/proposals/{execution_id}/status", include_in_schema=False)
+async def owner_job_proposal_status(execution_id: str, request: Request):
+    return await handle_temporary_proposal(
+        request,
+        settings=settings,
+        authenticate=lambda token: _authenticate_bearer(token, owner_job_route=True),
+        proposals=owner_job_proposals,
+        execution_id=execution_id,
+        requester_status=True,
     )
 
 

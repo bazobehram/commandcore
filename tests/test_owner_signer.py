@@ -136,3 +136,67 @@ def test_key_creation_refuses_overwrite(tmp_path, monkeypatch):
     with pytest.raises(FileExistsError):
         signer.create_key(path)
     assert path.read_bytes() == old
+
+
+def test_queued_request_signature_binds_exact_job_and_recipient(
+    paths, monkeypatch, capsys
+):
+    from commandcore_server.owner_job_proposals import OwnerJobProposals
+    import time
+
+    key, path, request, output = paths
+    store = OwnerJobProposals()
+    p = store.create(
+        owner="alice",
+        requester_client="agent",
+        approver_client="phone",
+        device_id=DEVICE,
+        audience=AUDIENCE,
+        arguments={"command": "id -u", "timeout_ms": 1000},
+    )
+    request.write_text(json.dumps(p))
+    monkeypatch.setattr(
+        "builtins.input", lambda prompt: prompt.split("type ", 1)[1].removesuffix(": ")
+    )
+    signer.approve(
+        path, request, output, device_id=DEVICE, audience=AUDIENCE, queued_proposal=True
+    )
+    envelope = json.loads(output.read_text())
+    job = verify_job(
+        envelope,
+        public_key=key.public_key().public_bytes_raw(),
+        device_id=DEVICE,
+        audience=AUDIENCE,
+        now=int(time.time()),
+        maximum_profile="FULL_CONTROL",
+    )
+    assert job["execution_id"] == p["execution_id"]
+    assert job["arguments"] == p["arguments"]
+    store.consume(owner="alice", approver_client="phone", job=job)
+    with pytest.raises(ValueError):
+        store.consume(owner="alice", approver_client="phone", job=job)
+
+
+def test_queued_proposals_reject_wrong_recipient_expiry_or_tool():
+    p = {
+        "execution_id": str(uuid.uuid4()),
+        "device_id": DEVICE,
+        "audience": AUDIENCE,
+        "tool": "shell.exec",
+        "arguments": {"command": "id -u", "timeout_ms": 1000},
+        "proposal_expires_at": 1300,
+    }
+    for changes in (
+        {"device_id": str(uuid.uuid4())},
+        {"audience": "https://other.invalid"},
+        {"proposal_expires_at": 1000},
+        {"tool": "process.start"},
+        {"arguments": {"command": "id", "timeout_ms": 1000, "env": {"X": "Y"}}},
+    ):
+        with pytest.raises(ValueError):
+            signer.prepare_proposal_job(
+                json.dumps(p | changes).encode(),
+                device_id=DEVICE,
+                audience=AUDIENCE,
+                now=1000,
+            )

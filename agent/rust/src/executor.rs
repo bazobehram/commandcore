@@ -36,6 +36,40 @@ pub struct Executor {
     inner: Arc<Inner>,
 }
 
+#[derive(Default)]
+pub(crate) struct OwnerJobRequest {
+    pub envelope: Option<Value>,
+    pub temporary: bool,
+    pub controller: Option<Value>,
+}
+
+impl OwnerJobRequest {
+    pub(crate) fn from_wire(msg: &Value) -> Result<Self, &'static str> {
+        let owner = msg.get("owner_job");
+        let temporary = msg.get("temporary_owner_job");
+        let controller = msg.get("controller_job");
+        if let Some(proof) = controller {
+            if owner.is_some() || temporary.is_some() || !proof.is_object() {
+                return Err("invalid_authorization_envelope");
+            }
+            return Ok(Self {
+                controller: Some(proof.clone()),
+                ..Self::default()
+            });
+        }
+        if owner.is_some_and(|proof| !proof.is_object())
+            || temporary.is_some_and(|flag| owner.is_none() || flag.as_bool() != Some(true))
+        {
+            return Err("invalid_authorization_envelope");
+        }
+        Ok(Self {
+            envelope: owner.cloned(),
+            temporary: temporary.is_some(),
+            controller: None,
+        })
+    }
+}
+
 struct Inner {
     running: Mutex<HashMap<String, CancellationToken>>,
     managed: Mutex<HashMap<String, Arc<ManagedProcess>>>,
@@ -150,19 +184,31 @@ impl Executor {
         args: Value,
         output: OutputSink,
     ) -> Value {
-        self.execute_with_owner_job(execution_id, profile_raw, tool, args, output, None)
-            .await
+        self.execute_with_owner_job(
+            execution_id,
+            profile_raw,
+            tool,
+            args,
+            output,
+            OwnerJobRequest::default(),
+        )
+        .await
     }
 
-    pub async fn execute_with_owner_job(
+    pub(crate) async fn execute_with_owner_job(
         &self,
         execution_id: &str,
         profile_raw: &str,
         tool: &str,
         args: Value,
         output: OutputSink,
-        owner_job: Option<Value>,
+        owner: OwnerJobRequest,
     ) -> Value {
+        let OwnerJobRequest {
+            envelope: owner_job,
+            temporary: temporary_owner_job,
+            controller: controller_job,
+        } = owner;
         let requested = PermissionProfile::parse(profile_raw);
         let policy = load_local_policy();
         if !policy.remote_jobs_enabled {
@@ -170,8 +216,24 @@ impl Executor {
         }
         let configured = policy.configured_max;
         let profile = std::cmp::min(requested, configured);
-        if owner_job.is_some() && profile != PermissionProfile::FullControl {
+        if temporary_owner_job && (owner_job.is_none() || tool != "shell.exec") {
+            return json!({"status":"error","error":"temporary_owner_job_requires_signed_shell"});
+        }
+        let local_only =
+            crate::desktop::is_session_tool(tool) || crate::updater::is_update_mutation_tool(tool);
+        if owner_job.is_some() && (profile != PermissionProfile::FullControl || local_only) {
             return json!({"status":"error","error":"owner_job_requires_privileged_helper"});
+        }
+        if controller_job
+            .as_ref()
+            .is_some_and(|proof| !proof.is_object())
+            || (controller_job.is_some()
+                && (owner_job.is_some()
+                    || temporary_owner_job
+                    || profile != PermissionProfile::FullControl
+                    || local_only))
+        {
+            return json!({"status":"error","error":"controller_job_requires_privileged_helper"});
         }
         if !is_allowed(profile, tool) {
             if requested > configured {
@@ -188,11 +250,37 @@ impl Executor {
             {
                 return json!({"status":"error","error":"privileged_helper_unavailable_or_not_authorized"});
             }
+            if temporary_owner_job
+                && probe
+                    .get("temporary_owner_job_authorization_enabled")
+                    .and_then(Value::as_bool)
+                    != Some(true)
+            {
+                return json!({"status":"error","error":"temporary_owner_job_local_opt_in_required"});
+            }
+            let controller_required = probe
+                .get("controller_job_authorization_required")
+                .and_then(Value::as_bool)
+                == Some(true);
+            if controller_job.is_some() && !controller_required {
+                return json!({"status":"error","error":"controller_job_local_opt_in_required"});
+            }
+            if controller_required && owner_job.is_none() && controller_job.is_none() {
+                return json!({"status":"error","error":"controller_job_required"});
+            }
             if !crate::updater::is_update_mutation_tool(tool) {
                 return self
                     .inner
                     .helper
-                    .execute_with_owner_job(execution_id, tool, args, &output, owner_job)
+                    .execute_with_authorization(
+                        execution_id,
+                        tool,
+                        args,
+                        &output,
+                        owner_job,
+                        temporary_owner_job,
+                        controller_job,
+                    )
                     .await
                     .unwrap_or_else(
                         |e| json!({"status":"error","error":format!("helper_error: {e}")}),
@@ -2038,6 +2126,33 @@ pub async fn capabilities() -> Value {
 #[cfg(test)]
 mod parity_tests {
     use super::*;
+
+    #[test]
+    fn wire_authorization_cannot_drop_or_mix_proof_domains() {
+        let proof = json!({"payload_b64":"fixture","signature_b64":"fixture"});
+        let parsed = OwnerJobRequest::from_wire(&json!({"controller_job":proof})).unwrap();
+        assert_eq!(parsed.controller, Some(proof.clone()));
+        assert!(parsed.envelope.is_none());
+        assert!(!parsed.temporary);
+        let parsed =
+            OwnerJobRequest::from_wire(&json!({"owner_job":proof,"temporary_owner_job":true}))
+                .unwrap();
+        assert_eq!(parsed.envelope, Some(proof.clone()));
+        assert!(parsed.temporary);
+        assert!(parsed.controller.is_none());
+        assert!(OwnerJobRequest::from_wire(&json!({})).is_ok());
+        for invalid in [
+            json!({"controller_job":null}),
+            json!({"controller_job":false}),
+            json!({"controller_job":proof,"owner_job":null}),
+            json!({"controller_job":proof,"temporary_owner_job":false}),
+            json!({"owner_job":null}),
+            json!({"temporary_owner_job":true}),
+            json!({"owner_job":proof,"temporary_owner_job":false}),
+        ] {
+            assert!(OwnerJobRequest::from_wire(&invalid).is_err());
+        }
+    }
 
     #[test]
     fn docker_ref_validation_blocks_flags_and_shell_metacharacters() {

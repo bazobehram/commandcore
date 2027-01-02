@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>CommandCore · Administrator approval</title>
+<style>
+:root{color-scheme:light dark;font:12px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;--bg:#f4f7f6;--sf:#e9efed;--sh:#dfe8e5;--tx:#161d1b;--mt:#51605c;--bd:#cddad5;--ac:#0a8a75;--ab:#98cec4;--ub:#fdf2dc;--uf:#9c5d00;--ud:#ebd09b;--eb:#fdeeee;--ef:#c4323b;--ed:#f5c2c6}
+:root[data-theme=dark]{color-scheme:dark;--bg:#1e2226;--sf:#252a2f;--sh:#2d3339;--tx:#eef2f1;--mt:#98a3a0;--bd:#31383f;--ac:#00e5be;--ab:#1a5950;--ub:#362c1c;--uf:#f4c167;--ud:#614b27;--eb:#3a1d22;--ef:#ff8a9b;--ed:#642e38}
+:root[data-theme=light]{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);-webkit-font-smoothing:antialiased}main{display:grid;gap:8px;padding:12px 13px;min-width:0;max-width:100%}header{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.mark{height:24px;width:24px;flex:none;display:grid;place-items:center;background:var(--sf);border:1px solid var(--ab);border-radius:7px;color:var(--ac)}strong{font-size:13px}#state{margin-left:auto;padding:2px 8px;border:1px solid var(--ud);border-radius:99px;background:var(--ub);color:var(--uf);white-space:nowrap;font-weight:600}#state[data-terminal=true]{color:var(--mt);border-color:var(--bd);background:var(--sf)}p{margin:0;color:var(--mt)}dl{display:grid;grid-template-columns:auto 1fr;gap:4px 9px;margin:0;min-width:0}dt{color:var(--mt)}dd{margin:0;overflow-wrap:anywhere;font:11px/1.5 ui-monospace,monospace}pre{margin:0;padding:8px;background:var(--sf);border:1px solid var(--bd);border-radius:6px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap;max-height:140px;overflow:auto}.buttons{display:flex;flex-wrap:wrap;gap:7px}button,a.action{font:600 12px system-ui,sans-serif;border:1px solid var(--bd);background:var(--sf);color:var(--tx);padding:9px 11px;min-height:42px;border-radius:7px;cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}button:focus-visible,a:focus-visible{outline:2px solid var(--ac);outline-offset:2px}button:hover,a:hover{background:var(--sh)}#review{background:var(--sf);border-color:var(--ab);color:var(--ac)}#cancel{color:var(--ef)}button:disabled{opacity:.55;cursor:default}#notice{font-size:11px;color:var(--mt)}[hidden]{display:none!important}
+</style></head>
+<body>
+<main id="card" data-review-origin="__COMMANDCORE_APPROVAL_ORIGIN__">
+<header><span class="mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 256 256"><path d="M119 111C91 129 62 126 53 109V86M114 125C78 152 39 160 26 134L25 120M119 137C95 177 54 199 43 190M126 141C114 190 92 216 78 218M147 144C153 190 171 216 180 218M158 136C186 182 210 197 220 191M160 126C199 152 226 158 234 137V120M163 113C191 128 216 123 219 104L220 87" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round"/><path d="M136 39C102 39 88 63 92 94c1 18 18 35 19 54h50c2-23 19-34 19-57 0-28-17-52-44-52Z" fill="currentColor"/><ellipse cx="120" cy="101" rx="6" ry="9.5" fill="var(--sf)"/><ellipse cx="153" cy="101" rx="6" ry="9.5" fill="var(--sf)"/></svg></span><strong>Administrator approval</strong><span id="state" role="status">Waiting</span></header>
+<p id="description" role="status">Waiting for the request. No administrator operation has run.</p>
+<dl id="details" hidden><dt>Device</dt><dd id="device">—</dd><dt>Request</dt><dd id="identity">—</dd><dt>Expires</dt><dd id="expiry">—</dd><dt>Scope</dt><dd>One short operation only</dd></dl>
+<div id="preview-wrap" hidden><p>Command preview — review the exact operation in the paired signer.</p><pre id="preview"></pre></div>
+<div class="buttons"><a id="review" class="action" href="#" target="_blank" rel="noopener noreferrer" hidden>Approve once…</a><button id="cancel" type="button" hidden>Deny / cancel request</button><button id="refresh" type="button" hidden>Check status</button></div>
+<p id="notice">Approval is not granted by the chat or by this card. Independent owner confirmation is required.</p>
+</main>
+<script>
+(()=>{"use strict";
+const by=id=>document.getElementById(id),root=document.documentElement;
+const validId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const labels={pending:"Pending approval",submitted:"Submitted",denied:"Denied",cancelled:"Cancelled",expired:"Expired"};
+let bound=null,current=null,requestSeq=0,initialized=false,hostTheme=false,busy=false,openRequest=null,callRequest=null,lastH=0;
+const initializeId="cc-owner-approval-init-v1";
+function msg(method,params,id){const m={jsonrpc:"2.0",method,params};if(id)m.id=id;window.parent.postMessage(m,"*");}
+function theme(c){if(c&&(c.theme==="dark"||c.theme==="light")){hostTheme=true;root.dataset.theme=c.theme;}}
+const media=window.matchMedia?.("(prefers-color-scheme:dark)");
+function localTheme(){if(!hostTheme)root.dataset.theme=media?.matches?"dark":"light";}
+localTheme();media?.addEventListener?.("change",localTheme);
+function reportH(){const h=Math.ceil(by("card").getBoundingClientRect().height);if(h&&h!==lastH){lastH=h;if(initialized)msg("ui/notifications/size-changed",{height:h});try{window.openai?.notifyIntrinsicHeight?.(h);}catch{}}}
+if(typeof ResizeObserver==="function")new ResizeObserver(reportH).observe(by("card"));
+function unwrap(raw){let x=raw||{};for(let i=0;i<5;i++){const n=x.call_tool_result||x.mcp_tool_result||x.toolOutput||(x.result?.structuredContent?x.result:null);if(!n)break;x=n;}return x.structuredContent||x;}
+function safeText(v,n){return typeof v==="string"?v.slice(0,n):"";}
+function reviewUrl(v,id){try{const u=new URL(v),expected=new URL(by("card").dataset.reviewOrigin);if(expected.protocol!=="https:"||u.origin!==expected.origin||u.protocol!=="https:"||u.username||u.password||u.hash||u.pathname!=="/owner-approval"||u.searchParams.get("execution_id")!==id||Array.from(u.searchParams.keys()).length!==1)return null;return u.href;}catch{return null;}}
+function expired(){return current?.status==="pending"&&current.proposal_expires_at<=Date.now()/1000;}
+function showButtons(){const active=current?.status==="pending"&&!expired();by("review").hidden=!active||!current.url;by("cancel").hidden=!active;by("cancel").disabled=busy;by("refresh").hidden=!bound;by("refresh").disabled=busy;}
+function render(raw){const p=unwrap(raw);
+ if(!p||p.approval_receipt_version!==1||p.grants_permission!==false||p.approval_requires_independent_signer!==true||p.execution_confirmed!==false||typeof p.execution_id!=="string"||!validId.test(p.execution_id)||!Object.hasOwn(labels,p.status))return;
+ if(bound&&bound!==p.execution_id)return;
+ if(current&&current.status!=="pending"&&p.status!==current.status)return;
+ if(p.status==="pending"&&!Number.isSafeInteger(p.proposal_expires_at))return;
+ bound=p.execution_id;const old=current||{};current={...old,...p,url:p.status==="pending"?reviewUrl(p.review_url,bound):null};
+ by("state").textContent=expired()?"Expired":labels[p.status];by("state").dataset.terminal=String(p.status!=="pending"||expired());
+ by("description").textContent=p.status==="pending"?"Requested, not authorized. Your independently authenticated signer must approve the exact command.":safeText(p.message,500);
+ by("details").hidden=false;by("identity").textContent=bound;
+ by("device").textContent=safeText(current.device_label||current.device_id,128)||"Previously selected device";
+ by("expiry").textContent=Number.isSafeInteger(current.proposal_expires_at)?new Date(current.proposal_expires_at*1000).toLocaleTimeString():"—";
+ const preview=current.command_preview;
+ by("preview-wrap").hidden=!preview;by("preview").textContent=preview?safeText(preview.command,3000)||"Preview withheld. Review the exact bytes on the independent signer.":"";
+ if(current.url)by("review").href=current.url;else by("review").removeAttribute("href");
+ showButtons();reportH();
+}
+function setNotice(text){by("notice").textContent=text;reportH();}
+by("review").addEventListener("click",e=>{
+ if(!current?.url||expired()||current.status!=="pending"){e.preventDefault();return;}
+ setNotice("Opening the exact request for independent confirmation. No permission has been granted.");
+ if(typeof window.openai?.openExternal==="function"){e.preventDefault();try{Promise.resolve(window.openai.openExternal({href:current.url,redirectUrl:false})).catch(()=>setNotice("Secure review could not open. Use the review link in the tool result."));}catch{setNotice("Secure review could not open. Use the review link in the tool result.");}return;}
+ if(initialized){e.preventDefault();openRequest="cc-owner-link-"+(++requestSeq);msg("ui/open-link",{url:current.url},openRequest);}
+});
+function finishCall(raw){busy=false;render(raw);showButtons();if(raw?.isError||raw?.result?.isError)setNotice("Request action unavailable. No privilege was granted.");reportH();}
+function toolCall(name){if(!bound||busy)return;if(name==="owner_jobs.cancel"&&(!current||current.status!=="pending"||expired()))return;busy=true;showButtons();
+ const args={execution_id:bound};if(typeof window.openai?.callTool==="function"){try{Promise.resolve(window.openai.callTool(name,args)).then(finishCall).catch(()=>{busy=false;showButtons();setNotice("Request status unavailable. No privileged operation ran.");});}catch{busy=false;showButtons();setNotice("Request status unavailable. No privileged operation ran.");}return;}
+ if(initialized){callRequest="cc-owner-call-"+(++requestSeq);msg("tools/call",{name,arguments:args},callRequest);}else{busy=false;showButtons();setNotice("Ask the agent to check or cancel this request. No privileged operation ran.");}
+}
+by("cancel").addEventListener("click",()=>toolCall("owner_jobs.cancel"));by("refresh").addEventListener("click",()=>toolCall("owner_jobs.status"));
+window.addEventListener("message",e=>{if(e.source!==window.parent)return;const m=e.data;if(!m||typeof m!=="object")return;
+ if(m.id===initializeId&&m.jsonrpc==="2.0"&&!initialized&&!m.error){initialized=true;theme(m.result?.hostContext);msg("ui/notifications/initialized",{});reportH();}
+ if(m.method==="ui/notifications/host-context-changed")theme(m.params);
+ if(m.method==="ui/notifications/tool-result")render(m.params);
+ if(openRequest&&m.id===openRequest){openRequest=null;if(m.error||m.result?.isError)setNotice("Secure review could not open. Use the review link in the tool result.");}
+ if(callRequest&&m.id===callRequest){callRequest=null;finishCall(m.result||{});if(m.error)setNotice("Request action unavailable. No privilege was granted.");}
+});
+window.addEventListener("openai:set_globals",e=>{const g=e.detail?.globals||{};theme(g);render(g.toolOutput||g.toolResponseMetadata);});
+if(window.openai?.theme)theme({theme:window.openai.theme});render(window.openai?.toolOutput||window.openai?.toolResponseMetadata);
+msg("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:"CommandCore Administrator Approval",version:"1.0.0"},appCapabilities:{}},initializeId);
+setInterval(()=>{if(expired()){by("state").textContent="Expired";by("state").dataset.terminal="true";showButtons();}},1000);
+})();</script></body></html>

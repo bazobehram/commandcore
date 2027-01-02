@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from commandcore_agent.owner_job import DOMAIN, verify_job
 from commandcore_server.agent_gateway import AgentConnection, AgentManager
-from commandcore_server.auth import FULL_SCOPE, READ_SCOPE
+from commandcore_server.auth import FULL_SCOPE, OWNER_APPROVAL_SCOPE, READ_SCOPE
 from commandcore_server.db import Database
 from commandcore_server.metrics import Metrics
 from commandcore_server.models import Principal
@@ -312,3 +312,144 @@ async def test_relay_to_real_local_helper(fixture, tmp_path, monkeypatch):
     finally:
         server.close()
         await server.wait_closed()
+
+
+def _set_temporary_capability(db, device, enabled=True):
+    db.mark_online(
+        device,
+        ip="127.0.0.1",
+        agent_version="1",
+        agent_protocol_version="1",
+        capabilities={
+            "local_max_permission_profile": "FULL_CONTROL",
+            "privileged_helper": True,
+            "owner_job_authorization_required": True,
+            "temporary_owner_job_authorization_enabled": enabled,
+        },
+    )
+
+
+def approval(principal):
+    return Principal(
+        principal.subject,
+        "independent-signer",
+        "oauth2",
+        (OWNER_APPROVAL_SCOPE,),
+        principal.issuer,
+    )
+
+
+@pytest.mark.asyncio
+async def test_one_signed_temporary_operation_does_not_raise_persistent_permissions(
+    fixture,
+):
+    svc, manager, db, devices, frames, sign, job, alice, bob = fixture
+    device = devices["alice"]
+    assert db.set_permission("alice", device, "STANDARD")
+    env = sign(tool="shell.exec", arguments={"command": "id -u", "timeout_ms": 1000})
+    # No opt-in: ordinary and temporary signed dispatch fail closed.
+    with pytest.raises(ToolError):
+        await svc.relay_owner_job(alice, env)
+    with pytest.raises(ToolError, match="temporary_owner_job_not_eligible"):
+        await svc.relay_owner_job(approval(alice), env, temporary=True)
+    assert not frames
+    _set_temporary_capability(db, device)
+    before = db.get_accessible_device("alice", device)
+    assert svc._effective_device_profile(alice, before) == "STANDARD"
+    with pytest.raises(ToolError):
+        await svc.relay_owner_job(approval(bob), env, temporary=True)
+    result = await svc.relay_owner_job(approval(alice), env, temporary=True)
+    assert result["status"] == "ok"
+    assert frames[0]["permission_profile"] == "FULL_CONTROL"
+    assert frames[0]["temporary_owner_job"] is True
+    assert frames[0]["owner_job"] == env
+    after = db.get_accessible_device("alice", device)
+    assert svc._effective_device_profile(alice, after) == "STANDARD"
+    assert after["permission_profile"] == before["permission_profile"]
+    assert (
+        after["access_max_permission_profile"]
+        == before["access_max_permission_profile"]
+    )
+    with pytest.raises(ToolError):
+        await svc.relay_owner_job(approval(alice), env, temporary=True)
+    assert len(frames) == 1
+
+
+@pytest.mark.asyncio
+async def test_temporary_mode_denies_read_only_wrong_scope_and_other_tool(fixture):
+    svc, manager, db, devices, frames, sign, job, alice, bob = fixture
+    device = devices["alice"]
+    _set_temporary_capability(db, device)
+    env = sign(tool="shell.exec", arguments={"command": "id -u", "timeout_ms": 1000})
+    assert db.set_permission("alice", device, "READ_ONLY")
+    with pytest.raises(ToolError, match="temporary_owner_job_not_eligible"):
+        await svc.relay_owner_job(approval(alice), env, temporary=True)
+    assert db.set_permission("alice", device, "STANDARD")
+    read = Principal("alice", "fixture-client", "oauth2", (READ_SCOPE,), alice.issuer)
+    with pytest.raises(ToolError):
+        await svc.relay_owner_job(read, env, temporary=True)
+    with pytest.raises(ToolError, match="temporary_owner_job_not_eligible"):
+        await svc.relay_owner_job(approval(alice), sign(), temporary=True)
+    assert not frames
+
+
+@pytest.mark.asyncio
+async def test_temporary_mode_invalid_signature_still_denied_by_helper(fixture):
+    svc, manager, db, devices, frames, sign, job, alice, bob = fixture
+    device = devices["alice"]
+    assert db.set_permission("alice", device, "STANDARD")
+    _set_temporary_capability(db, device)
+    env = sign(tool="shell.exec", arguments={"command": "id -u", "timeout_ms": 1000})
+    env["signature_b64"] = base64.b64encode(bytes(64)).decode()
+    with pytest.raises(ToolError):
+        await svc.relay_owner_job(approval(alice), env, temporary=True)
+    assert len(frames) == 1
+    after = db.get_accessible_device("alice", device)
+    assert svc._effective_device_profile(alice, after) == "STANDARD"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["Windows", "macOS", "Android", "iOS", "FreeBSD"])
+async def test_temporary_pilot_does_not_dispatch_unsupported_platforms(
+    fixture, platform
+):
+    svc, manager, db, devices, frames, sign, _, alice, _ = fixture
+    device = devices["alice"]
+    assert db.set_permission("alice", device, "STANDARD")
+    _set_temporary_capability(db, device)
+    with db.lock:
+        db.conn.execute("UPDATE devices SET platform=? WHERE id=?", (platform, device))
+        db.conn.commit()
+    env = sign(
+        tool="shell.exec", arguments={"command": "fixture-marker", "timeout_ms": 1000}
+    )
+    with pytest.raises(ToolError, match="temporary_owner_job_not_eligible"):
+        await svc.relay_owner_job(approval(alice), env, temporary=True)
+    assert not frames and not manager.jobs
+    assert db.get_accessible_device("alice", device)["permission_profile"] == "STANDARD"
+
+
+@pytest.mark.asyncio
+async def test_approval_scope_cannot_use_ordinary_tools_or_full_bearer_temporary(
+    fixture,
+):
+    svc, manager, db, devices, frames, sign, _, alice, _ = fixture
+    assert db.set_permission("alice", devices["alice"], "STANDARD")
+    _set_temporary_capability(db, devices["alice"])
+    p = approval(alice)
+    for tool, args in (
+        ("devices.list", {}),
+        (
+            "shell.exec",
+            {"device_id": devices["alice"], "command": "id -u", "timeout_ms": 1000},
+        ),
+    ):
+        with pytest.raises(ToolError) as error:
+            await svc.call(p, tool, args)
+        assert error.value.code == "insufficient_scope"
+    env = sign(tool="shell.exec", arguments={"command": "id -u", "timeout_ms": 1000})
+    with pytest.raises(ToolError, match="owner_job_oauth_required"):
+        await svc.relay_owner_job(alice, env, temporary=True)
+    with pytest.raises(ToolError, match="owner_job_oauth_required"):
+        await svc.relay_owner_job(p, env)
+    assert not frames

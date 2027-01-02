@@ -135,6 +135,8 @@ class Executor:
         output: OutputFn,
         *,
         owner_job: dict[str, Any] | None = None,
+        temporary_owner_job: bool = False,
+        controller_job: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         profile = normalize_profile(profile, "READ_ONLY")
         if self.enforce_local_ceiling:
@@ -164,12 +166,29 @@ class Executor:
             "clipboard.read",
             "clipboard.write",
         }
+        if temporary_owner_job and (owner_job is None or tool != "shell.exec"):
+            return {
+                "status": "error",
+                "error": "temporary_owner_job_requires_signed_shell",
+            }
         if owner_job is not None and (
             profile != "FULL_CONTROL"
             or not self.delegate_full_control
             or tool in session_tools
         ):
             return {"status": "error", "error": "owner_job_requires_privileged_helper"}
+        if controller_job is not None and (
+            not isinstance(controller_job, dict)
+            or owner_job is not None
+            or temporary_owner_job
+            or profile != "FULL_CONTROL"
+            or not self.delegate_full_control
+            or tool in session_tools
+        ):
+            return {
+                "status": "error",
+                "error": "controller_job_requires_privileged_helper",
+            }
         async with protect_sleep(tool):
             if (
                 profile == "FULL_CONTROL"
@@ -185,9 +204,43 @@ class Executor:
                         "status": "error",
                         "error": "privileged_helper_unavailable_or_not_authorized",
                     }
+                if (
+                    temporary_owner_job
+                    and probe.get("temporary_owner_job_authorization_enabled")
+                    is not True
+                ):
+                    return {
+                        "status": "error",
+                        "error": "temporary_owner_job_local_opt_in_required",
+                    }
+                if controller_job is not None:
+                    if probe.get("controller_job_authorization_required") is not True:
+                        return {
+                            "status": "error",
+                            "error": "controller_job_local_opt_in_required",
+                        }
+                    return await self.helper_client.execute(
+                        execution_id,
+                        tool,
+                        args,
+                        output,
+                        controller_job=controller_job,
+                    )
+                if (
+                    probe.get("controller_job_authorization_required") is True
+                    and owner_job is None
+                ):
+                    return {"status": "error", "error": "controller_job_required"}
                 if owner_job is not None:
                     return await self.helper_client.execute(
-                        execution_id, tool, args, output, owner_job=owner_job
+                        execution_id,
+                        tool,
+                        args,
+                        output,
+                        owner_job=owner_job,
+                        **(
+                            {"temporary_owner_job": True} if temporary_owner_job else {}
+                        ),
                     )
                 return await self.helper_client.execute(
                     execution_id, tool, args, output

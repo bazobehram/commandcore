@@ -156,6 +156,16 @@ class Settings:
     ).strip()
 
     owner_job_pilot_enabled: bool = _bool("COMMANDCORE_OWNER_JOB_PILOT_ENABLED", False)
+    owner_job_temporary_pilot_enabled: bool = _bool(
+        "COMMANDCORE_OWNER_JOB_TEMPORARY_PILOT_ENABLED", False
+    )
+    owner_job_queue_db_path: str = os.getenv("COMMANDCORE_OWNER_JOB_QUEUE_DB", "")
+    owner_job_queue_key_file: str = os.getenv(
+        "COMMANDCORE_OWNER_JOB_QUEUE_KEY_FILE", ""
+    )
+    owner_job_temporary_requester_client_id: str = os.getenv(
+        "COMMANDCORE_OWNER_JOB_TEMPORARY_REQUESTER_CLIENT_ID", ""
+    )
     owner_job_pilot_device_id: str = os.getenv(
         "COMMANDCORE_OWNER_JOB_PILOT_DEVICE_ID", ""
     )

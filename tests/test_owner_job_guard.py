@@ -88,6 +88,48 @@ async def test_owner_signed_helper_gate(tmp_path, monkeypatch):
         probe = await client.probe()
         assert probe["available"] is True
         assert probe["owner_job_authorization_required"] is True
+        assert probe["temporary_owner_job_authorization_enabled"] is False
+        shell_args = {"command": "true", "timeout_ms": 1000}
+        temporary = sign(
+            "temporary", "9" * 64, "", tool="shell.exec", arguments=shell_args
+        )
+
+        async def temp_call(eid, envelope):
+            return await client.execute(
+                eid,
+                "shell.exec",
+                shell_args,
+                output,
+                owner_job=envelope,
+                temporary_owner_job=True,
+            )
+
+        assert (await temp_call("temporary", temporary))[
+            "error"
+        ] == "temporary_owner_job_local_opt_in_required"
+        config["temporary_owner_job_authorization_enabled"] = True
+        policy.write_text(json.dumps(config))
+        assert (await client.probe())[
+            "temporary_owner_job_authorization_enabled"
+        ] is True
+        assert (await temp_call("temporary-unsigned", None))[
+            "error"
+        ] == "temporary_owner_job_local_opt_in_required"
+        assert (await temp_call("temporary", temporary))["status"] == "ok"
+        assert (await temp_call("temporary", temporary))[
+            "error"
+        ] == "owner_job_authorization_denied"
+        revoked = sign(
+            "temporary-revoked", "8" * 64, "", tool="shell.exec", arguments=shell_args
+        )
+        config["temporary_owner_job_authorization_enabled"] = False
+        policy.write_text(json.dumps(config))
+        assert (await temp_call("temporary-revoked", revoked))[
+            "error"
+        ] == "temporary_owner_job_local_opt_in_required"
+        assert (await client.probe())[
+            "temporary_owner_job_authorization_enabled"
+        ] is False
         assert (await execute("unsigned"))["error"] == "owner_job_authorization_denied"
         assert not target.exists()
         signed = sign("signed", "a" * 64, "approved")

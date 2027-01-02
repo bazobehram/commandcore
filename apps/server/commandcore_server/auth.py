@@ -12,6 +12,8 @@ READ_SCOPE = "commandcore:read"
 STANDARD_SCOPE = "commandcore:standard"
 FULL_SCOPE = "commandcore:full"
 ADMIN_SCOPE = "commandcore:admin"
+# Dedicated temporary signer scope; deliberately excluded from normal discovery.
+OWNER_APPROVAL_SCOPE = "commandcore:owner-approval"
 ALL_SCOPES = (READ_SCOPE, STANDARD_SCOPE, FULL_SCOPE, ADMIN_SCOPE)
 
 
@@ -34,6 +36,13 @@ def scope_allows(scopes: Iterable[str], required: str) -> bool:
     if required == FULL_SCOPE:
         return FULL_SCOPE in scope_set
     return False
+
+
+def owner_approval_scope(scopes: Iterable[str]) -> bool:
+    # Identity-provider scopes such as openid are harmless, but accepting a
+    # broader CommandCore bearer defeats the one-use least-privilege boundary.
+    commandcore_scopes = {scope for scope in scopes if scope.startswith("commandcore:")}
+    return commandcore_scopes == {OWNER_APPROVAL_SCOPE}
 
 
 @dataclass(frozen=True)
@@ -85,4 +94,5 @@ class OAuthVerifier:
             auth_kind="oauth2",
             scopes=scopes,
             issuer=self.settings.issuer,
+            expires_at=payload["exp"] if type(payload["exp"]) is int else None,
         )
