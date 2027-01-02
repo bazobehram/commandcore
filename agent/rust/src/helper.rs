@@ -501,7 +501,6 @@ pub async fn runtime_capabilities(version: &str) -> Value {
         "mouse":desk["mouse"],
         "clipboard":desk["clipboard"],
         "privileged_helper":helper_ok,
-        "controller_job_authorization_required":helper_ok && probe.get("controller_job_authorization_required").and_then(Value::as_bool).unwrap_or(false),
         "owner_job_authorization_required":probe.get("owner_job_authorization_required").and_then(Value::as_bool).unwrap_or(false),
         "temporary_owner_job_authorization_enabled":helper_ok && probe.get("temporary_owner_job_authorization_enabled").and_then(Value::as_bool).unwrap_or(false),
         "agent_update":true,"agent_update_version":"1",
@@ -517,6 +516,13 @@ pub async fn runtime_capabilities(version: &str) -> Value {
         "agent_update_trust_configured":update_trust,
         "native_agent_version":version,
     });
+    capabilities["controller_job_authorization_required"] = json!(
+        helper_ok
+            && probe
+                .get("controller_job_authorization_required")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+    );
     capabilities["structured_process_filters"] = json!(cfg!(target_os = "linux"));
     capabilities["search_exclusions"] = json!(true);
     capabilities["host_health"] = json!(cfg!(target_os = "linux"));
