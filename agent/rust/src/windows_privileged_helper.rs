@@ -122,6 +122,11 @@ impl PrivilegedHelperGate {
         if payload.get("owner_job").is_some() || payload.get("temporary_owner_job").is_some() {
             return Err("owner_job_unsupported_on_windows");
         }
+        // Delegated controller assertions have a separate trust domain and
+        // are not supported by this Windows adapter yet.
+        if payload.get("controller_job").is_some() {
+            return Err("controller_job_unsupported_on_windows");
+        }
         Ok(payload)
     }
 }
@@ -132,6 +137,13 @@ impl PrivilegedHelperGate {
 fn owner_job_policy_supported(policy: &Value) -> bool {
     policy.is_object()
         && policy.get("owner_job_authorization").is_none()
+        && [
+            "controller_job_authorization_required",
+            "controller_job_authorization",
+            "combined_owner_controller_authorization_enabled",
+        ]
+        .iter()
+        .all(|field| policy.get(*field).is_none())
         && [
             "owner_job_authorization_required",
             "temporary_owner_job_authorization_enabled",
@@ -746,6 +758,31 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_controller_assertion_never_falls_back_to_ordinary_execution() {
+        let secret = b"0123456789abcdef0123456789abcdef0123456789abcdef";
+        for value in [
+            json!({"payload_b64":"fixture","signature_b64":"fixture"}),
+            Value::Null,
+            json!(false),
+        ] {
+            let mut gate = PrivilegedHelperGate::default();
+            let req = json!({
+                "action":"execute", "execution_id":"fixture",
+                "tool":"shell.exec", "arguments":{"command":"fixture", "timeout_ms":1000},
+                "request_id":"11111111-1111-4111-8111-111111111111",
+                "timestamp":1_700_000_000u64, "nonce":"abcdefghijklmnopqrstuvwxyz123456",
+                "controller_job":value,
+            });
+            let frame = signed_payload(req, secret);
+            assert_eq!(
+                gate.authenticate_frame(&frame, secret, 1_700_000_005)
+                    .unwrap_err(),
+                "controller_job_unsupported_on_windows"
+            );
+        }
+    }
+
+    #[test]
     fn owner_policy_flags_are_never_silently_ignored() {
         assert!(owner_job_policy_supported(&json!({})));
         assert!(owner_job_policy_supported(&json!({
@@ -758,6 +795,12 @@ mod tests {
             json!({"owner_job_authorization_required":true}),
             json!({"temporary_owner_job_authorization_enabled":true}),
             json!({"temporary_owner_job_authorization_enabled":"false"}),
+            json!({"controller_job_authorization_required":true}),
+            json!({"controller_job_authorization_required":false}),
+            json!({"controller_job_authorization":{}}),
+            json!({"controller_job_authorization":null}),
+            json!({"combined_owner_controller_authorization_enabled":true}),
+            json!({"combined_owner_controller_authorization_enabled":false}),
         ] {
             assert!(!owner_job_policy_supported(&policy));
         }
